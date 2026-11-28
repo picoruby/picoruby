@@ -32,13 +32,6 @@ class Regexp
     end
     Regexp.new(source)
   end
-
-  # the MatchData of the last match ($~), or one of its groups
-  def self.last_match(group = nil)
-    md = $~
-    return md unless group
-    md.nil? ? nil : md[group]
-  end
 end
 
 class MatchData
@@ -103,102 +96,15 @@ class String
   # the String and nil forms of split stay with the VM's own split
   alias __split_str split
 
-  # start_with? takes a Regexp too, which must match at the start; $~
-  # follows the last Regexp tried, as in CRuby. A String prefix is
-  # compared here, since a build may have no start_with? of its own.
-  def start_with?(*prefixes)
-    i = 0
-    n = prefixes.size
-    while i < n
-      pre = prefixes[i] #: untyped
-      if pre.is_a?(Regexp)
-        md = pre.__bmatch(self, 0)
-        md = nil if md && md.byteoffset(0)[0] != 0
-        $~ = md
-        return true if md
-      elsif pre.is_a?(String)
-        return true if byteslice(0, pre.bytesize) == pre
-      else
-        raise TypeError, "no implicit conversion of #{pre.class} into String"
-      end
-      i += 1
-    end
-    false
+  def split(*args)
+    pattern = args[0] #: untyped
+    return __split_str(*args) unless pattern.is_a?(Regexp)
+    limit = (args[1] || 0) #: Integer
+    __split(pattern, limit)
   end
+end
 
-  # The Regexp a pattern argument stands for. A String matches itself.
-  def __regexp_for(pattern)
-    return pattern if pattern.is_a?(Regexp)
-    return Regexp.new(Regexp.escape(pattern)) if pattern.is_a?(String)
-    raise TypeError, "wrong argument type #{pattern.class} (expected Regexp)"
-  end
-
-  # sub / gsub with a String replacement, a Hash or a block. Returns
-  # the new String, or nil when nothing matched.
-  def __sub_common(pattern, args, block, global)
-    re = __regexp_for(pattern)
-    if args.size == 1
-      repl = args[0]
-      if repl.is_a?(Hash)
-        __sub_each(re, global) { |m| repl[m].to_s }
-      elsif repl.is_a?(String)
-        __sub(re, repl, global)
-      else
-        raise TypeError, "no implicit conversion of #{repl.class} into String"
-      end
-    elsif args.empty? && block
-      __sub_each(re, global) { |m| block.call(m).to_s }
-    else
-      raise ArgumentError, "wrong number of arguments (given #{args.size + 1}, expected 2)"
-    end
-  end
-
-  # Replace each match (the first one unless global) with what the
-  # block returns for the matched text. nil when nothing matched. The
-  # receiver must not change while the block runs.
-  def __sub_each(re, global)
-    src = self.dup
-    len = src.bytesize
-    result = ""
-    pos = 0
-    last = 0
-    matched = false
-    last_md = nil
-    while pos <= len
-      md = re.__bmatch(src, pos)
-      break unless md
-      matched = true
-      last_md = md
-      pair = md.byteoffset(0) #: [Integer, Integer]
-      b = pair[0]
-      e = pair[1]
-      result << src.byteslice(last, b - last).to_s
-      # the block reads this match through $~, $1, $& as in CRuby
-      $~ = md
-      result << yield(md.to_s)
-      raise RuntimeError, "string modified" unless self == src
-      if e == b
-        if len <= b
-          last = len
-          break
-        end
-        # an empty match: keep one character and search behind it
-        w = __charlen_at(src, b)
-        result << src.byteslice(b, w).to_s
-        pos = b + w
-        last = pos
-      else
-        pos = e
-        last = e
-      end
-      break unless global
-    end
-    $~ = last_md
-    return nil unless matched
-    result << src.byteslice(last, len - last).to_s
-    result
-  end
-
+class String
   # bytes of the UTF-8 character at byte offset b of str
   def __charlen_at(str, b)
     c = str.getbyte(b) || 0
@@ -207,98 +113,292 @@ class String
     return 3 if c < 0xF0
     4
   end
+end
 
-  def sub(pattern, *args, &block)
-    __sub_common(pattern, args, block, false) || dup
-  end
-
-  def gsub(pattern, *args, &block)
-    __sub_common(pattern, args, block, true) || dup
-  end
-
-  def sub!(pattern, *args, &block)
-    result = __sub_common(pattern, args, block, false)
-    return nil unless result
-    replace(result)
-  end
-
-  def gsub!(pattern, *args, &block)
-    result = __sub_common(pattern, args, block, true)
-    return nil unless result
-    replace(result)
-  end
-
-  # Every match: the matched text, or the Array of groups when the
-  # pattern has any. With a block each match is yielded instead.
-  def scan(pattern, &block)
-    re = __regexp_for(pattern)
-    return __scan(re) unless block
-    # With a block, $~ is each match as it is yielded, as in CRuby. The
-    # matches are read from a copy, which the block cannot change.
-    src = self.dup
-    len = src.bytesize
-    pos = 0
-    while pos <= len
-      md = re.__bmatch(src, pos)
-      break unless md
-      pair = md.byteoffset(0) #: [Integer, Integer]
-      b = pair[0]
-      e = pair[1]
-      $~ = md
-      caps = md.captures
-      block.call(caps.empty? ? md[0] : caps)
-      if e == b
-        break if len <= b
-        pos = b + __charlen_at(src, b)
-      else
-        pos = e
+# On the mruby VM $~ belongs to the method scope, as in CRuby, and the
+# String methods that publish a match are C (src/mruby/regexp.c): a C
+# method writes to the scope that called it, which a Ruby method cannot.
+# The forms that run Ruby code, a block or a Hash lookup, are the two
+# loops below. C enters them on its own frame, with a proc that owns no
+# scope (exec_ruby_loop in src/mruby/regexp.c), so the $~ they write
+# passes through to the scope that called sub or gsub, and the block runs
+# in the same VM loop as its caller, with no C frame between: a task may
+# switch, sleep or pass inside it, which it cannot across a C function.
+if RUBY_ENGINE == "mruby"
+  class String
+    # sub / gsub with a block or a Hash (repl): each match (the first one
+    # unless global) is replaced by what the block returns for the matched
+    # text, or by the Hash's value for it. The matches are read from a
+    # copy, and the receiver must not change while the block runs. $~ is
+    # each match as the block runs, and the last one afterwards. With bang
+    # the receiver's text is replaced, and the answer is nil when nothing
+    # matched; without, a copy is answered then.
+    def __sub_loop(re, repl, global, bang)
+      src = self.dup
+      len = src.bytesize
+      result = ""
+      pos = 0
+      last = 0
+      last_md = nil
+      while pos <= len
+        md = re.__bmatch(src, pos)
+        break unless md
+        last_md = md
+        pair = md.byteoffset(0) #: [Integer, Integer]
+        b = pair[0]
+        e = pair[1]
+        result << src.byteslice(last, b - last).to_s
+        matched = md.to_s
+        $~ = md
+        piece = repl ? repl[matched] : yield(matched)
+        result << piece.to_s
+        raise RuntimeError, "string modified" unless self == src
+        if e == b
+          if len <= b
+            last = len
+            break
+          end
+          # an empty match: keep one character and search behind it
+          w = __charlen_at(src, b)
+          result << src.byteslice(b, w).to_s
+          pos = b + w
+          last = pos
+        else
+          pos = e
+          last = e
+        end
+        break unless global
       end
+      $~ = last_md
+      return (bang ? nil : dup) unless last_md
+      result << src.byteslice(last, len - last).to_s
+      bang ? replace(result) : result
     end
-    self
-  end
 
-  def split(*args)
-    pattern = args[0] #: untyped
-    return __split_str(*args) unless pattern.is_a?(Regexp)
-    limit = (args[1] || 0) #: Integer
-    __split(pattern, limit)
-  end
-
-  # slice!(regexp, capture = 0) removes the first match, or that group of
-  # it, and returns the removed text; nil when nothing matched. Every other
-  # form stays with the VM's own slice!: mruby/c has it in its core, and
-  # on the mruby VM this gem depends on mruby-string-ext for it.
-  alias __slice_bang_str slice!
-
-  def slice!(*args)
-    re = args[0] #: untyped
-    return __slice_bang_str(*args) unless re.is_a?(Regexp)
-    raise ArgumentError, "wrong number of arguments (given #{args.size}, expected 1..2)" if 2 < args.size
-    group = (args.size == 2 ? args[1] : 0) #: untyped
-    md = re.__bmatch(self, 0)
-    $~ = md
-    return nil unless md
-    removed = md[group]
-    return nil unless removed
-    pair = md.byteoffset(group) #: [Integer, Integer]
-    b = pair[0]
-    e = pair[1]
-    replace(byteslice(0, b).to_s + byteslice(e, bytesize - e).to_s)
-    removed
+    # scan with a block: each match is yielded as the matched text, or as
+    # the Array of groups when the pattern has any, with $~ set to it. The
+    # matches are read from a copy, which the block cannot change.
+    def __scan_loop(re)
+      src = self.dup
+      len = src.bytesize
+      pos = 0
+      last_md = nil
+      while pos <= len
+        md = re.__bmatch(src, pos)
+        break unless md
+        last_md = md
+        pair = md.byteoffset(0) #: [Integer, Integer]
+        b = pair[0]
+        e = pair[1]
+        $~ = md
+        caps = md.captures
+        yield(caps.empty? ? md[0] : caps)
+        if e == b
+          break if len <= b
+          pos = b + __charlen_at(src, b)
+        else
+          pos = e
+        end
+      end
+      $~ = last_md
+      self
+    end
   end
 end
 
-# A Symbol matches as the String of its name, as in CRuby.
-class Symbol
-  def =~(pattern)
-    to_s =~ pattern
+# On mruby/c $~ is one global variable for the whole program, and the forms
+# below run in Ruby over the __bmatch, __sub and __scan primitives.
+if RUBY_ENGINE == "mruby/c"
+  class Regexp
+    # the MatchData of the last match ($~), or one of its groups
+    def self.last_match(group = nil)
+      md = $~
+      return md unless group
+      md.nil? ? nil : md[group]
+    end
   end
 
-  def match(pattern, pos = 0)
-    to_s.match(pattern, pos)
+  class String
+    # start_with? takes a Regexp too, which must match at the start; $~
+    # follows the last Regexp tried, as in CRuby. A String prefix is
+    # compared here, since a build may have no start_with? of its own.
+    def start_with?(*prefixes)
+      i = 0
+      n = prefixes.size
+      while i < n
+        pre = prefixes[i] #: untyped
+        if pre.is_a?(Regexp)
+          md = pre.__bmatch(self, 0)
+          md = nil if md && md.byteoffset(0)[0] != 0
+          $~ = md
+          return true if md
+        elsif pre.is_a?(String)
+          return true if byteslice(0, pre.bytesize) == pre
+        else
+          raise TypeError, "no implicit conversion of #{pre.class} into String"
+        end
+        i += 1
+      end
+      false
+    end
+
+    # The Regexp a pattern argument stands for. A String matches itself.
+    def __regexp_for(pattern)
+      return pattern if pattern.is_a?(Regexp)
+      return Regexp.new(Regexp.escape(pattern)) if pattern.is_a?(String)
+      raise TypeError, "wrong argument type #{pattern.class} (expected Regexp)"
+    end
+
+    # sub / gsub with a String replacement, a Hash or a block. Returns
+    # the new String, or nil when nothing matched.
+    def __sub_common(pattern, args, block, global)
+      re = __regexp_for(pattern)
+      if args.size == 1
+        repl = args[0]
+        if repl.is_a?(Hash)
+          __sub_each(re, global) { |m| repl[m].to_s }
+        elsif repl.is_a?(String)
+          __sub(re, repl, global)
+        else
+          raise TypeError, "no implicit conversion of #{repl.class} into String"
+        end
+      elsif args.empty? && block
+        __sub_each(re, global) { |m| block.call(m).to_s }
+      else
+        raise ArgumentError, "wrong number of arguments (given #{args.size + 1}, expected 2)"
+      end
+    end
+
+    # Replace each match (the first one unless global) with what the
+    # block returns for the matched text. nil when nothing matched. The
+    # receiver must not change while the block runs.
+    def __sub_each(re, global)
+      src = self.dup
+      len = src.bytesize
+      result = ""
+      pos = 0
+      last = 0
+      matched = false
+      last_md = nil
+      while pos <= len
+        md = re.__bmatch(src, pos)
+        break unless md
+        matched = true
+        last_md = md
+        pair = md.byteoffset(0) #: [Integer, Integer]
+        b = pair[0]
+        e = pair[1]
+        result << src.byteslice(last, b - last).to_s
+        # the block reads this match through $~, $1, $& as in CRuby
+        $~ = md
+        result << yield(md.to_s)
+        raise RuntimeError, "string modified" unless self == src
+        if e == b
+          if len <= b
+            last = len
+            break
+          end
+          # an empty match: keep one character and search behind it
+          w = __charlen_at(src, b)
+          result << src.byteslice(b, w).to_s
+          pos = b + w
+          last = pos
+        else
+          pos = e
+          last = e
+        end
+        break unless global
+      end
+      $~ = last_md
+      return nil unless matched
+      result << src.byteslice(last, len - last).to_s
+      result
+    end
+
+    def sub(pattern, *args, &block)
+      __sub_common(pattern, args, block, false) || dup
+    end
+
+    def gsub(pattern, *args, &block)
+      __sub_common(pattern, args, block, true) || dup
+    end
+
+    def sub!(pattern, *args, &block)
+      result = __sub_common(pattern, args, block, false)
+      return nil unless result
+      replace(result)
+    end
+
+    def gsub!(pattern, *args, &block)
+      result = __sub_common(pattern, args, block, true)
+      return nil unless result
+      replace(result)
+    end
+
+    # Every match: the matched text, or the Array of groups when the
+    # pattern has any. With a block each match is yielded instead.
+    def scan(pattern, &block)
+      re = __regexp_for(pattern)
+      return __scan(re) unless block
+      # With a block, $~ is each match as it is yielded, as in CRuby. The
+      # matches are read from a copy, which the block cannot change.
+      src = self.dup
+      len = src.bytesize
+      pos = 0
+      while pos <= len
+        md = re.__bmatch(src, pos)
+        break unless md
+        pair = md.byteoffset(0) #: [Integer, Integer]
+        b = pair[0]
+        e = pair[1]
+        $~ = md
+        caps = md.captures
+        block.call(caps.empty? ? md[0] : caps)
+        if e == b
+          break if len <= b
+          pos = b + __charlen_at(src, b)
+        else
+          pos = e
+        end
+      end
+      self
+    end
+
+    # slice!(regexp, capture = 0) removes the first match, or that group of
+    # it, and returns the removed text; nil when nothing matched. Every other
+    # form stays with the VM's own slice!, which mruby/c has in its core.
+    alias __slice_bang_str slice!
+
+    def slice!(*args)
+      re = args[0] #: untyped
+      return __slice_bang_str(*args) unless re.is_a?(Regexp)
+      raise ArgumentError, "wrong number of arguments (given #{args.size}, expected 1..2)" if 2 < args.size
+      group = (args.size == 2 ? args[1] : 0) #: untyped
+      md = re.__bmatch(self, 0)
+      $~ = md
+      return nil unless md
+      removed = md[group]
+      return nil unless removed
+      pair = md.byteoffset(group) #: [Integer, Integer]
+      b = pair[0]
+      e = pair[1]
+      replace(byteslice(0, b).to_s + byteslice(e, bytesize - e).to_s)
+      removed
+    end
   end
 
-  def match?(pattern, pos = 0)
-    to_s.match?(pattern, pos)
+  # A Symbol matches as the String of its name, as in CRuby.
+  class Symbol
+    def =~(pattern)
+      to_s =~ pattern
+    end
+
+    def match(pattern, pos = 0)
+      to_s.match(pattern, pos)
+    end
+
+    def match?(pattern, pos = 0)
+      to_s.match?(pattern, pos)
+    end
   end
 end

@@ -55,9 +55,13 @@ block raises `ArgumentError`; it does not return an Enumerator.
 groups. `split` puts the groups of each match into the result, drops trailing
 empty pieces when `limit` is 0 and keeps them when `limit` is negative.
 
-On mruby/c the block forms run in Ruby (`mrblib/regexp.rb`) over byte
-offsets that the C side reports, because C code cannot call a block there.
-Everything else runs in C on both VMs.
+The block forms, and `sub`/`gsub` with a Hash, run in Ruby
+(`mrblib/regexp.rb`) over byte offsets that the C side reports. On mruby/c
+that is because C code cannot call a block there. On the mruby VM the C
+method runs the Ruby loop on its own frame, so the block runs in the same VM
+loop as the caller with no C frame between it and the task that called: a
+task may sleep, pass or be switched inside the block. Everything else runs
+in C on both VMs.
 
 `index`, `rindex`, `[]`, `slice`, `slice!`, `partition`, `rpartition` and
 `start_with?` take a Regexp.
@@ -76,8 +80,10 @@ the result never matches.
 `$~` holds the MatchData of the last match, or nil after a failed match. It is
 set by `Regexp#match`, `=~` and `===`, and by the `String` methods above.
 `match?` leaves it alone. `$&`, `$1` to `$9`, `` $` ``, `$'` and `$+` read it.
-`$~` is one global variable for the whole program, not one per method call as
-in CRuby.
+On the mruby VM `$~` belongs to the method scope, as in CRuby: a match made
+inside a method is not seen by its caller, a block shares the scope it was
+written in, and `Regexp.last_match` reads the calling scope. On mruby/c `$~`
+is one global variable for the whole program.
 
 A pattern the engine does not accept raises `RegexpError`. The message names
 the reason and the byte offset in the pattern.
@@ -146,10 +152,10 @@ the reason and the byte offset in the pattern.
 - A lookbehind body may have any bounded length, as in `(?<=a|bc)` or
   `(?<=a{1,3})`; CRuby rejects the second. `(?<=a+)` is an error in both.
   Lookaround nests at most 4 deep.
-- `$~` is one global for the whole program, not one per method call.
+- On mruby/c, `$~` is one global for the whole program, not one per method call.
 - `sub` and `gsub` do not expand `` \` `` or `\'`. An unterminated `\k<name`
   in a replacement stays as written; CRuby raises.
-- `String#[]=` and `Symbol#match` do not take a Regexp.
+- `String#[]=` does not take a Regexp.
 
 ## Example
 

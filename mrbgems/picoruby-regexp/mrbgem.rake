@@ -8,8 +8,8 @@ MRuby::Gem::Specification.new('picoruby-regexp') do |spec|
   # both gems define Regexp and MatchData
   spec.add_conflict 'picoruby-regexp_light'
 
-  # String#slice! keeps the VM's own forms through an alias, so
-  # mruby-string-ext must define slice! before this gem's mrblib runs
+  # String#slice! keeps the VM's own forms under another name, so
+  # mruby-string-ext must define slice! before this gem's init runs
   if build.picoruby?
     spec.add_dependency 'mruby-string-ext', gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-string-ext"
   end
