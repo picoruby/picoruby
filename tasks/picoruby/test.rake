@@ -233,7 +233,7 @@ def collect_gems(vm_type, specified_gem = nil)
   build = create_test_collection_build(vm_type)
   gems_dir = File.expand_path("#{MRUBY_ROOT}/mrbgems/")
   gems = []
-  Dir.glob(["#{gems_dir}/picoruby-*", "#{gems_dir}/mruby-*"]).map do |gem_path|
+  Dir.glob(["#{gems_dir}/picoruby-*", "#{gems_dir}/mruby-*", "#{gems_dir}/picoruby-aot/fixtures/picoruby-*"]).map do |gem_path|
     next unless Dir.exist?("#{gem_path}/test")
     # Upstream mruby gems vendored as git submodules (e.g. mruby-compiler)
     # are used as-is; their test/ directories hold mrbtest-style tests, not
@@ -251,12 +251,13 @@ def collect_gems(vm_type, specified_gem = nil)
     else
       next
     end
-    spec = load_test_gem_spec(build, name)
+    dir = File.dirname(gem_path) == gems_dir ? nil : gem_path
+    spec = load_test_gem_spec(build, name, dir)
     next unless spec
     next unless gem_supported_for_test_target?(spec, vm_type)
     test_rbfiles = collect_test_rbfiles(spec, gem_path, vm_type)
     next if test_rbfiles.empty?
-    gems << {name: name, require_name: spec.require_name, test_rbfiles: test_rbfiles, spec: spec}
+    gems << {name: name, require_name: spec.require_name, test_rbfiles: test_rbfiles, spec: spec, dir: dir}
   end
   resolve_gem_conflicts_for_test_target(build, gems, vm_type, specified_gem)
 end
@@ -298,10 +299,10 @@ def configure_test_collection_build(conf, vm_type)
   end
 end
 
-def load_test_gem_spec(build, name)
+def load_test_gem_spec(build, name, dir = nil)
   return build.gems[name] if build.gems[name]
 
-  spec = build.gem core: name
+  spec = build.gem(dir ? { gemdir: dir } : { core: name })
   spec&.setup
   spec
 rescue => e
@@ -529,7 +530,8 @@ def create_temp_build_config(base_config_name, gems, vm_type = nil)
   aot = ENV['PICORB_AOT'] && vm_type != 'femtoruby'
   # PICORB_AOT_WIDENED=1 also compiles the defs Spinel widened to untyped.
   aot_flags = ENV['PICORB_AOT_WIDENED'] ? "g.aot = true; g.aot_include_widened = true" : "g.aot = true"
-  gem_line = ->(gem) { aot ? "conf.gem(core: '#{gem[:name]}') { |g| #{aot_flags} }" : "conf.gem core: '#{gem[:name]}'" }
+  source = ->(gem) { gem[:dir] ? "gemdir: '#{gem[:dir]}'" : "core: '#{gem[:name]}'" }
+  gem_line = ->(gem) { aot ? "conf.gem(#{source.call(gem)}) { |g| #{aot_flags} }" : "conf.gem #{source.call(gem)}" }
   if vm_type == 'wasm'
     # The gems under test go in after the wasm config's own gems and
     # gemboxes: a gem added before conf.picoruby initializes before the
@@ -558,7 +560,7 @@ end
 
 def run_picotest_runner(gem, load_files)
   gem_name = gem[:name]
-  gem_dir = File.expand_path("#{MRUBY_ROOT}/mrbgems/#{gem_name}")
+  gem_dir = gem[:dir] || File.expand_path("#{MRUBY_ROOT}/mrbgems/#{gem_name}")
   test_dir = File.join(gem_dir, 'test')
 
   unless Dir.exist?(test_dir)
