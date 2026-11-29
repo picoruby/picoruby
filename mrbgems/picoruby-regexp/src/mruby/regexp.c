@@ -7,6 +7,7 @@
 #include "mruby/array.h"
 #include "mruby/hash.h"
 #include "mruby/proc.h"
+#include "mruby/internal.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -238,12 +239,39 @@ match_data_new(mrb_state *mrb, mrb_value re_obj, mrb_value str, const int32_t *c
   return obj;
 }
 
-/* $~: one global, not per frame as in CRuby. The compiler reads $&,
- * $1, $` and $' through it (MatchData#__group and friends below). */
+/* $~ belongs to the method scope, as in CRuby. mruby keeps one slot of
+ * special variables per Ruby scope (MRB_SVAR_BACKREF); a C method writing
+ * it reaches the Ruby frame that called it, and a block reaches the scope
+ * it was written in. The name $~ dispatches to the same slot through the
+ * virtual global registered at init, so Ruby code reading or assigning it
+ * sees what the engine published. The compiler reads $&, $1, $` and $'
+ * through $~ (MatchData#__group and friends below). */
 static void
 set_last_match(mrb_state *mrb, mrb_value md)
 {
-  mrb_gv_set(mrb, mrb_intern_lit(mrb, "$~"), md);
+  mrb_vm_svar_set(mrb, MRB_SVAR_BACKREF, md);
+}
+
+static mrb_value
+last_match(mrb_state *mrb)
+{
+  return mrb_vm_svar_get(mrb, MRB_SVAR_BACKREF);
+}
+
+static mrb_value
+backref_gv_get(mrb_state *mrb)
+{
+  return last_match(mrb);
+}
+
+/* $~ = v: nil or a MatchData, as in CRuby */
+static void
+backref_gv_set(mrb_state *mrb, mrb_value v)
+{
+  if (!mrb_nil_p(v) && !(mrb_data_p(v) && DATA_TYPE(v) == &match_data_type)) {
+    mrb_raisef(mrb, E_TYPE_ERROR, "wrong argument type %C (expected MatchData)", mrb_obj_class(mrb, v));
+  }
+  set_last_match(mrb, v);
 }
 
 /* the whole match: MatchData or nil, and $~ follows */
@@ -474,6 +502,21 @@ md_groups(mrb_state *mrb, mrb_value self, mrb_int from)
   return ary;
 }
 
+/* Regexp.last_match(group = nil) -> the MatchData of the calling scope's
+ * last match, or that group of it */
+static mrb_value
+mrb_regexp_s_last_match(mrb_state *mrb, mrb_value klass)
+{
+  mrb_value arg;
+  mrb_int idx;
+  mrb_int argc = mrb_get_args(mrb, "|o", &arg);
+  mrb_value md = last_match(mrb);
+  if (argc == 0 || mrb_nil_p(md)) return md;
+  picorb_match_data *m = get_match_data(mrb, md);
+  if (!md_resolve(mrb, md, m, arg, &idx)) return mrb_nil_value();
+  return md_group(mrb, md, m, idx);
+}
+
 /* MatchData#to_a -> Array */
 static mrb_value
 mrb_match_data_to_a(mrb_state *mrb, mrb_value self)
@@ -634,7 +677,48 @@ mrb_string_match_op(mrb_state *mrb, mrb_value self)
   return regexp_index_of(mrb, ensure_regexp(mrb, pattern), self);
 }
 
-/* ---- sub, scan, split: the C side of mrblib/regexp.rb ---- */
+/* A Symbol matches as the String of its name, as in CRuby. */
+static mrb_value
+sym_str(mrb_state *mrb, mrb_value self)
+{
+  return mrb_sym_str(mrb, mrb_symbol(self));
+}
+
+/* Symbol#=~(pattern) -> Integer or nil */
+static mrb_value
+mrb_symbol_match_op(mrb_state *mrb, mrb_value self)
+{
+  mrb_value pattern;
+  mrb_get_args(mrb, "o", &pattern);
+  return regexp_index_of(mrb, ensure_regexp(mrb, pattern), sym_str(mrb, self));
+}
+
+/* Symbol#match(pattern, pos = 0) -> MatchData or nil */
+static mrb_value
+mrb_symbol_match(mrb_state *mrb, mrb_value self)
+{
+  mrb_value pattern;
+  mrb_int pos = 0;
+  mrb_get_args(mrb, "o|i", &pattern, &pos);
+  return regexp_match_at(mrb, ensure_regexp(mrb, pattern), sym_str(mrb, self), pos);
+}
+
+/* Symbol#match?(pattern, pos = 0) -> true or false */
+static mrb_value
+mrb_symbol_match_p(mrb_state *mrb, mrb_value self)
+{
+  mrb_value pattern;
+  mrb_int pos = 0;
+  mrb_get_args(mrb, "o|i", &pattern, &pos);
+  return mrb_bool_value(regexp_test_at(mrb, ensure_regexp(mrb, pattern), sym_str(mrb, self), pos));
+}
+
+/* ---- sub, gsub, scan, split, start_with?, slice! ----
+ *
+ * These publish $~ to the scope that called them, which a C method does
+ * and a Ruby one cannot (its own frame would own the slot), so every form
+ * is here. mrblib/regexp.rb keeps the Ruby forms for mruby/c, over the
+ * __bmatch, __sub, __scan and __split primitives below. */
 
 /* Run re over str from byte offset bpos. */
 static mrb_bool
@@ -696,13 +780,26 @@ mrb_regexp_escape(mrb_state *mrb, mrb_value self)
   return c.out;
 }
 
-/* String#__sub(re, replacement, global) -> String, or nil without a match */
+/* The Regexp a pattern argument of sub, gsub and scan stands for: a
+ * String matches itself, so it is escaped first. */
 static mrb_value
-mrb_string_sub_c(mrb_state *mrb, mrb_value self)
+pattern_regexp(mrb_state *mrb, mrb_value pattern)
 {
-  mrb_value re_obj, repl;
-  mrb_bool global;
-  mrb_get_args(mrb, "oSb", &re_obj, &repl, &global);
+  if (regexp_p(mrb, pattern)) return pattern;
+  if (mrb_string_p(pattern)) {
+    build_ctx c = { mrb, mrb_str_new_capa(mrb, RSTRING_LEN(pattern)), pattern };
+    picorb_rx_escape((const uint8_t *)RSTRING_PTR(pattern), (size_t)RSTRING_LEN(pattern), emit_to_str, &c);
+    return regexp_new(mrb, RSTRING_PTR(c.out), RSTRING_LEN(c.out), 0);
+  }
+  mrb_raisef(mrb, E_TYPE_ERROR, "wrong argument type %C (expected Regexp)", mrb_obj_class(mrb, pattern));
+  return mrb_nil_value();
+}
+
+/* sub / gsub with a String replacement: the new String, or nil without a
+ * match; $~ follows */
+static mrb_value
+sub_string(mrb_state *mrb, mrb_value self, mrb_value re_obj, mrb_value repl, mrb_bool global)
+{
   picorb_regexp *re = get_regexp(mrb, re_obj);
   build_ctx c = { mrb, mrb_str_new_capa(mrb, RSTRING_LEN(self)), self };
   int32_t last[PICORB_RX_MAX_NSAVE];
@@ -717,6 +814,158 @@ mrb_string_sub_c(mrb_state *mrb, mrb_value self)
   regexp_check_exec(mrb, re);
   set_last_match(mrb, n ? match_data_new(mrb, re_obj, self, last, (int)re->prog[1]) : mrb_nil_value());
   return n ? c.out : mrb_nil_value();
+}
+
+/* String#__sub(re, replacement, global) -> String, or nil without a match */
+static mrb_value
+mrb_string_sub_c(mrb_state *mrb, mrb_value self)
+{
+  mrb_value re_obj, repl;
+  mrb_bool global;
+  mrb_get_args(mrb, "oSb", &re_obj, &repl, &global);
+  return sub_string(mrb, self, re_obj, repl, global);
+}
+
+/* Runs the mrblib method `mid` of String on this very frame, in place of
+ * the C method that is running, with `argv` as its arguments and `blk` as
+ * its block. This is how Kernel#send reaches a Ruby method (exec_irep()
+ * in vm.c, through mrb_exec_irep()), with one difference: the proc is a
+ * copy of the method's that owns no scope, neither MRB_PROC_SCOPE nor an
+ * env, so the frame holds no special-variable slot of its own and a
+ * `$~ = md` in the loop writes to the scope that called sub or gsub, as
+ * the C method would have (svar_scopeless_frame_p() in vm.c, the frame
+ * of a nested mrb_load_string()).
+ *
+ * The forms that run Ruby code, a block or a Hash lookup, go this way
+ * rather than through mrb_yield() so that the block runs in the calling
+ * mrb_vm_exec with no C frame between: a task cannot switch, sleep or
+ * pass across a C function boundary (mrb_task_across_c_boundary()), and
+ * a block that does so would raise or hold the whole VM. */
+static mrb_value
+exec_ruby_loop(mrb_state *mrb, mrb_value self, mrb_sym mid, mrb_int argc, const mrb_value *argv, mrb_value blk)
+{
+  struct RClass *c = mrb->string_class;
+  mrb_method_t m = mrb_method_search_vm(mrb, &c, mid);
+  if (MRB_METHOD_UNDEF_P(m) || MRB_METHOD_CFUNC_P(m)) {
+    return mrb_funcall_with_block(mrb, self, mid, argc, argv, blk);
+  }
+  mrb_value args[4];
+  mrb_assert(argc <= 4);
+  for (mrb_int i = 0; i < argc; i++) args[i] = argv[i];   /* argv may be this frame's stack */
+  struct RProc *p = mrb_proc_new(mrb, MRB_METHOD_PROC(m)->body.irep);
+  p->flags |= MRB_PROC_STRICT;
+  mrb_stack_extend(mrb, argc + 2);   /* self, args, block */
+  mrb_callinfo *ci = mrb->c->ci;
+  for (mrb_int i = 0; i < argc; i++) ci->stack[1 + i] = args[i];
+  ci->stack[1 + argc] = blk;
+  ci->n = (uint8_t)argc;
+  ci->kw = 0;
+  return mrb_exec_irep(mrb, self, p);
+}
+
+/* sub / gsub with a block or a Hash: String#__sub_loop in mrblib, run on
+ * this frame (see exec_ruby_loop()). It replaces the receiver's text for
+ * sub! and gsub! itself. */
+static mrb_value
+sub_loop(mrb_state *mrb, mrb_value self, mrb_value re_obj, mrb_value repl, mrb_value blk, mrb_bool global, mrb_bool bang)
+{
+  mrb_value args[4] = { re_obj, repl, mrb_bool_value(global), mrb_bool_value(bang) };
+  return exec_ruby_loop(mrb, self, MRB_SYM(__sub_loop), 4, args, blk);
+}
+
+/* String#sub(pattern, replacement), #sub(pattern, hash), #sub(pattern) { }
+ * and gsub: the new String, or a copy of the receiver when nothing
+ * matched. sub! and gsub! replace the receiver's text instead and answer
+ * nil when nothing matched. */
+static mrb_value
+sub_common(mrb_state *mrb, mrb_value self, mrb_bool global, mrb_bool bang)
+{
+  mrb_value pattern, blk;
+  const mrb_value *argv;
+  mrb_int argc;
+  mrb_get_args(mrb, "o*&", &pattern, &argv, &argc, &blk);
+  if (bang) mrb_check_frozen_value(mrb, self);
+  mrb_value re = pattern_regexp(mrb, pattern);
+  mrb_value result;
+  if (argc == 1) {
+    mrb_value repl = argv[0];
+    if (mrb_hash_p(repl)) {
+      return sub_loop(mrb, self, re, repl, mrb_nil_value(), global, bang);
+    }
+    if (!mrb_string_p(repl)) {
+      mrb_raisef(mrb, E_TYPE_ERROR, "no implicit conversion of %C into String", mrb_obj_class(mrb, repl));
+    }
+    result = sub_string(mrb, self, re, repl, global);
+  }
+  else if (argc == 0 && !mrb_nil_p(blk)) {
+    return sub_loop(mrb, self, re, mrb_nil_value(), blk, global, bang);
+  }
+  else {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "wrong number of arguments (given %i, expected 2)", argc + 1);
+  }
+  if (bang) {
+    if (mrb_nil_p(result)) return mrb_nil_value();
+    return mrb_funcall_argv(mrb, self, MRB_SYM(replace), 1, &result);
+  }
+  return mrb_nil_p(result) ? mrb_str_dup(mrb, self) : result;
+}
+
+static mrb_value
+mrb_string_sub(mrb_state *mrb, mrb_value self)
+{
+  return sub_common(mrb, self, FALSE, FALSE);
+}
+
+static mrb_value
+mrb_string_gsub(mrb_state *mrb, mrb_value self)
+{
+  return sub_common(mrb, self, TRUE, FALSE);
+}
+
+static mrb_value
+mrb_string_sub_bang(mrb_state *mrb, mrb_value self)
+{
+  return sub_common(mrb, self, FALSE, TRUE);
+}
+
+static mrb_value
+mrb_string_gsub_bang(mrb_state *mrb, mrb_value self)
+{
+  return sub_common(mrb, self, TRUE, TRUE);
+}
+
+/* String#start_with?(*prefixes): a Regexp must match at the start, and $~
+ * follows the last Regexp tried, as in CRuby. A String prefix is compared
+ * here, since a build may have no start_with? of its own. */
+static mrb_value
+mrb_string_start_with(mrb_state *mrb, mrb_value self)
+{
+  const mrb_value *argv;
+  mrb_int argc;
+  mrb_get_args(mrb, "*", &argv, &argc);
+  for (mrb_int i = 0; i < argc; i++) {
+    mrb_value pre = argv[i];
+    if (regexp_p(mrb, pre)) {
+      picorb_regexp *re = get_regexp(mrb, pre);
+      int32_t caps[PICORB_RX_MAX_NSAVE];
+      mrb_value md = mrb_nil_value();
+      if (regexp_run_bytes(mrb, re, self, 0, caps, FALSE) && caps[0] == 0) {
+        md = match_data_new(mrb, pre, self, caps, (int)re->prog[1]);
+      }
+      set_last_match(mrb, md);
+      if (!mrb_nil_p(md)) return mrb_true_value();
+    }
+    else if (mrb_string_p(pre)) {
+      mrb_int n = RSTRING_LEN(pre);
+      if (n <= RSTRING_LEN(self) && memcmp(RSTRING_PTR(self), RSTRING_PTR(pre), (size_t)n) == 0) {
+        return mrb_true_value();
+      }
+    }
+    else {
+      mrb_raisef(mrb, E_TYPE_ERROR, "no implicit conversion of %C into String", mrb_obj_class(mrb, pre));
+    }
+  }
+  return mrb_false_value();
 }
 
 /* one scan match: the text, or the Array of groups when there are any */
@@ -737,12 +986,11 @@ scan_match(void *p, const int32_t *caps, int nsave)
   mrb_ary_push(c->mrb, c->out, groups);
 }
 
-/* String#__scan(re) -> Array */
+/* every match of re in self: the text, or the Array of groups when the
+ * pattern has any; $~ follows */
 static mrb_value
-mrb_string_scan_c(mrb_state *mrb, mrb_value self)
+scan_all(mrb_state *mrb, mrb_value self, mrb_value re_obj)
 {
-  mrb_value re_obj;
-  mrb_get_args(mrb, "o", &re_obj);
   picorb_regexp *re = get_regexp(mrb, re_obj);
   build_ctx c = { mrb, mrb_ary_new(mrb), self };
   int32_t last[PICORB_RX_MAX_NSAVE];
@@ -750,6 +998,30 @@ mrb_string_scan_c(mrb_state *mrb, mrb_value self)
   regexp_check_exec(mrb, re);
   set_last_match(mrb, n ? match_data_new(mrb, re_obj, self, last, (int)re->prog[1]) : mrb_nil_value());
   return c.out;
+}
+
+/* String#__scan(re) -> Array */
+static mrb_value
+mrb_string_scan_c(mrb_state *mrb, mrb_value self)
+{
+  mrb_value re_obj;
+  mrb_get_args(mrb, "o", &re_obj);
+  return scan_all(mrb, self, re_obj);
+}
+
+/* String#scan(pattern) -> Array of every match. With a block each match
+ * is yielded instead, $~ being that match while the block runs, and the
+ * receiver comes back. The matches are read from a copy, which the block
+ * cannot change. */
+static mrb_value
+mrb_string_scan(mrb_state *mrb, mrb_value self)
+{
+  mrb_value pattern, blk;
+  mrb_get_args(mrb, "o&", &pattern, &blk);
+  mrb_value re_obj = pattern_regexp(mrb, pattern);
+  if (mrb_nil_p(blk)) return scan_all(mrb, self, re_obj);
+  /* with a block: String#__scan_loop in mrblib, run on this frame */
+  return exec_ruby_loop(mrb, self, MRB_SYM(__scan_loop), 1, &re_obj, blk);
 }
 
 static void
@@ -957,6 +1229,32 @@ mrb_string_slice(mrb_state *mrb, mrb_value self)
   return aref_common(mrb, self, MRB_SYM(__slice_str));
 }
 
+/* String#slice!(re, capture = 0) removes the first match, or that group of
+ * it, and returns the removed text; nil when nothing matched. Every other
+ * form stays with the VM's own slice!. */
+static mrb_value
+mrb_string_slice_bang(mrb_state *mrb, mrb_value self)
+{
+  mrb_value re;
+  if (!regexp_first(mrb, &re)) return fallback(mrb, self, MRB_SYM(__slice_bang_str));
+  mrb_value pat;
+  mrb_value cap = mrb_nil_value();
+  mrb_get_args(mrb, "o|o", &pat, &cap);
+  mrb_check_frozen_value(mrb, self);
+  mrb_value md = regexp_match_at(mrb, re, self, 0);
+  if (mrb_nil_p(md)) return md;
+  picorb_match_data *m = get_match_data(mrb, md);
+  mrb_int idx = 0;
+  if (!mrb_nil_p(cap) && !md_resolve(mrb, md, m, cap, &idx)) return mrb_nil_value();
+  int32_t b = m->caps[2 * idx], e = m->caps[2 * idx + 1];
+  if (b < 0) return mrb_nil_value();
+  mrb_value removed = mrb_str_new(mrb, RSTRING_PTR(self) + b, e - b);
+  mrb_value rest = mrb_str_new(mrb, RSTRING_PTR(self), b);
+  mrb_str_cat(mrb, rest, RSTRING_PTR(self) + e, RSTRING_LEN(self) - e);
+  mrb_funcall_argv(mrb, self, MRB_SYM(replace), 1, &rest);
+  return removed;
+}
+
 /* [before, match, after] for the match at bytes b..e, or the no-match
  * triple [str, "", ""] (["", "", str] from the right) */
 static mrb_value
@@ -1045,6 +1343,11 @@ mrb_picoruby_regexp_gem_init(mrb_state *mrb)
 
   mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(compile), mrb_regexp_compile, MRB_ARGS_ARG(1, 2));
   mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(new), mrb_regexp_compile, MRB_ARGS_ARG(1, 2));
+  mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(last_match), mrb_regexp_s_last_match, MRB_ARGS_OPT(1));
+
+  /* $~ is a global name whose value belongs to the method scope: the
+   * engine publishes into the scope's slot, and the name reads it */
+  mrb_gv_define_virtual(mrb, mrb_intern_lit(mrb, "$~"), backref_gv_get, backref_gv_set);
 
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM(match), mrb_regexp_match, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM_Q(match), mrb_regexp_match_p, MRB_ARGS_ARG(1, 1));
@@ -1080,6 +1383,17 @@ mrb_picoruby_regexp_gem_init(mrb_state *mrb)
   mrb_define_method_id(mrb, string_class, MRB_SYM(match), mrb_string_match, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, string_class, MRB_SYM_Q(match), mrb_string_match_p, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, string_class, mrb_intern_lit(mrb, "=~"), mrb_string_match_op, MRB_ARGS_REQ(1));
+  mrb_define_method_id(mrb, string_class, MRB_SYM(sub), mrb_string_sub, MRB_ARGS_ARG(1, 1) | MRB_ARGS_BLOCK());
+  mrb_define_method_id(mrb, string_class, MRB_SYM(gsub), mrb_string_gsub, MRB_ARGS_ARG(1, 1) | MRB_ARGS_BLOCK());
+  mrb_define_method_id(mrb, string_class, MRB_SYM_B(sub), mrb_string_sub_bang, MRB_ARGS_ARG(1, 1) | MRB_ARGS_BLOCK());
+  mrb_define_method_id(mrb, string_class, MRB_SYM_B(gsub), mrb_string_gsub_bang, MRB_ARGS_ARG(1, 1) | MRB_ARGS_BLOCK());
+  mrb_define_method_id(mrb, string_class, MRB_SYM(scan), mrb_string_scan, MRB_ARGS_REQ(1) | MRB_ARGS_BLOCK());
+  mrb_define_method_id(mrb, string_class, MRB_SYM_Q(start_with), mrb_string_start_with, MRB_ARGS_ANY());
+
+  struct RClass *symbol_class = mrb->symbol_class;
+  mrb_define_method_id(mrb, symbol_class, mrb_intern_lit(mrb, "=~"), mrb_symbol_match_op, MRB_ARGS_REQ(1));
+  mrb_define_method_id(mrb, symbol_class, MRB_SYM(match), mrb_symbol_match, MRB_ARGS_ARG(1, 1));
+  mrb_define_method_id(mrb, symbol_class, MRB_SYM_Q(match), mrb_symbol_match_p, MRB_ARGS_ARG(1, 1));
 
   /* the C side of mrblib/regexp.rb */
   mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(escape), mrb_regexp_escape, MRB_ARGS_REQ(1));
@@ -1096,16 +1410,18 @@ mrb_picoruby_regexp_gem_init(mrb_state *mrb)
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(__post_match), mrb_match_data_post_match, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(__last_group), mrb_match_data_last_group, MRB_ARGS_NONE());
 
-  /* index, rindex, [], slice, partition and rpartition take a Regexp;
-   * the VM's own versions stay behind for every other pattern */
+  /* index, rindex, [], slice, slice!, partition and rpartition take a
+   * Regexp; the VM's own versions stay behind for every other pattern */
   keep_original(mrb, string_class, MRB_SYM(__index_str), MRB_SYM(index));
   keep_original(mrb, string_class, MRB_SYM(__rindex_str), MRB_SYM(rindex));
   keep_original(mrb, string_class, MRB_SYM(__aref_str), MRB_OPSYM(aref));
   keep_original(mrb, string_class, MRB_SYM(__slice_str), MRB_SYM(slice));
+  keep_original(mrb, string_class, MRB_SYM(__slice_bang_str), MRB_SYM_B(slice));
   mrb_define_method_id(mrb, string_class, MRB_SYM(index), mrb_string_index, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, string_class, MRB_SYM(rindex), mrb_string_rindex, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, string_class, MRB_OPSYM(aref), mrb_string_aref, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, string_class, MRB_SYM(slice), mrb_string_slice, MRB_ARGS_ARG(1, 1));
+  mrb_define_method_id(mrb, string_class, MRB_SYM_B(slice), mrb_string_slice_bang, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, string_class, MRB_SYM(partition), mrb_string_partition, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, string_class, MRB_SYM(rpartition), mrb_string_rpartition, MRB_ARGS_REQ(1));
 }
