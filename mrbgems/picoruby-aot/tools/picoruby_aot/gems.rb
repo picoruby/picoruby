@@ -67,7 +67,7 @@ module PicorubyAot
     end
 
     # The gem and every PicoRuby gem it depends on, transitively.
-    # Upstream mruby gems (mruby-*) are not in the graph and are skipped.
+    # Upstream mruby gems (mruby-*) under mrbgems/ are not in the graph and are skipped.
     def closure(name)
       seen = Set.new
       queue = [name]
