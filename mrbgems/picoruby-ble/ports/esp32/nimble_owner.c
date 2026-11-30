@@ -19,27 +19,26 @@ static const char *TAG = "prb_ble_evq";
 
 #include "../../include/ble.h"
 
-#define EVQ_DEPTH 32
+#define EVQ_DEPTH 16
 #define EVQ_PKT_MAX PICORUBY_NIMBLE_EVT_MAX
-#define WRQ_DEPTH 32
-#define WRQ_PKT_MAX 256
-#define WRQ_RUBY_PENDING_MAX 16
+#define WRQ_DEPTH 16
+#define WRQ_PKT_MAX BLE_ATT_ATTR_MAX_LEN
 #define HEARTBEAT_PERIOD_US (1000 * 1000)
 #define SYNC_TIMEOUT_TICKS pdMS_TO_TICKS(2000)
 
 typedef struct {
   uint16_t len;
-  bool is_adv;
   uint8_t data[EVQ_PKT_MAX];
 } evq_entry_t;
 
 static evq_entry_t evq[EVQ_DEPTH];
 static int evq_head = 0;
 static int evq_count = 0;
-static uint32_t evq_gen = 0;
+static uint32_t evq_dropped = 0;
 static portMUX_TYPE evq_mux = portMUX_INITIALIZER_UNLOCKED;
 
 typedef struct {
+  uint16_t conn;
   uint16_t ruby_handle;
   uint16_t len;
   uint8_t data[WRQ_PKT_MAX];
@@ -49,45 +48,52 @@ static wrq_entry_t wrq[WRQ_DEPTH];
 static int wrq_head = 0;
 static int wrq_count = 0;
 static uint32_t wrq_dropped = 0;
-static bool wrq_drop_logged = false;
 static portMUX_TYPE wrq_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static bool started = false;
-static volatile bool synced = false;
 static uint8_t own_addr_type = BLE_OWN_ADDR_PUBLIC;
 static SemaphoreHandle_t sync_sem = NULL;
 static esp_timer_handle_t heartbeat_timer = NULL;
-static int heartbeat_depth = 0; // nest count: only the outermost disable actually stops it
-static volatile bool heartbeat_pending = false;
+static bool heartbeat_pending = false;
+static portMUX_TYPE heartbeat_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static void
+heartbeat_mark_pending(void)
+{
+  taskENTER_CRITICAL(&heartbeat_mux);
+  heartbeat_pending = true;
+  taskEXIT_CRITICAL(&heartbeat_mux);
+}
+
+static bool
+heartbeat_take_pending(void)
+{
+  taskENTER_CRITICAL(&heartbeat_mux);
+  bool pending = heartbeat_pending;
+  heartbeat_pending = false;
+  taskEXIT_CRITICAL(&heartbeat_mux);
+  return pending;
+}
 
 void
-picoruby_nimble_enqueue_event(const uint8_t *pkt, uint16_t len, bool coalesce_adv)
+picoruby_nimble_enqueue_event(const uint8_t *pkt, uint16_t len)
 {
   if (len > EVQ_PKT_MAX) {
-    len = EVQ_PKT_MAX;
+    ESP_LOGE(TAG, "event of %u bytes exceeds %d, dropped", (unsigned)len, EVQ_PKT_MAX);
+    return;
   }
   taskENTER_CRITICAL(&evq_mux);
-  int slot = -1;
-  if (coalesce_adv && evq_count > 0) {
-    int tail = (evq_head + evq_count - 1) % EVQ_DEPTH;
-    if (evq[tail].is_adv) slot = tail;
+  if (evq_count >= EVQ_DEPTH) {
+    evq_dropped++;
+    uint32_t dropped = evq_dropped;
+    taskEXIT_CRITICAL(&evq_mux);
+    ESP_LOGW(TAG, "event queue full (depth=%d), dropping newest; total dropped=%lu",
+             EVQ_DEPTH, (unsigned long)dropped);
+    return;
   }
-  if (slot == evq_head) evq_gen++;
-  if (slot < 0) {
-    if (evq_count == EVQ_DEPTH) {
-      if (coalesce_adv) {
-        taskEXIT_CRITICAL(&evq_mux);
-        return;
-      }
-      evq_head = (evq_head + 1) % EVQ_DEPTH;
-      evq_count--;
-      evq_gen++;
-    }
-    slot = (evq_head + evq_count) % EVQ_DEPTH;
-    evq_count++;
-  }
+  int slot = (evq_head + evq_count) % EVQ_DEPTH;
+  evq_count++;
   evq[slot].len = len;
-  evq[slot].is_adv = coalesce_adv;
   memcpy(evq[slot].data, pkt, len);
   taskEXIT_CRITICAL(&evq_mux);
 }
@@ -98,29 +104,26 @@ picoruby_nimble_reset_events(void)
   taskENTER_CRITICAL(&evq_mux);
   evq_head = 0;
   evq_count = 0;
-  evq_gen++;
   taskEXIT_CRITICAL(&evq_mux);
-  heartbeat_pending = false;
+  heartbeat_take_pending();
 }
 
 int
-picoruby_nimble_enqueue_write(uint16_t ruby_handle, const uint8_t *data, uint16_t len)
+picoruby_nimble_enqueue_write(uint16_t conn, uint16_t ruby_handle, const uint8_t *data, uint16_t len)
 {
   if (ruby_handle == 0 || len == 0 || len > WRQ_PKT_MAX) return -1;
   taskENTER_CRITICAL(&wrq_mux);
-  if (wrq_count == WRQ_DEPTH) {
+  if (wrq_count >= WRQ_DEPTH) {
     wrq_dropped++;
-    bool first = !wrq_drop_logged;
-    wrq_drop_logged = true;
+    uint32_t dropped = wrq_dropped;
     taskEXIT_CRITICAL(&wrq_mux);
-    if (first) {
-      ESP_LOGW(TAG, "write queue full (depth=%d), dropping; total dropped=%lu",
-               WRQ_DEPTH, (unsigned long)wrq_dropped);
-    }
+    ESP_LOGW(TAG, "write queue full (depth=%d), dropping; total dropped=%lu",
+             WRQ_DEPTH, (unsigned long)dropped);
     return -1;
   }
   int slot = (wrq_head + wrq_count) % WRQ_DEPTH;
   wrq_count++;
+  wrq[slot].conn = conn;
   wrq[slot].ruby_handle = ruby_handle;
   wrq[slot].len = len;
   memcpy(wrq[slot].data, data, len);
@@ -134,7 +137,6 @@ picoruby_nimble_reset_writes(void)
   taskENTER_CRITICAL(&wrq_mux);
   wrq_head = 0;
   wrq_count = 0;
-  wrq_drop_logged = false;
   taskEXIT_CRITICAL(&wrq_mux);
 }
 
@@ -143,6 +145,7 @@ flush_writes(void)
 {
   static uint8_t buf[WRQ_PKT_MAX];
   for (;;) {
+    uint16_t conn;
     uint16_t handle;
     uint16_t len;
     taskENTER_CRITICAL(&wrq_mux);
@@ -150,12 +153,12 @@ flush_writes(void)
       taskEXIT_CRITICAL(&wrq_mux);
       return;
     }
+    conn = wrq[wrq_head].conn;
     handle = wrq[wrq_head].ruby_handle;
     len = wrq[wrq_head].len;
     memcpy(buf, wrq[wrq_head].data, len);
     taskEXIT_CRITICAL(&wrq_mux);
-    if (BLE_write_pending(handle) >= WRQ_RUBY_PENDING_MAX) return;
-    if (BLE_write_data(handle, buf, len) != 0) return;
+    if (picoruby_ble_peripheral_deliver_write(conn, handle, buf, len) != 0) return;
     taskENTER_CRITICAL(&wrq_mux);
     wrq_head = (wrq_head + 1) % WRQ_DEPTH;
     wrq_count--;
@@ -169,7 +172,6 @@ drain_events(void)
   static uint8_t buf[EVQ_PKT_MAX];
   for (;;) {
     uint16_t len;
-    uint32_t gen;
     taskENTER_CRITICAL(&evq_mux);
     if (evq_count == 0) {
       taskEXIT_CRITICAL(&evq_mux);
@@ -177,15 +179,10 @@ drain_events(void)
     }
     len = evq[evq_head].len;
     memcpy(buf, evq[evq_head].data, len);
-    gen = evq_gen;
+    evq_head = (evq_head + 1) % EVQ_DEPTH;
+    evq_count--;
     taskEXIT_CRITICAL(&evq_mux);
-    if (BLE_push_event(buf, len) != 0) return;
-    taskENTER_CRITICAL(&evq_mux);
-    if (gen == evq_gen) {
-      evq_head = (evq_head + 1) % EVQ_DEPTH;
-      evq_count--;
-    }
-    taskEXIT_CRITICAL(&evq_mux);
+    BLE_push_event(buf, len);
   }
 }
 
@@ -193,7 +190,7 @@ static void
 heartbeat_timer_cb(void *arg)
 {
   (void)arg;
-  heartbeat_pending = true;
+  heartbeat_mark_pending();
 }
 
 void
@@ -202,32 +199,15 @@ picoruby_nimble_pump(void)
   flush_writes();
   picoruby_ble_refresh_read_mirrors();
   drain_events();
-  if (heartbeat_pending) {
-    heartbeat_pending = false;
-    if (BLE_heartbeat() != 0) heartbeat_pending = true;
-  }
+  if (heartbeat_take_pending()) BLE_heartbeat();
 }
 
 void
 picoruby_nimble_heartbeat_enable(bool enable)
 {
   if (heartbeat_timer == NULL) return;
-  if (enable) {
-    if (heartbeat_depth++ > 0) return;
-    esp_timer_start_periodic(heartbeat_timer, HEARTBEAT_PERIOD_US);
-  } else {
-    if (heartbeat_depth > 0) heartbeat_depth--;
-    if (heartbeat_depth > 0) return;
-    esp_timer_stop(heartbeat_timer);
-  }
-}
-
-// Unconditional stop, not depth-gated: runs on every BLE_init and must not carry nesting state across sessions.
-static void
-heartbeat_force_stop(void)
-{
-  heartbeat_depth = 0;
-  if (heartbeat_timer) esp_timer_stop(heartbeat_timer);
+  esp_timer_stop(heartbeat_timer);
+  if (enable) esp_timer_start_periodic(heartbeat_timer, HEARTBEAT_PERIOD_US);
 }
 
 static void
@@ -237,7 +217,6 @@ on_sync(void)
   if (ble_hs_id_infer_auto(0, &own_addr_type) != 0) {
     own_addr_type = 0;
   }
-  synced = true;
   if (sync_sem) xSemaphoreGive(sync_sem);
 }
 
@@ -245,7 +224,6 @@ static void
 on_reset(int reason)
 {
   (void)reason;
-  synced = false;
 }
 
 static void
@@ -279,10 +257,13 @@ picoruby_nimble_start(picoruby_nimble_setup_fn setup)
     err = nvs_flash_init();
   }
   if (err != ESP_OK) {
+    ESP_LOGE(TAG, "nvs_flash_init failed: %d", err);
     return -1;
   }
 
-  if (nimble_port_init() != ESP_OK) {
+  esp_err_t port_err = nimble_port_init();
+  if (port_err != ESP_OK) {
+    ESP_LOGE(TAG, "nimble_port_init failed: %d", port_err);
     return -1;
   }
 
@@ -295,20 +276,21 @@ picoruby_nimble_start(picoruby_nimble_setup_fn setup)
   ble_hs_cfg.sm_sc = 0;
 
   if (setup && setup() != 0) {
+    ESP_LOGE(TAG, "GATT service registration failed");
     nimble_port_deinit();
     return -1;
   }
 
   ensure_timers();
-  picoruby_nimble_attach_vm(NULL);
+  picoruby_nimble_attach_vm();
   picoruby_nimble_reset_events();
   picoruby_nimble_reset_writes();
 
   if (sync_sem == NULL) sync_sem = xSemaphoreCreateBinary();
-  synced = false;
   nimble_port_freertos_init(host_task);
 
   if (xSemaphoreTake(sync_sem, SYNC_TIMEOUT_TICKS) != pdTRUE) {
+    ESP_LOGE(TAG, "NimBLE host did not sync");
     nimble_port_stop();
     nimble_port_deinit();
     return -1;
@@ -322,12 +304,11 @@ int
 picoruby_nimble_stop(void)
 {
   if (!started) return 0;
-  heartbeat_force_stop();
+  picoruby_nimble_heartbeat_enable(false);
   ble_gap_adv_stop();
   ble_gap_disc_cancel();
   nimble_port_stop();
   nimble_port_deinit();
-  synced = false;
   started = false;
   return 0;
 }

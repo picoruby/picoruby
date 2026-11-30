@@ -1,7 +1,7 @@
 require 'mbedtls'
 begin
   require 'cyw43'
-rescue LoadError # Only LoadError should be rescued
+rescue LoadError
 end
 
 class BLE

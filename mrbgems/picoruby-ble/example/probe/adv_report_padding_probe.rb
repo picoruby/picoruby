@@ -60,4 +60,4 @@ rescue => e
 end
 
 probe = AdvProbe.new
-probe.scan(scan_type: :active, stop_state: :no_stop)
+probe.scan(stop_state: :no_stop)

@@ -1,6 +1,11 @@
+#include <stddef.h>
 #include "nimble_owner.h"
 #include "../../../picoruby-machine/include/hal.h"
+
+#if defined(PICORB_VM_MRUBY)
 #include "mruby/error.h"
+
+extern mrb_state *global_mrb;
 
 static mrb_value
 pump_body(mrb_state *mrb, void *ud)
@@ -22,8 +27,24 @@ pump_service(mrb_state *mrb, void *ud)
 }
 
 void
-picoruby_nimble_attach_vm(void *vm)
+picoruby_nimble_attach_vm(void)
 {
-  if (vm == NULL) return;
-  picorb_scheduler_service_add((mrb_state *)vm, pump_service, NULL);
+  picorb_scheduler_service_add(global_mrb, pump_service, NULL);
 }
+
+#elif defined(PICORB_VM_MRUBYC)
+
+static void
+pump_service(void *ud)
+{
+  (void)ud;
+  picoruby_nimble_pump();
+}
+
+void
+picoruby_nimble_attach_vm(void)
+{
+  picorb_scheduler_service_add(pump_service, NULL);
+}
+
+#endif

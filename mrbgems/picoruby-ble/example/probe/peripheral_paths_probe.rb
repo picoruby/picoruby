@@ -40,7 +40,7 @@ class PeripheralPathsProbe < BLE
     @counter = 0
     @notify_on = false
     @connected = false
-    @disconnects = 0
+    @connections = 0
     puts "[probe] handles notify=#{@notify_handle} cccd=#{@cccd_handle} write=#{@write_handle}"
   end
 
@@ -53,6 +53,7 @@ class PeripheralPathsProbe < BLE
     when EVT_MTU
       puts "[probe] P1 MTU_EXCHANGE_COMPLETE raw=#{event_packet.bytesize}"
       @connected = true
+      @connections += 1
     when EVT_CAN_SEND_NOW
       puts "[probe] P3 CAN_SEND_NOW"
       notify @notify_handle
@@ -61,9 +62,7 @@ class PeripheralPathsProbe < BLE
       puts "[probe] P6 DISCONNECTION_COMPLETE"
       @notify_on = false
       @connected = false
-      @disconnects += 1
-      # Gated on the probe's own disconnect count, not a peer write, so P7 stays independent of whether P2/P5 deliver.
-      if @disconnects >= 2
+      if @connections >= 2
         advertise(nil)
         puts "[probe] P7 stop_advertise called"
       else

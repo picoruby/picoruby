@@ -30,10 +30,15 @@ static const char *BLE_TAG = "prb_ble_evq";
 #define EVT_GATT_CHARACTERISTIC_QUERY_RESULT 0xA2
 #define EVT_GATT_ALL_DESCRIPTORS_QUERY_RESULT 0xA4
 #define EVT_GATT_CHARACTERISTIC_VALUE_QUERY_RESULT 0xA5
-#define EVT_GATT_NOTIFICATION 0xA7
-#define EVT_GATT_INDICATION 0xA8
 
+#define HCI_STATE_OFF 0
+#define HCI_STATE_INITIALIZING 1
 #define HCI_STATE_WORKING 2
+#define HCI_STATE_HALTING 3
+#define HCI_STATE_SLEEPING 4
+#define HCI_STATE_FALLING_ASLEEP 5
+#define HCI_POWER_ON 1
+#define HCI_POWER_SLEEP 2
 
 #define BLOB_FLAG_READ 0x0002
 #define BLOB_FLAG_WRITE_NO_RSP 0x0004
@@ -46,18 +51,68 @@ static const char *BLE_TAG = "prb_ble_evq";
 #define GATT_CHARACTERISTIC_UUID 0x2803
 #define GATT_CCCD_UUID 0x2902
 
-#define GATT_EVENT_PAYLOAD_OFFSET 8
 #define VALUE_EVENT_DATA_MAX (PICORUBY_NIMBLE_EVT_MAX - GATT_EVENT_PAYLOAD_OFFSET - 4)
 
 #define RDM_SLOTS 16
-#define RDM_MAX 256
+#define RDM_MAX BLE_ATT_ATTR_MAX_LEN
 
 static enum BLE_role_t role = BLE_ROLE_NONE;
+static uint8_t power_state = HCI_STATE_OFF;
+
+static void
+power_state_reset(void)
+{
+  power_state = HCI_STATE_OFF;
+}
+
+bool
+picoruby_ble_role_peripheral(void)
+{
+  return role == BLE_ROLE_PERIPHERAL;
+}
+
+static uint16_t
+value_event_len(uint16_t vlen)
+{
+  if (vlen <= VALUE_EVENT_DATA_MAX) return vlen;
+  ESP_LOGE(BLE_TAG, "value of %u bytes truncated to %u", (unsigned)vlen, (unsigned)VALUE_EVENT_DATA_MAX);
+  return VALUE_EVENT_DATA_MAX;
+}
 
 static uint8_t  rdm_buf[RDM_SLOTS][RDM_MAX];
 static uint16_t rdm_len[RDM_SLOTS];
+static bool     rdm_oversize[RDM_SLOTS];
 static int      rdm_used = 0;
 static portMUX_TYPE rdm_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static uint16_t
+mirror_load(int slot, uint8_t *out)
+{
+  taskENTER_CRITICAL(&rdm_mux);
+  uint16_t n = rdm_len[slot];
+  if (n > 0) memcpy(out, rdm_buf[slot], n);
+  taskEXIT_CRITICAL(&rdm_mux);
+  return n;
+}
+
+static void
+mirror_store(int slot, const uint8_t *data, uint16_t n)
+{
+  taskENTER_CRITICAL(&rdm_mux);
+  memcpy(rdm_buf[slot], data, n);
+  rdm_len[slot] = n;
+  taskEXIT_CRITICAL(&rdm_mux);
+}
+
+static void
+mirror_set_oversize(int slot, bool oversize, uint16_t ruby_handle, uint16_t len)
+{
+  if (oversize && !rdm_oversize[slot]) {
+    ESP_LOGE(BLE_TAG, "read value of %u bytes for handle %u exceeds the ATT maximum of %u; peers read its first %u bytes",
+             (unsigned)len, (unsigned)ruby_handle, (unsigned)RDM_MAX, (unsigned)RDM_MAX);
+  }
+  rdm_oversize[slot] = oversize;
+}
 
 static void
 uuid_to_le128(const ble_uuid_any_t *u, uint8_t out[16])
@@ -153,35 +208,31 @@ gatt_access_cb(uint16_t conn, uint16_t attr_handle, struct ble_gatt_access_ctxt 
   switch (ctxt->op) {
     case BLE_GATT_ACCESS_OP_READ_CHR:
     case BLE_GATT_ACCESS_OP_READ_DSC: {
-      static uint8_t rd_tmp[RDM_MAX]; // static is safe: this callback has only one caller task
+      static uint8_t rd_tmp[RDM_MAX];
       const uint8_t *data = e->static_value;
       uint16_t len = e->static_len;
       if (e->mirror_slot >= 0) {
-        uint16_t n;
-        taskENTER_CRITICAL(&rdm_mux);
-        n = rdm_len[e->mirror_slot];
-        if (n > 0) memcpy(rd_tmp, rdm_buf[e->mirror_slot], n);
-        taskEXIT_CRITICAL(&rdm_mux);
+        uint16_t n = mirror_load(e->mirror_slot, rd_tmp);
         if (n > 0) {
           data = rd_tmp;
           len = n;
         }
       }
       if (data == NULL || len == 0) return 0;
-      return os_mbuf_append(ctxt->om, data, len) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES; // can allocate, so called after the critical section exits
+      return os_mbuf_append(ctxt->om, data, len) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
     }
     case BLE_GATT_ACCESS_OP_WRITE_CHR:
     case BLE_GATT_ACCESS_OP_WRITE_DSC: {
-      static uint8_t buf[256];
+      static uint8_t buf[BLE_ATT_ATTR_MAX_LEN];
       uint16_t out_len = 0;
       if (OS_MBUF_PKTLEN(ctxt->om) > sizeof(buf)) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
       if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof(buf), &out_len) != 0) {
         return BLE_ATT_ERR_UNLIKELY;
       }
-      if (picoruby_nimble_enqueue_write(e->ruby_handle, buf, out_len) != 0) {
+      if (out_len == 0) return 0;
+      if (picoruby_nimble_enqueue_write(conn, e->ruby_handle, buf, out_len) != 0) {
         return BLE_ATT_ERR_INSUFFICIENT_RES;
       }
-      con_handle = conn;
       return 0;
     }
     default:
@@ -192,18 +243,15 @@ gatt_access_cb(uint16_t conn, uint16_t attr_handle, struct ble_gatt_access_ctxt 
 void
 picoruby_ble_refresh_read_mirrors(void)
 {
-  static uint8_t tmp[RDM_MAX];
   for (int i = 0; i < attr_map_count; i++) {
     attr_map_t *e = &attr_map[i];
     if (e->mirror_slot < 0) continue;
     BLE_read_value_t rv = { .att_handle = e->ruby_handle, .data = NULL, .size = 0 };
     if (BLE_read_data(&rv) != 0 || rv.data == NULL) continue;
-    uint16_t n = rv.size > RDM_MAX ? RDM_MAX : rv.size;
-    memcpy(tmp, rv.data, n);
-    taskENTER_CRITICAL(&rdm_mux);
-    memcpy(rdm_buf[e->mirror_slot], tmp, n);
-    rdm_len[e->mirror_slot] = n;
-    taskEXIT_CRITICAL(&rdm_mux);
+    uint16_t n = rv.size;
+    mirror_set_oversize(e->mirror_slot, n > RDM_MAX, e->ruby_handle, n);
+    if (n > RDM_MAX) n = RDM_MAX;
+    mirror_store(e->mirror_slot, rv.data, n);
   }
 }
 
@@ -285,6 +333,7 @@ mirror_assign(attr_map_t *e, uint16_t flags)
   }
   e->mirror_slot = (int16_t)rdm_used++;
   rdm_len[e->mirror_slot] = 0;
+  rdm_oversize[e->mirror_slot] = false;
 }
 
 static int
@@ -382,6 +431,7 @@ parse_att_db(const uint8_t *db, size_t db_len)
 static int
 register_services(void)
 {
+  power_state_reset();
   if (!have_services) return 0;
   int rc = ble_gatts_count_cfg(svc_defs);
   if (rc == 0) rc = ble_gatts_add_svcs(svc_defs);
@@ -389,10 +439,27 @@ register_services(void)
 }
 
 static void
-picoruby_ble_synth_state_working(void)
+synth_state(uint8_t state)
 {
-  uint8_t p[3] = { EVT_BTSTACK_STATE, 1, HCI_STATE_WORKING };
-  picoruby_nimble_enqueue_event(p, sizeof(p), false);
+  uint8_t p[3] = { EVT_BTSTACK_STATE, 1, state };
+  picoruby_nimble_enqueue_event(p, sizeof(p));
+}
+
+static void
+power_quiet(void)
+{
+  switch (role) {
+    case BLE_ROLE_PERIPHERAL:
+    case BLE_ROLE_BROADCASTER:
+      BLE_peripheral_stop_advertise();
+      break;
+    case BLE_ROLE_CENTRAL:
+    case BLE_ROLE_OBSERVER:
+      ble_gap_disc_cancel();
+      break;
+    default:
+      break;
+  }
 }
 
 static void
@@ -405,12 +472,19 @@ gatt_event_header(uint8_t *p, uint8_t type, uint8_t len, uint16_t conn)
 }
 
 static void
+enqueue_gatt_event(const uint8_t *p, uint16_t len)
+{
+  if (role != BLE_ROLE_CENTRAL) return;
+  picoruby_nimble_enqueue_event(p, len);
+}
+
+static void
 synth_query_complete(uint16_t conn, uint8_t status)
 {
   uint8_t p[GATT_EVENT_PAYLOAD_OFFSET + 1];
   gatt_event_header(p, EVT_GATT_QUERY_COMPLETE, sizeof(p) - 2, conn);
   p[GATT_EVENT_PAYLOAD_OFFSET] = status;
-  picoruby_nimble_enqueue_event(p, sizeof(p), false);
+  enqueue_gatt_event(p, sizeof(p));
 }
 
 static uint8_t
@@ -439,7 +513,7 @@ synth_le_connection_complete(uint16_t handle, uint8_t status)
     put_le16(p + 16, desc.conn_latency);
     put_le16(p + 18, desc.supervision_timeout);
   }
-  picoruby_nimble_enqueue_event(p, sizeof(p), false);
+  picoruby_nimble_enqueue_event(p, sizeof(p));
 }
 
 static void
@@ -447,7 +521,7 @@ synth_disconnection_complete(uint16_t handle, uint8_t reason)
 {
   uint8_t p[6] = { EVT_DISCONNECTION_COMPLETE, 4, 0, 0, 0, reason };
   put_le16(p + 3, handle);
-  picoruby_nimble_enqueue_event(p, sizeof(p), false);
+  picoruby_nimble_enqueue_event(p, sizeof(p));
 }
 
 static void
@@ -456,14 +530,18 @@ synth_mtu_exchange_complete(uint16_t conn, uint16_t mtu)
   uint8_t p[6] = { EVT_ATT_MTU_EXCHANGE_COMPLETE, 4, 0, 0, 0, 0 };
   put_le16(p + 2, conn);
   put_le16(p + 4, mtu);
-  picoruby_nimble_enqueue_event(p, sizeof(p), false);
+  picoruby_nimble_enqueue_event(p, sizeof(p));
 }
 
 static void
 synth_advertising_report(const struct ble_gap_disc_desc *d)
 {
+  if (d->length_data > 31) {
+    ESP_LOGW(BLE_TAG, "advertising report of %u bytes dropped", (unsigned)d->length_data);
+    return;
+  }
   uint8_t p[14 + 31];
-  uint8_t dlen = d->length_data > 31 ? 31 : d->length_data;
+  uint8_t dlen = d->length_data;
   p[0] = EVT_GAP_ADVERTISING_REPORT;
   p[2] = d->event_type;
   p[3] = d->addr.type;
@@ -477,7 +555,7 @@ synth_advertising_report(const struct ble_gap_disc_desc *d)
     total_len = 14;
   }
   p[1] = (uint8_t)(total_len - 2);
-  picoruby_nimble_enqueue_event(p, total_len, true);
+  picoruby_nimble_enqueue_event(p, total_len);
 }
 
 int
@@ -487,8 +565,8 @@ picoruby_ble_gap_event(struct ble_gap_event *event, void *arg)
   switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
       if (event->connect.status == 0) {
-        con_handle = event->connect.conn_handle;
         if (role == BLE_ROLE_CENTRAL) {
+          ble_gattc_exchange_mtu(event->connect.conn_handle, NULL, NULL);
           synth_le_connection_complete(event->connect.conn_handle, 0);
         }
       } else if (role == BLE_ROLE_CENTRAL) {
@@ -499,12 +577,13 @@ picoruby_ble_gap_event(struct ble_gap_event *event, void *arg)
       }
       break;
     case BLE_GAP_EVENT_DISCONNECT:
-      con_handle = 0xffff;
       if (role == BLE_ROLE_PERIPHERAL || role == BLE_ROLE_CENTRAL) {
         synth_disconnection_complete(event->disconnect.conn.conn_handle,
                                      (uint8_t)event->disconnect.reason);
       }
       if (role == BLE_ROLE_PERIPHERAL) {
+        synth_disconnection_complete(event->disconnect.conn.conn_handle,
+                                     (uint8_t)event->disconnect.reason);
         picoruby_ble_peripheral_rearm_adv();
       }
       break;
@@ -525,8 +604,7 @@ picoruby_ble_gap_event(struct ble_gap_event *event, void *arg)
         uint8_t v[2] = { 0x00, 0x00 };
         if (event->subscribe.cur_notify) v[0] = 0x01;
         else if (event->subscribe.cur_indicate) v[0] = 0x02;
-        picoruby_nimble_enqueue_write(e->cccd_ruby_handle, v, 2);
-        con_handle = event->subscribe.conn_handle;
+        picoruby_nimble_enqueue_write(event->subscribe.conn_handle, e->cccd_ruby_handle, v, 2);
       }
       break;
     }
@@ -535,19 +613,6 @@ picoruby_ble_gap_event(struct ble_gap_event *event, void *arg)
         synth_advertising_report(&event->disc);
       }
       break;
-    case BLE_GAP_EVENT_NOTIFY_RX: {
-      if (role != BLE_ROLE_CENTRAL) break;
-      uint16_t vlen = OS_MBUF_PKTLEN(event->notify_rx.om);
-      if (vlen > VALUE_EVENT_DATA_MAX) vlen = VALUE_EVENT_DATA_MAX;
-      uint8_t p[GATT_EVENT_PAYLOAD_OFFSET + 4 + VALUE_EVENT_DATA_MAX];
-      gatt_event_header(p, event->notify_rx.indication ? EVT_GATT_INDICATION : EVT_GATT_NOTIFICATION,
-                        GATT_EVENT_PAYLOAD_OFFSET + 2 + vlen, event->notify_rx.conn_handle);
-      put_le16(p + GATT_EVENT_PAYLOAD_OFFSET, event->notify_rx.attr_handle);
-      put_le16(p + GATT_EVENT_PAYLOAD_OFFSET + 2, vlen);
-      os_mbuf_copydata(event->notify_rx.om, 0, vlen, p + GATT_EVENT_PAYLOAD_OFFSET + 4);
-      picoruby_nimble_enqueue_event(p, GATT_EVENT_PAYLOAD_OFFSET + 4 + vlen, false);
-      break;
-    }
     default:
       break;
   }
@@ -561,7 +626,6 @@ BLE_init(const uint8_t *profile_data, int ble_role)
   if (picoruby_nimble_started()) {
     picoruby_nimble_stop();
   }
-  con_handle = 0xffff;
   have_services = false;
   attr_map_count = 0;
   rdm_used = 0;
@@ -573,9 +637,15 @@ BLE_init(const uint8_t *profile_data, int ble_role)
   if (profile_data) {
     size_t len = att_db_byte_length(profile_data);
     owned_profile_data = (uint8_t *)malloc(len);
-    if (owned_profile_data == NULL) return -1;
+    if (owned_profile_data == NULL) {
+      ESP_LOGE(BLE_TAG, "profile copy allocation failed: %u bytes", (unsigned)len);
+      return -1;
+    }
     memcpy(owned_profile_data, profile_data, len);
-    if (parse_att_db(owned_profile_data, len) < 0) return -1;
+    if (parse_att_db(owned_profile_data, len) < 0) {
+      ESP_LOGE(BLE_TAG, "profile could not be converted to NimBLE service definitions");
+      return -1;
+    }
   }
 
   return picoruby_nimble_start(register_services);
@@ -585,25 +655,38 @@ void
 BLE_hci_power_control(uint8_t power_mode)
 {
   if (!picoruby_nimble_started()) return;
-  if (power_mode == 1) {
+  if (power_mode == HCI_POWER_ON) {
     picoruby_nimble_reset_events();
     picoruby_nimble_heartbeat_enable(true);
-    picoruby_ble_synth_state_working();
-  } else {
-    picoruby_nimble_heartbeat_enable(false);
-    switch (role) {
-      case BLE_ROLE_PERIPHERAL:
-      case BLE_ROLE_BROADCASTER:
-        BLE_peripheral_stop_advertise();
-        break;
-      case BLE_ROLE_CENTRAL:
-      case BLE_ROLE_OBSERVER:
-        ble_gap_disc_cancel();
-        break;
-      default:
-        break;
+    if (power_state == HCI_STATE_WORKING) {
+      synth_state(HCI_STATE_WORKING);
+      return;
     }
+    synth_state(HCI_STATE_INITIALIZING);
+    power_state = HCI_STATE_WORKING;
+    synth_state(HCI_STATE_WORKING);
+    return;
   }
+  picoruby_nimble_heartbeat_enable(false);
+  if (power_state == HCI_STATE_OFF) {
+    synth_state(HCI_STATE_OFF);
+    return;
+  }
+  if (power_mode == HCI_POWER_SLEEP) {
+    if (power_state == HCI_STATE_SLEEPING) {
+      synth_state(HCI_STATE_SLEEPING);
+      return;
+    }
+    synth_state(HCI_STATE_FALLING_ASLEEP);
+    power_quiet();
+    power_state = HCI_STATE_SLEEPING;
+    synth_state(HCI_STATE_SLEEPING);
+    return;
+  }
+  synth_state(HCI_STATE_HALTING);
+  power_quiet();
+  power_state = HCI_STATE_OFF;
+  synth_state(HCI_STATE_OFF);
 }
 
 void
@@ -633,7 +716,7 @@ disc_svc_cb(uint16_t conn, const struct ble_gatt_error *error,
     put_le16(p + GATT_EVENT_PAYLOAD_OFFSET, service->start_handle);
     put_le16(p + GATT_EVENT_PAYLOAD_OFFSET + 2, service->end_handle);
     uuid_to_le128(&service->uuid, p + GATT_EVENT_PAYLOAD_OFFSET + 4);
-    picoruby_nimble_enqueue_event(p, sizeof(p), false);
+    enqueue_gatt_event(p, sizeof(p));
   } else {
     synth_query_complete(conn, status_to_u8(error->status));
   }
@@ -650,7 +733,7 @@ emit_characteristic(uint16_t conn, const struct ble_gatt_chr *c, uint16_t end_ha
   put_le16(p + GATT_EVENT_PAYLOAD_OFFSET + 4, end_handle);
   put_le16(p + GATT_EVENT_PAYLOAD_OFFSET + 6, c->properties);
   uuid_to_le128(&c->uuid, p + GATT_EVENT_PAYLOAD_OFFSET + 8);
-  picoruby_nimble_enqueue_event(p, sizeof(p), false);
+  enqueue_gatt_event(p, sizeof(p));
 }
 
 static int
@@ -685,7 +768,7 @@ disc_dsc_cb(uint16_t conn, const struct ble_gatt_error *error,
     gatt_event_header(p, EVT_GATT_ALL_DESCRIPTORS_QUERY_RESULT, sizeof(p) - 2, conn);
     put_le16(p + GATT_EVENT_PAYLOAD_OFFSET, dsc->handle);
     uuid_to_le128(&dsc->uuid, p + GATT_EVENT_PAYLOAD_OFFSET + 2);
-    picoruby_nimble_enqueue_event(p, sizeof(p), false);
+    enqueue_gatt_event(p, sizeof(p));
   } else {
     synth_query_complete(conn, status_to_u8(error->status));
   }
@@ -698,15 +781,14 @@ read_attr_cb(uint16_t conn, const struct ble_gatt_error *error,
 {
   (void)arg;
   if (error->status == 0 && attr && attr->om) {
-    uint16_t vlen = OS_MBUF_PKTLEN(attr->om);
-    if (vlen > VALUE_EVENT_DATA_MAX) vlen = VALUE_EVENT_DATA_MAX;
+    uint16_t vlen = value_event_len(OS_MBUF_PKTLEN(attr->om));
     uint8_t p[GATT_EVENT_PAYLOAD_OFFSET + 4 + VALUE_EVENT_DATA_MAX];
     gatt_event_header(p, EVT_GATT_CHARACTERISTIC_VALUE_QUERY_RESULT,
                       GATT_EVENT_PAYLOAD_OFFSET + 2 + vlen, conn);
     put_le16(p + GATT_EVENT_PAYLOAD_OFFSET, attr->handle);
     put_le16(p + GATT_EVENT_PAYLOAD_OFFSET + 2, vlen);
     os_mbuf_copydata(attr->om, 0, vlen, p + GATT_EVENT_PAYLOAD_OFFSET + 4);
-    picoruby_nimble_enqueue_event(p, GATT_EVENT_PAYLOAD_OFFSET + 4 + vlen, false);
+    enqueue_gatt_event(p, GATT_EVENT_PAYLOAD_OFFSET + 4 + vlen);
   }
   synth_query_complete(conn, status_to_u8(error->status));
   return 0;
