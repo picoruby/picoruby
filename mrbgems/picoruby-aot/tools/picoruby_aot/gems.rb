@@ -50,7 +50,7 @@ module PicorubyAot
       gems.filter_map do |e|
         dir = File.realpath(e["dir"])
         g = @gems[e["name"]]
-        next if e["name"].start_with?("mruby-")
+        next if dir.start_with?("#{@mrbgems_dir}/") && !e["name"].start_with?("picoruby-")
         g = @gems[e["name"]] = GemInfo.new(dir, name: e["name"]) unless g&.dir == dir
         g.deps = e["deps"]
         g.require_name = e["require_name"] if e["require_name"]
@@ -67,7 +67,7 @@ module PicorubyAot
     end
 
     # The gem and every PicoRuby gem it depends on, transitively.
-    # Upstream mruby gems (mruby-*) are not in the graph and are skipped.
+    # Upstream mruby gems (mruby-*) under mrbgems/ are not in the graph and are skipped.
     def closure(name)
       seen = Set.new
       queue = [name]
