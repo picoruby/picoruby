@@ -41,7 +41,9 @@ For one gem the build does these steps:
 
 The generated C depends on the mrblib files, the gem's RBS, the
 generator sources, the gem's `mrbgem.rake` (the flags live there) and
-the Spinel binary. A change to any of them regenerates.
+the Spinel binary. A change to any of them regenerates. A change to
+another gem does not, even when the gem calls it. To regenerate the C,
+remove `build/<target>/mrbgems/<gem>/aot/` and build again.
 
 ## 2. Build integration
 
