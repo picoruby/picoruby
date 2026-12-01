@@ -1,5 +1,7 @@
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
 
 #include "../../include/ble.h"
 #include "../../include/ble_peripheral.h"
@@ -19,9 +21,23 @@ BLE_peripheral_stop_advertise(void)
   gap_advertisements_enable(0);
 }
 
+/*
+ * gap_advertisements_set_data() keeps the pointer and reads the data
+ * later from hci_run(). The caller passes the buffer of a Ruby string,
+ * which the VM can free after this function returns. Thus, keep a copy
+ * here for BTstack.
+ */
+static uint8_t adv_data_buf[31];
+
 void
 BLE_peripheral_advertise(uint8_t *adv_data, uint8_t adv_data_len, bool connectable)
 {
+  if (sizeof(adv_data_buf) < adv_data_len) {
+    printf("BLE: advertising data of %u bytes exceeds %u, not advertised\n",
+           (unsigned)adv_data_len, (unsigned)sizeof(adv_data_buf));
+    return;
+  }
+  memcpy(adv_data_buf, adv_data, adv_data_len);
   // setup advertisements
   uint16_t adv_int_min = 800;
   uint16_t adv_int_max = 800;
@@ -31,7 +47,7 @@ BLE_peripheral_advertise(uint8_t *adv_data, uint8_t adv_data_len, bool connectab
   bd_addr_t null_addr;
   memset(null_addr, 0, 6);
   gap_advertisements_set_params(adv_int_min, adv_int_max, adv_type, 0, null_addr, channel_map, filter_policy);
-  gap_advertisements_set_data(adv_data_len, adv_data);
+  gap_advertisements_set_data(adv_data_len, adv_data_buf);
   gap_advertisements_enable(1);
 }
 
