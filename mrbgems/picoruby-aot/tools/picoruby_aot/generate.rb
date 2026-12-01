@@ -14,7 +14,7 @@ module PicorubyAot
   class Generator
     Entry = Struct.new(:file, :scope, :name, :singleton, :private, :node, :strip_node, :status, :reason, :cfunc)
 
-    # `deps` are the PicoRuby gems this gem depends on (GemInfo, the
+    # `deps` are the other gems of the build (GemInfo, else the
     # transitive closure): their defs take part in the wait search, so a
     # call into a dependency that suspends the task (JS::Promise#await in
     # picoruby-wasm) keeps the caller in the irep.

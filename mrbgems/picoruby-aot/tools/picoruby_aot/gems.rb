@@ -8,11 +8,12 @@ require "set"
 
 module PicorubyAot
   class GemInfo
-    attr_reader :name, :dir, :require_name, :rbfiles, :sigfiles, :deps
+    attr_reader :name, :dir, :rbfiles, :sigfiles
+    attr_accessor :require_name, :deps
 
-    def initialize(dir)
-      @dir = File.expand_path(dir)
-      @name = File.basename(@dir)
+    def initialize(dir, name: nil)
+      @dir = File.realpath(dir)
+      @name = name || File.basename(dir)
       rake = File.exist?(rakefile) ? File.read(rakefile) : ""
       @require_name = rake[/require_name\s*=\s*['"]([^'"]+)/, 1] || @name.sub(/\Apicoruby-/, "")
       @rbfiles = Dir.glob("#{@dir}/mrblib/**/*.rb").sort
@@ -37,11 +38,23 @@ module PicorubyAot
     attr_reader :gems
 
     def initialize(mrbgems_dir)
-      @mrbgems_dir = File.expand_path(mrbgems_dir)
+      @mrbgems_dir = File.realpath(mrbgems_dir)
       @gems = {}
       Dir.glob("#{@mrbgems_dir}/picoruby-*/").sort.each do |d|
         g = GemInfo.new(d)
         @gems[g.name] = g
+      end
+    end
+
+    def add_build_gems(gems)
+      gems.filter_map do |e|
+        dir = File.realpath(e["dir"])
+        g = @gems[e["name"]]
+        next if dir.start_with?("#{@mrbgems_dir}/") && !e["name"].start_with?("picoruby-")
+        g = @gems[e["name"]] = GemInfo.new(dir, name: e["name"]) unless g&.dir == dir
+        g.deps = e["deps"]
+        g.require_name = e["require_name"] if e["require_name"]
+        g
       end
     end
 
@@ -54,7 +67,7 @@ module PicorubyAot
     end
 
     # The gem and every PicoRuby gem it depends on, transitively.
-    # Upstream mruby gems (mruby-*) are not in the graph and are skipped.
+    # Upstream mruby gems (mruby-*) under mrbgems/ are not in the graph and are skipped.
     def closure(name)
       seen = Set.new
       queue = [name]

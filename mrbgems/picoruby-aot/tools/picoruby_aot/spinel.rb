@@ -39,16 +39,21 @@ module PicorubyAot
       FileUtils.rm_rf(@root)
       FileUtils.mkdir_p(feature_root(:stubs))
       FileUtils.mkdir_p(feature_root(:source))
+      ensure_features
       @graph.each do |g|
         next if g.rbfiles.empty?
-        [:stubs, :source].each do |mode|
-          path = File.join(feature_root(mode), g.require_name + ".rb")
-          FileUtils.mkdir_p(File.dirname(path))
-          body = mode == :source ? g.rbfiles.map { |f| "require_relative #{rel(copy_of(g, f), path).inspect}\n" }.join : "# #{g.name}: provided by RBS stubs\n"
-          File.write(path, body)
-        end
+        path = File.join(feature_root(:source), g.require_name + ".rb")
+        FileUtils.mkdir_p(File.dirname(path))
+        File.write(path, g.rbfiles.map { |f| "require_relative #{rel(copy_of(g, f), path).inspect}\n" }.join)
       end
       self
+    end
+
+    def ensure_features
+      @graph.each do |g|
+        next if g.rbfiles.empty?
+        write_if_changed(File.join(feature_root(:stubs), g.require_name + ".rb"), "# provided by RBS stubs\n")
+      end
     end
 
     # The engine the generated C runs on, which the workspace folds the
@@ -57,13 +62,10 @@ module PicorubyAot
 
     # The copy of mrblib file `f` of gem `g` that Spinel reads: the source
     # with its RUBY_ENGINE branches folded, under src/<gem>/, refreshed when
-    # the source is newer. Positions in the copy are positions in the source.
+    # the folded text changes. Positions in the copy are positions in the source.
     def copy_of(g, f)
       copy = File.join(@root, "src", g.name, f.sub(g.dir + "/", ""))
-      unless File.exist?(copy) && File.mtime(copy) >= File.mtime(f)
-        FileUtils.mkdir_p(File.dirname(copy))
-        File.write(copy, EngineFold.fold(File.read(f), engine: ENGINE))
-      end
+      write_if_changed(copy, EngineFold.fold(File.read(f), engine: ENGINE))
       copy
     end
 
@@ -119,6 +121,14 @@ module PicorubyAot
     end
 
     private
+
+    def write_if_changed(path, content)
+      return if File.exist?(path) && File.read(path) == content
+      FileUtils.mkdir_p(File.dirname(path))
+      tmp = "#{path}.#{Process.pid}.tmp"
+      File.write(tmp, content)
+      File.rename(tmp, path)
+    end
 
     # A require_relative target as a path relative to the requiring file.
     # Spinel 2026.09.12 joins even an absolute target onto the requiring
