@@ -30,11 +30,11 @@ BLE_peripheral_stop_advertise(void)
 static uint8_t adv_data_buf[31];
 
 void
-BLE_peripheral_advertise(uint8_t *adv_data, uint8_t adv_data_len, bool connectable)
+BLE_peripheral_advertise(uint8_t *adv_data, size_t adv_data_len, bool connectable)
 {
   if (sizeof(adv_data_buf) < adv_data_len) {
-    printf("BLE: advertising data of %u bytes exceeds %u, not advertised\n",
-           (unsigned)adv_data_len, (unsigned)sizeof(adv_data_buf));
+    printf("BLE: advertising data of %lu bytes exceeds %u, not advertised\n",
+           (unsigned long)adv_data_len, (unsigned)sizeof(adv_data_buf));
     return;
   }
   memcpy(adv_data_buf, adv_data, adv_data_len);
@@ -47,7 +47,7 @@ BLE_peripheral_advertise(uint8_t *adv_data, uint8_t adv_data_len, bool connectab
   bd_addr_t null_addr;
   memset(null_addr, 0, 6);
   gap_advertisements_set_params(adv_int_min, adv_int_max, adv_type, 0, null_addr, channel_map, filter_policy);
-  gap_advertisements_set_data(adv_data_len, adv_data_buf);
+  gap_advertisements_set_data((uint8_t)adv_data_len, adv_data_buf);
   gap_advertisements_enable(1);
 }
 
