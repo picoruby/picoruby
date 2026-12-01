@@ -334,6 +334,18 @@ The measurements that keep them undeclared are in section 3.
   generated C keeps the guarded `aot_nil_p`. Hot code that only needs
   the truth of a value tests the value itself (`elsif byte`), as
   picoruby-json does since b8798cce.
+- **picoruby-require stays in the irep.** Spinel refuses its mrblib
+  as a whole: `refuse_readonly_global_write()` rejects each assignment
+  to `$LOADED_FEATURES`, `$"`, `$LOAD_PATH`, `$:` and `$-I`, also at
+  the top level, because CRuby raises NameError there. The gem is the
+  place that creates these Arrays (`$LOADED_FEATURES = ["require"]`,
+  `$LOAD_PATH = []`, then `$:` and `$"` as their aliases), so it cannot
+  change them in place as other gems do. `aot_exclude` does not help,
+  because the refusal covers the file, not one def. The gem declares
+  no `spec.aot`, so only the twin compiles it, and the twin prints
+  "spinel produced no types for picoruby-require" with 0/7 defs. Its
+  work is a load path search and a file read, so the C would gain
+  little.
 
 ## 4. How to keep this document current
 
