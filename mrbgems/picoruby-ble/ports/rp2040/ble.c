@@ -202,6 +202,12 @@ BLE_gap_local_bd_addr(uint8_t *local_addr)
   gap_local_bd_addr(local_addr);
 }
 
+void
+BLE_read_value_pushed(uint16_t att_handle)
+{
+  UNUSED(att_handle);
+}
+
 uint8_t
 BLE_discover_primary_services(uint16_t conn_handle)
 {

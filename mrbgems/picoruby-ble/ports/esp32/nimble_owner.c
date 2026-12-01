@@ -197,7 +197,6 @@ void
 picoruby_nimble_pump(void)
 {
   flush_writes();
-  picoruby_ble_refresh_read_mirrors();
   drain_events();
   if (heartbeat_take_pending()) BLE_heartbeat();
 }

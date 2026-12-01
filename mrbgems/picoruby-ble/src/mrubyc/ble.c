@@ -109,6 +109,7 @@ c_push_read_value(mrbc_vm *vm, mrbc_value *v, int argc)
   mrbc_value read_value = GET_ARG(2);
   mrbc_incref(&read_value);  // for hash ownership
   mrbc_hash_set(&read_values, &handle, &read_value);
+  BLE_read_value_pushed((uint16_t)GET_INT_ARG(1));
   mrbc_incref(&read_value);  // for return value
   SET_RETURN(read_value);
 }
