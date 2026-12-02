@@ -58,6 +58,7 @@ The rand methods do not have a modulo bias.
 | `posix`  | `/dev/urandom`    | In PicoRuby.wasm, Emscripten fills it from `crypto.getRandomValues` |
 | `rp2040` | `get_rand_32()`   | pico_rand mixes new entropy on each call: the ROSC on RP2040, the TRNG on RP2350 |
 | `esp32`  | `esp_random()`    | The output is true random only while Wi-Fi or Bluetooth runs |
+| `nrf52`  | The RNG peripheral | Bias correction is on. While OpenThread runs, the bytes come from its entropy pool |
 
 The gem takes one byte from each call of `get_rand_32()` or `esp_random()`.
 
