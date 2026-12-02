@@ -241,17 +241,18 @@ gatt_access_cb(uint16_t conn, uint16_t attr_handle, struct ble_gatt_access_ctxt 
 }
 
 void
-picoruby_ble_refresh_read_mirrors(void)
+BLE_read_value_pushed(uint16_t att_handle)
 {
   for (int i = 0; i < attr_map_count; i++) {
     attr_map_t *e = &attr_map[i];
-    if (e->mirror_slot < 0) continue;
-    BLE_read_value_t rv = { .att_handle = e->ruby_handle, .data = NULL, .size = 0 };
-    if (BLE_read_data(&rv) != 0 || rv.data == NULL) continue;
+    if (e->ruby_handle != att_handle || e->mirror_slot < 0) continue;
+    BLE_read_value_t rv = { .att_handle = att_handle, .data = NULL, .size = 0 };
+    if (BLE_read_data(&rv) != 0 || rv.data == NULL) return;
     uint16_t n = rv.size;
-    mirror_set_oversize(e->mirror_slot, n > RDM_MAX, e->ruby_handle, n);
+    mirror_set_oversize(e->mirror_slot, n > RDM_MAX, att_handle, n);
     if (n > RDM_MAX) n = RDM_MAX;
     mirror_store(e->mirror_slot, rv.data, n);
+    return;
   }
 }
 

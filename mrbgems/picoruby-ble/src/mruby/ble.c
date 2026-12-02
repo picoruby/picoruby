@@ -120,6 +120,7 @@ mrb_push_read_value(mrb_state *mrb, mrb_value self)
   mrb_value read_value;
   mrb_get_args(mrb, "iS", &handle, &read_value);
   mrb_hash_set(mrb, read_values, mrb_int_value(mrb, handle), read_value);
+  BLE_read_value_pushed((uint16_t)handle);
   return read_value;
 }
 

@@ -41,6 +41,7 @@ void BLE_push_event(uint8_t *data, uint16_t size);
 void BLE_heartbeat(void);
 int BLE_write_data(uint16_t att_handle, const uint8_t *data, uint16_t size);
 int BLE_read_data(BLE_read_value_t *read_value);
+void BLE_read_value_pushed(uint16_t att_handle);
 uint8_t BLE_discover_primary_services(uint16_t conn_handle);
 uint8_t BLE_discover_characteristics_for_service(uint16_t conn_handle, uint16_t start_handle, uint16_t end_handle);
 uint8_t BLE_read_value_of_characteristic_using_value_handle(uint16_t conn_handle, uint16_t value_handle);
