@@ -40,8 +40,22 @@ simulation that carries capture positions) runs the program.
 `Regexp::IGNORECASE`, `Regexp::EXTENDED` and `Regexp::MULTILINE`. The
 encoding flags of a literal (`/a/n`, `/a/u`) arrive as letters too: `n`
 sets `Regexp::NOENCODING` and `e`, `s`, `u` set `Regexp::FIXEDENCODING`,
-which `options` and (for `n`) `inspect` report; the pattern reads the same
-either way. The `encoding` argument is accepted and ignored.
+which `options` and (for `n`) `inspect` report. The `encoding` argument is
+accepted and ignored.
+
+Text is UTF-8, and a match reads its subject by character, except by byte:
+a binary subject (`String#b`) is matched one byte at a time, whichever the
+regexp, and so is any subject of an `n` regexp, or of a regexp made from a
+binary pattern String, whose pattern spells a byte past 0x7F (`\xHH` and
+`\ooo` are that byte there). A match by byte reports byte offsets from
+`begin`, `end`, `pre_match`, `=~`, `index` and the rest, which is what
+CRuby reports for a binary string. Two pairings raise
+`Encoding::CompatibilityError`, as in CRuby: an `n` regexp whose pattern
+spells a byte past 0x7F against a UTF-8 string holding one, and a UTF-8
+regexp spelling a character past 0x7F against a binary string holding a
+byte past 0x7F. A pattern that spells nothing past 0x7F reads the same
+either way and matches either kind of string as that string is read: an
+all-ASCII `n` regexp matches a UTF-8 string by character.
 
 The `String` methods take a Regexp or a String as the pattern. `match`,
 `match?` and `=~` compile a String pattern as a regular expression. `sub`,
@@ -126,10 +140,20 @@ the reason and the byte offset in the pattern.
 | `i` | Case folding for ASCII letters only |
 | `m` | `.` also matches a newline |
 | `x` | Whitespace, and `#` to the end of the line, are not part of the pattern outside a class |
-| `n`, `e`, `s`, `u` | Recorded in `options` (`NOENCODING`, `FIXEDENCODING`); text is UTF-8 regardless |
+| `n` | The pattern is read by byte (`\xHH` and `\ooo` are that byte, `\u` is an error), and when it spells a byte past 0x7F, so is any subject it is matched against; `Regexp::NOENCODING` in `options` |
+| `e`, `s`, `u` | Recorded in `options` as `Regexp::FIXEDENCODING`; nothing else changes |
 
 ## Differences from CRuby
 
+- An all-ASCII `n` regexp matches a UTF-8 string by character without a
+  warning (CRuby warns "historical binary regexp match").
+- `Regexp.union` with an `n` regexp or a binary String among its patterns
+  is an `n` regexp (CRuby gives the union a BINARY encoding and
+  `FIXEDENCODING`).
+- mruby/c has no binary Strings, so there a subject is never read by byte
+  on its own account: only an `n` regexp (or a copy of one) matches by
+  byte, and a build without `Encoding` raises `ArgumentError` where
+  `Encoding::CompatibilityError` is meant.
 - `i` folds ASCII letters only. `/é/i` does not match `É`.
 - POSIX classes, and `\p{...}`, which takes their names only, are ASCII:
   `[[:alpha:]]` and `\p{Alpha}` do not match `é`.

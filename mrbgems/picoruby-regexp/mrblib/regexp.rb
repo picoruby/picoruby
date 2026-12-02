@@ -166,8 +166,9 @@ if RUBY_ENGINE == "mruby"
             last = len
             break
           end
-          # an empty match: keep one character and search behind it
-          w = __charlen_at(src, b)
+          # an empty match: keep one unit (a byte for a match by byte, a
+          # character otherwise) and search behind it
+          w = md.__bytes? ? 1 : __charlen_at(src, b)
           result << src.byteslice(b, w).to_s
           pos = b + w
           last = pos
@@ -203,7 +204,7 @@ if RUBY_ENGINE == "mruby"
         yield(caps.empty? ? md[0] : caps)
         if e == b
           break if len <= b
-          pos = b + __charlen_at(src, b)
+          pos = b + (md.__bytes? ? 1 : __charlen_at(src, b))
         else
           pos = e
         end
@@ -306,8 +307,9 @@ if RUBY_ENGINE == "mruby/c"
             last = len
             break
           end
-          # an empty match: keep one character and search behind it
-          w = __charlen_at(src, b)
+          # an empty match: keep one unit (a byte for a match by byte, a
+          # character otherwise) and search behind it
+          w = md.__bytes? ? 1 : __charlen_at(src, b)
           result << src.byteslice(b, w).to_s
           pos = b + w
           last = pos
@@ -364,7 +366,7 @@ if RUBY_ENGINE == "mruby/c"
         block.call(caps.empty? ? md[0] : caps)
         if e == b
           break if len <= b
-          pos = b + __charlen_at(src, b)
+          pos = b + (md.__bytes? ? 1 : __charlen_at(src, b))
         else
           pos = e
         end

@@ -942,7 +942,7 @@ c_string_sub_c(mrbc_vm *vm, mrbc_value v[], int argc)
   const uint8_t *bad_name = NULL;
   size_t bad_len = 0;
   int n = picorb_rx_sub(re->prog, re->scratch, (const uint8_t *)mrbc_string_cstr(&v[0]), (size_t)mrbc_string_size(&v[0]),
-                        (const uint8_t *)mrbc_string_cstr(&v[2]), (size_t)mrbc_string_size(&v[2]), global != 0, last,
+                        (const uint8_t *)mrbc_string_cstr(&v[2]), (size_t)mrbc_string_size(&v[2]), global != 0, bytes != 0, last,
                         emit_to_str, &c, &bad_name, &bad_len);
   if (n < 0) {
     char name[65];
@@ -993,7 +993,7 @@ c_string_scan_c(mrbc_vm *vm, mrbc_value v[], int argc)
   if (bytes < 0) return;
   build_ctx c = { vm, mrbc_array_new(vm, 0), &v[0] };
   int32_t last[PICORB_RX_MAX_NSAVE];
-  int n = picorb_rx_scan(re->prog, re->scratch, (const uint8_t *)mrbc_string_cstr(&v[0]), (size_t)mrbc_string_size(&v[0]), last, scan_match, &c);
+  int n = picorb_rx_scan(re->prog, re->scratch, (const uint8_t *)mrbc_string_cstr(&v[0]), (size_t)mrbc_string_size(&v[0]), bytes != 0, last, scan_match, &c);
   if (regexp_exec_failed(vm, re)) { mrbc_decref(&c.out); return; }
   set_last_match(n ? match_data_new(vm, &v[1], &v[0], last, (int)re->prog[1], bytes) : mrbc_nil_value());
   SET_RETURN(c.out);
@@ -1018,8 +1018,10 @@ c_string_split_c(mrbc_vm *vm, mrbc_value v[], int argc)
     return;
   }
   mrbc_int_t limit = v[2].i;
+  int bytes = regexp_bytes_p(vm, re, &v[0]);
+  if (bytes < 0) return;
   build_ctx c = { vm, mrbc_array_new(vm, 0), &v[0] };
-  picorb_rx_split(re->prog, re->scratch, (const uint8_t *)mrbc_string_cstr(&v[0]), (size_t)mrbc_string_size(&v[0]), (long)limit, split_piece, &c);
+  picorb_rx_split(re->prog, re->scratch, (const uint8_t *)mrbc_string_cstr(&v[0]), (size_t)mrbc_string_size(&v[0]), (long)limit, bytes != 0, split_piece, &c);
   if (regexp_exec_failed(vm, re)) { mrbc_decref(&c.out); return; }
   if (limit == 0) {
     /* trailing empty pieces go, as in CRuby */
@@ -1164,7 +1166,7 @@ regexp_rmatch_at(mrbc_vm *vm, mrbc_value *re_obj, const mrbc_value *str, mrbc_in
   if (cpos > chars) cpos = chars;
   long b = bytes ? (long)cpos : picorb_utf8_char_to_byte(s, len, (long)cpos);
   int32_t caps[PICORB_RX_MAX_NSAVE];
-  int hit = picorb_rx_rindex(re->prog, re->scratch, s, len, (size_t)b, caps);
+  int hit = picorb_rx_rindex(re->prog, re->scratch, s, len, (size_t)b, bytes != 0, caps);
   if (regexp_exec_failed(vm, re)) return mrbc_nil_value();
   if (!hit) {
     set_last_match(mrbc_nil_value());

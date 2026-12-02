@@ -923,7 +923,7 @@ sub_string(mrb_state *mrb, mrb_value self, mrb_value re_obj, mrb_value repl, mrb
   const uint8_t *bad_name = NULL;
   size_t bad_len = 0;
   int n = picorb_rx_sub(re->prog, re->scratch, (const uint8_t *)RSTRING_PTR(self), (size_t)RSTRING_LEN(self),
-                        (const uint8_t *)RSTRING_PTR(repl), (size_t)RSTRING_LEN(repl), global, last,
+                        (const uint8_t *)RSTRING_PTR(repl), (size_t)RSTRING_LEN(repl), global, bytes, last,
                         emit_to_str, &c, &bad_name, &bad_len);
   if (n < 0) {
     mrb_raisef(mrb, E_INDEX_ERROR, "undefined group name reference: %l", (const char *)bad_name, bad_len);
@@ -1113,7 +1113,7 @@ scan_all(mrb_state *mrb, mrb_value self, mrb_value re_obj)
   mrb_bool bytes = regexp_bytes_p(mrb, re, self);
   build_ctx c = { mrb, mrb_ary_new(mrb), self };
   int32_t last[PICORB_RX_MAX_NSAVE];
-  int n = picorb_rx_scan(re->prog, re->scratch, (const uint8_t *)RSTRING_PTR(self), (size_t)RSTRING_LEN(self), last, scan_match, &c);
+  int n = picorb_rx_scan(re->prog, re->scratch, (const uint8_t *)RSTRING_PTR(self), (size_t)RSTRING_LEN(self), bytes, last, scan_match, &c);
   regexp_check_exec(mrb, re);
   set_last_match(mrb, n ? match_data_new(mrb, re_obj, self, last, (int)re->prog[1], bytes) : mrb_nil_value());
   return c.out;
@@ -1158,8 +1158,9 @@ mrb_string_split_c(mrb_state *mrb, mrb_value self)
   mrb_int limit;
   mrb_get_args(mrb, "oi", &re_obj, &limit);
   picorb_regexp *re = get_regexp(mrb, re_obj);
+  mrb_bool bytes = regexp_bytes_p(mrb, re, self);
   build_ctx c = { mrb, mrb_ary_new(mrb), self };
-  picorb_rx_split(re->prog, re->scratch, (const uint8_t *)RSTRING_PTR(self), (size_t)RSTRING_LEN(self), (long)limit, split_piece, &c);
+  picorb_rx_split(re->prog, re->scratch, (const uint8_t *)RSTRING_PTR(self), (size_t)RSTRING_LEN(self), (long)limit, bytes, split_piece, &c);
   regexp_check_exec(mrb, re);
   if (limit == 0) {
     /* trailing empty pieces go, as in CRuby */
@@ -1297,7 +1298,7 @@ regexp_rmatch_at(mrb_state *mrb, mrb_value re_obj, mrb_value str, mrb_int cpos)
     if (cpos > chars) cpos = chars;
     long b = bytes ? (long)cpos : picorb_utf8_char_to_byte(s, len, (long)cpos);
     int32_t caps[PICORB_RX_MAX_NSAVE];
-    mrb_bool hit = picorb_rx_rindex(re->prog, re->scratch, s, len, (size_t)b, caps);
+    mrb_bool hit = picorb_rx_rindex(re->prog, re->scratch, s, len, (size_t)b, bytes, caps);
     regexp_check_exec(mrb, re);
     if (hit) {
       md = match_data_new(mrb, re_obj, str, caps, (int)re->prog[1], bytes);

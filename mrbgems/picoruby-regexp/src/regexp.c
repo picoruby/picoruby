@@ -326,16 +326,17 @@ picorb_rx_expand(const uint32_t *prog, const uint8_t *repl, size_t rlen, const u
  * the whole result and returns the number of matches; with 0 the
  * caller keeps the subject as it was, and with -1 the template named
  * a group the pattern does not have (*bad_name, *bad_len), which the
- * caller reports as IndexError. After an empty match one character
- * is copied and the search resumes behind it. */
+ * caller reports as IndexError. After an empty match one unit (a
+ * character, or a byte when the match runs by byte) is copied and the
+ * search resumes behind it. bytes is the mode picorb_rx_mode gave the
+ * subject; the four loops here take it the same way. */
 static int
 picorb_rx_sub(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_t len,
-              const uint8_t *repl, size_t rlen, bool global, int32_t *last_caps,
+              const uint8_t *repl, size_t rlen, bool global, bool bytes, int32_t *last_caps,
               picorb_rx_emit emit, void *ctx, const uint8_t **bad_name, size_t *bad_len)
 {
   int32_t caps[PICORB_RX_MAX_NSAVE];
   int nsave = (int)prog[1];
-  bool bytes = (regex_prog_flags(prog) & (int)REGEX_BYTES) != 0;
   size_t pos = 0, last = 0;
   int count = 0;
   while (pos <= len) {
@@ -347,7 +348,7 @@ picorb_rx_sub(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_t 
     if (!picorb_rx_expand(prog, repl, rlen, s, caps, nsave, emit, ctx, bad_name, bad_len)) return -1;
     if (e == b) {
       if (b >= len) { last = len; break; }
-      size_t w = picorb_utf8_charlen(s, len, b);
+      size_t w = bytes ? 1 : picorb_utf8_charlen(s, len, b);
       emit(ctx, s + b, w);
       pos = last = b + w;
     } else {
@@ -362,11 +363,10 @@ picorb_rx_sub(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_t 
 /* scan: every match in order, the same stepping as gsub */
 static int
 picorb_rx_scan(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_t len,
-               int32_t *last_caps, picorb_rx_on_match on_match, void *ctx)
+               bool bytes, int32_t *last_caps, picorb_rx_on_match on_match, void *ctx)
 {
   int32_t caps[PICORB_RX_MAX_NSAVE];
   int nsave = (int)prog[1];
-  bool bytes = (regex_prog_flags(prog) & (int)REGEX_BYTES) != 0;
   size_t pos = 0;
   int count = 0;
   while (pos <= len) {
@@ -377,7 +377,7 @@ picorb_rx_scan(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_t
     on_match(ctx, caps, nsave);
     if (e == b) {
       if (b >= len) break;
-      pos = b + picorb_utf8_charlen(s, len, b);
+      pos = b + (bytes ? 1 : picorb_utf8_charlen(s, len, b));
     } else {
       pos = e;
     }
@@ -392,11 +392,10 @@ picorb_rx_scan(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_t
  * when there is one. */
 static bool
 picorb_rx_rindex(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_t len,
-                 size_t max_start, int32_t *caps)
+                 size_t max_start, bool bytes, int32_t *caps)
 {
   int32_t found[PICORB_RX_MAX_NSAVE];
   int nsave = (int)prog[1];
-  bool bytes = (regex_prog_flags(prog) & (int)REGEX_BYTES) != 0;
   bool hit = false;
   size_t pos = 0;
   while (pos <= len && pos <= max_start) {
@@ -406,7 +405,7 @@ picorb_rx_rindex(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size
     memcpy(caps, found, sizeof(int32_t) * (size_t)nsave);
     hit = true;
     if (b >= len) break;
-    pos = b + picorb_utf8_charlen(s, len, b);
+    pos = b + (bytes ? 1 : picorb_utf8_charlen(s, len, b));
   }
   return hit;
 }
@@ -418,11 +417,10 @@ picorb_rx_rindex(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size
  * rest; the caller drops trailing empty pieces when limit is 0. */
 static void
 picorb_rx_split(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_t len,
-                long limit, picorb_rx_on_piece on_piece, void *ctx)
+                long limit, bool bytes, picorb_rx_on_piece on_piece, void *ctx)
 {
   int32_t caps[PICORB_RX_MAX_NSAVE];
   int nsave = (int)prog[1];
-  bool bytes = (regex_prog_flags(prog) & (int)REGEX_BYTES) != 0;
   size_t pos = 0, beg = 0;
   long count = 0;
   /* regex_exec_error reads scratch[0]: a split that runs no search
@@ -435,14 +433,15 @@ picorb_rx_split(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_
     size_t b = (size_t)caps[0], e = (size_t)caps[1];
     if (e == b) {
       if (b >= len) break;
+      size_t w = bytes ? 1 : picorb_utf8_charlen(s, len, b);
       if (b == beg) {
-        pos = b + picorb_utf8_charlen(s, len, b);
+        pos = b + w;
         continue;
       }
       on_piece(ctx, beg, b);
       count++;
       beg = b;
-      pos = b + picorb_utf8_charlen(s, len, b);
+      pos = b + w;
     } else {
       on_piece(ctx, beg, b);
       count++;
