@@ -163,7 +163,7 @@ options_from_arg(mrb_state *mrb, mrb_value flags)
     return options;
   }
   if (mrb_integer_p(flags)) {
-    return (int)(mrb_integer(flags) & (PICORB_RX_IGNORECASE | PICORB_RX_EXTENDED | PICORB_RX_MULTILINE));
+    return (int)(mrb_integer(flags) & PICORB_RX_ALL);
   }
   /* any other truthy value means IGNORECASE, as in CRuby */
   return PICORB_RX_IGNORECASE;
@@ -385,12 +385,12 @@ mrb_regexp_to_s(mrb_state *mrb, mrb_value self)
   return mrb_str_cat_lit(mrb, result, ")");
 }
 
-/* Regexp#inspect -> "/source/mix" */
+/* Regexp#inspect -> "/source/mixn" */
 static mrb_value
 mrb_regexp_inspect(mrb_state *mrb, mrb_value self)
 {
   picorb_regexp *re = get_regexp(mrb, self);
-  char letters[4];
+  char letters[5];
   int n = picorb_rx_letters(re->options, letters);
   mrb_value source = mrb_iv_get(mrb, self, MRB_IVSYM(source));
   mrb_value result = mrb_str_new_lit(mrb, "/");
