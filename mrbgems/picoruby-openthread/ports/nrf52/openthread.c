@@ -41,7 +41,7 @@
 #include "openthread-system.h"
 
 #include "../../include/openthread_glue.h"
-#include "../../../picoruby-rng/include/rng.h"
+#include "../../../picoruby-random/include/picorb_random.h"
 #include "../../../picoruby-machine/include/hal.h"
 
 /* The glue enum has to keep step with otDeviceRole; it exists only so
@@ -561,7 +561,7 @@ OT_udp_close(OT_udp_t *sock)
 }
 
 /*
- * picoruby-rng's weak hook.
+ * picoruby-random's weak hook.
  *
  * OpenThread's entropy driver keeps NRF_RNG free-running behind a pool
  * and stops it only when that pool is full, so a second driver poking
@@ -575,8 +575,9 @@ OT_udp_close(OT_udp_t *sock)
  * direct read) is still what runs.
  */
 bool
-rng_platform_random_bytes(uint8_t *out, size_t len)
+picorb_random_platform_bytes(void *buf, size_t len)
 {
+  uint8_t *out = (uint8_t *)buf;
   size_t done = 0;
 
   if (instance == NULL || out == NULL || len == 0) {
