@@ -148,7 +148,7 @@ options_from_arg(mrbc_vm *vm, const mrbc_value *flags)
     return options;
   }
   case MRBC_TT_INTEGER:
-    return (int)(flags->i & (PICORB_RX_IGNORECASE | PICORB_RX_EXTENDED | PICORB_RX_MULTILINE));
+    return (int)(flags->i & PICORB_RX_ALL);
   default:
     /* any other truthy value means IGNORECASE, as in CRuby */
     return PICORB_RX_IGNORECASE;
@@ -392,12 +392,12 @@ c_regexp_to_s(mrbc_vm *vm, mrbc_value v[], int argc)
   SET_RETURN(result);
 }
 
-/* Regexp#inspect -> "/source/mix" */
+/* Regexp#inspect -> "/source/mixn" */
 static void
 c_regexp_inspect(mrbc_vm *vm, mrbc_value v[], int argc)
 {
   picorb_regexp *re = get_regexp(&v[0]);
-  char letters[4];
+  char letters[5];
   picorb_rx_letters(re->options, letters);
   mrbc_value result = mrbc_string_new_cstr(vm, "/");
   mrbc_string_append(&result, &re->source);

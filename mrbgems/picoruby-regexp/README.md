@@ -38,7 +38,10 @@ simulation that carries capture positions) runs the program.
 
 `options` is a String of letters (`"im"`) or an Integer built from
 `Regexp::IGNORECASE`, `Regexp::EXTENDED` and `Regexp::MULTILINE`. The
-`encoding` argument is accepted and ignored.
+encoding flags of a literal (`/a/n`, `/a/u`) arrive as letters too: `n`
+sets `Regexp::NOENCODING` and `e`, `s`, `u` set `Regexp::FIXEDENCODING`,
+which `options` and (for `n`) `inspect` report; the pattern reads the same
+either way. The `encoding` argument is accepted and ignored.
 
 The `String` methods take a Regexp or a String as the pattern. `match`,
 `match?` and `=~` compile a String pattern as a regular expression. `sub`,
@@ -123,6 +126,7 @@ the reason and the byte offset in the pattern.
 | `i` | Case folding for ASCII letters only |
 | `m` | `.` also matches a newline |
 | `x` | Whitespace, and `#` to the end of the line, are not part of the pattern outside a class |
+| `n`, `e`, `s`, `u` | Recorded in `options` (`NOENCODING`, `FIXEDENCODING`); text is UTF-8 regardless |
 
 ## Differences from CRuby
 

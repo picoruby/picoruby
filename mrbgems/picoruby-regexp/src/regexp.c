@@ -24,9 +24,17 @@
 #define PICORB_RX_IGNORECASE 1
 #define PICORB_RX_EXTENDED   2
 #define PICORB_RX_MULTILINE  4
+#define PICORB_RX_FIXEDENCODING 16
+#define PICORB_RX_NOENCODING    32
+#define PICORB_RX_ALL (PICORB_RX_IGNORECASE | PICORB_RX_EXTENDED | PICORB_RX_MULTILINE | \
+                       PICORB_RX_FIXEDENCODING | PICORB_RX_NOENCODING)
+/* the options that change how a pattern reads */
+#define PICORB_RX_SYNTAX (PICORB_RX_IGNORECASE | PICORB_RX_EXTENDED | PICORB_RX_MULTILINE)
 
 /* Option letters -> Ruby option bits. Returns -1 on a letter that is
- * not an option. */
+ * not an option. The encoding letters of a literal arrive here too:
+ * n is NOENCODING and e, s, u are FIXEDENCODING, as CRuby records
+ * them; text is UTF-8 either way. */
 static int
 picorb_rx_options_from_letters(const char *s, size_t len)
 {
@@ -36,6 +44,8 @@ picorb_rx_options_from_letters(const char *s, size_t len)
     case 'i': options |= PICORB_RX_IGNORECASE; break;
     case 'x': options |= PICORB_RX_EXTENDED; break;
     case 'm': options |= PICORB_RX_MULTILINE; break;
+    case 'n': options |= PICORB_RX_NOENCODING; break;
+    case 'e': case 's': case 'u': options |= PICORB_RX_FIXEDENCODING; break;
     default: return -1;
     }
   }
@@ -53,8 +63,9 @@ picorb_rx_engine_flags(int options)
   return flags;
 }
 
-/* The letters of the options that are on, in CRuby's order "mix".
- * out holds at least 4 bytes; returns the length. */
+/* The letters of the options that are on, in CRuby's order "mixn":
+ * NOENCODING is the n Regexp#inspect appends, FIXEDENCODING has no
+ * letter. out holds at least 5 bytes; returns the length. */
 static int
 picorb_rx_letters(int options, char *out)
 {
@@ -62,20 +73,21 @@ picorb_rx_letters(int options, char *out)
   if (options & PICORB_RX_MULTILINE) out[n++] = 'm';
   if (options & PICORB_RX_IGNORECASE) out[n++] = 'i';
   if (options & PICORB_RX_EXTENDED) out[n++] = 'x';
+  if (options & PICORB_RX_NOENCODING) out[n++] = 'n';
   out[n] = '\0';
   return n;
 }
 
 /* The prefix of Regexp#to_s: "(?mix:" with the options that are off
- * behind a '-', as CRuby spells it: "(?i-mx:". out holds at least 8
- * bytes; returns the length. */
+ * behind a '-', as CRuby spells it: "(?i-mx:". The encoding options
+ * have no place in it. out holds at least 8 bytes; returns the length. */
 static int
 picorb_rx_to_s_prefix(int options, char *out)
 {
   int n = 0;
   out[n++] = '(';
   out[n++] = '?';
-  n += picorb_rx_letters(options, out + n);
+  n += picorb_rx_letters(options & PICORB_RX_SYNTAX, out + n);
   int off = (~options) & (PICORB_RX_MULTILINE | PICORB_RX_IGNORECASE | PICORB_RX_EXTENDED);
   if (off) {
     out[n++] = '-';
