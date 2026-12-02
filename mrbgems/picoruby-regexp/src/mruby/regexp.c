@@ -33,6 +33,7 @@ typedef struct {
 typedef struct {
   int32_t *caps;       /* nsave byte offsets, -1 for a group not taken */
   int nsave;
+  mrb_bool bytes;      /* the match ran by byte: offsets are reported as bytes */
 } picorb_match_data;
 
 static struct RClass *class_Regexp;
@@ -114,16 +115,19 @@ regexp_p(mrb_state *mrb, mrb_value obj)
 
 /* ---- Regexp ---- */
 
+/* bytes compiles the pattern by byte besides what options say: a binary
+ * (String#b) pattern String is read that way, as in CRuby */
 static mrb_value
-regexp_new(mrb_state *mrb, const char *src, mrb_int slen, int options)
+regexp_new(mrb_state *mrb, const char *src, mrb_int slen, int options, mrb_bool bytes)
 {
   size_t nwords;
   const char *err;
   size_t err_at;
 
   rx_mrb = mrb;
-  uint32_t *prog = regex_compile_words((const uint8_t *)src, (size_t)slen,
-                                          picorb_rx_engine_flags(options),
+  int flags = picorb_rx_engine_flags(options);
+  if (bytes) flags |= (int)REGEX_BYTES;
+  uint32_t *prog = regex_compile_words((const uint8_t *)src, (size_t)slen, flags,
                                           &nwords, &err, &err_at);
   if (!prog) {
     mrb_raisef(mrb, E_REGEXP_ERROR, "%s at byte %i: /%l/",
@@ -182,10 +186,15 @@ mrb_regexp_compile(mrb_state *mrb, mrb_value self)
   if (regexp_p(mrb, pattern)) {
     picorb_regexp *re = get_regexp(mrb, pattern);
     mrb_value source = mrb_iv_get(mrb, pattern, MRB_IVSYM(source));
-    return regexp_new(mrb, RSTRING_PTR(source), RSTRING_LEN(source), re->options);
+    return regexp_new(mrb, RSTRING_PTR(source), RSTRING_LEN(source), re->options,
+                      (regex_prog_flags(re->prog) & (int)REGEX_BYTES) != 0);
   }
   mrb_ensure_string_type(mrb, pattern);
-  return regexp_new(mrb, RSTRING_PTR(pattern), RSTRING_LEN(pattern), options_from_arg(mrb, flags));
+  int options = options_from_arg(mrb, flags);
+  /* a binary pattern String makes a byte regexp with a fixed encoding, as in CRuby */
+  mrb_bool binary = RSTR_BINARY_P(mrb_str_ptr(pattern));
+  if (binary) options |= PICORB_RX_FIXEDENCODING;
+  return regexp_new(mrb, RSTRING_PTR(pattern), RSTRING_LEN(pattern), options, binary);
 }
 
 /* A search that could not give the right answer is an error, not a
@@ -197,28 +206,97 @@ regexp_check_exec(mrb_state *mrb, picorb_regexp *re)
   if (e) mrb_raise(mrb, E_REGEXP_ERROR, e);
 }
 
-/* Run re over str from character position cpos. caps gets the byte
- * offsets. False when cpos is outside the string or nothing matches. */
+/* a byte past 0x7F in str: the coderange answers when it is known */
+static mrb_bool
+str_has_high(mrb_value str)
+{
+  struct RString *s = mrb_str_ptr(str);
+  if (RSTR_CODERANGE(s) == MRB_STR_CODERANGE_7BIT) return FALSE;
+  return picorb_rx_has_high((const uint8_t *)RSTR_PTR(s), (size_t)RSTR_LEN(s));
+}
+
+/* Encoding::CompatibilityError where the build has Encoding, defined
+ * under it here when the build has not (Encoding comes from a gem
+ * initialized after this one, so it cannot be defined at init);
+ * ArgumentError in a build without Encoding */
+static void
+raise_incompatible(mrb_state *mrb, int mode)
+{
+  struct RClass *c = E_ARGUMENT_ERROR;
+  mrb_value object = mrb_obj_value(mrb->object_class);
+  mrb_sym enc_sym = mrb_intern_lit(mrb, "Encoding");
+  if (mrb_const_defined_at(mrb, object, enc_sym)) {
+    mrb_value enc = mrb_const_get(mrb, object, enc_sym);
+    mrb_sym err_sym = mrb_intern_lit(mrb, "CompatibilityError");
+    if (mrb_class_p(enc) || mrb_module_p(enc)) {
+      if (mrb_const_defined_at(mrb, enc, err_sym)) {
+        mrb_value k = mrb_const_get(mrb, enc, err_sym);
+        if (mrb_class_p(k)) c = mrb_class_ptr(k);
+      }
+      else {
+        struct RClass *super = E_STANDARD_ERROR;
+        mrb_sym base_sym = mrb_intern_lit(mrb, "EncodingError");
+        if (mrb_const_defined_at(mrb, object, base_sym)) {
+          mrb_value base = mrb_const_get(mrb, object, base_sym);
+          if (mrb_class_p(base)) super = mrb_class_ptr(base);
+        }
+        c = mrb_define_class_under_id(mrb, mrb_class_ptr(enc), err_sym, super);
+      }
+    }
+  }
+  mrb_raise(mrb, c, picorb_rx_mode_error(mode));
+}
+
+/* TRUE when a match of re over str runs by byte, FALSE when by
+ * character; raises for the pairings picorb_rx_mode refuses */
+static mrb_bool
+regexp_bytes_p(mrb_state *mrb, picorb_regexp *re, mrb_value str)
+{
+  int flags = regex_prog_flags(re->prog);
+  mrb_bool binary = RSTR_BINARY_P(mrb_str_ptr(str));
+  /* the subject's bytes matter only where the two readings differ: a
+   * pattern with a unit past 0x7F, compiled one way, over a subject of
+   * the other kind. The default path, UTF-8 over UTF-8, never scans. */
+  mrb_bool high = FALSE;
+  if ((flags & (int)REGEX_HAS_HIGH) && (((flags & (int)REGEX_BYTES) != 0) != binary)) high = str_has_high(str);
+  int mode = picorb_rx_mode(flags, binary, high);
+  if (mode < 0) raise_incompatible(mrb, mode);
+  return mode == PICORB_RX_BYTES;
+}
+
+/* Run re over str from position cpos, a character offset when the match
+ * runs by character and a byte offset when by byte (*bytes, when given,
+ * says which). caps gets the byte offsets. False when cpos is outside
+ * the string or nothing matches. */
 
 static mrb_bool
-regexp_run(mrb_state *mrb, picorb_regexp *re, mrb_value str, mrb_int cpos, int32_t *caps, mrb_bool first_only)
+regexp_run(mrb_state *mrb, picorb_regexp *re, mrb_value str, mrb_int cpos, int32_t *caps, mrb_bool first_only, mrb_bool *bytes)
 {
   const uint8_t *s = (const uint8_t *)RSTRING_PTR(str);
   size_t len = (size_t)RSTRING_LEN(str);
-  if (cpos < 0) {
-    cpos += picorb_utf8_length(s, len);
-    if (cpos < 0) return FALSE;
+  mrb_bool by = regexp_bytes_p(mrb, re, str);
+  if (bytes) *bytes = by;
+  long b;
+  if (by) {
+    if (cpos < 0) cpos += (mrb_int)len;
+    if (cpos < 0 || (size_t)cpos > len) return FALSE;
+    b = (long)cpos;
   }
-  long b = picorb_utf8_char_to_byte(s, len, (long)cpos);
-  if (b < 0) return FALSE;
-  mrb_bool bytes = (regex_prog_flags(re->prog) & (int)REGEX_BYTES) != 0;
-  mrb_bool hit = regex_exec(re->prog, s, len, (size_t)b, caps, first_only, bytes, re->scratch);
+  else {
+    if (cpos < 0) {
+      cpos += picorb_utf8_length(s, len);
+      if (cpos < 0) return FALSE;
+    }
+    b = picorb_utf8_char_to_byte(s, len, (long)cpos);
+    if (b < 0) return FALSE;
+  }
+  mrb_bool hit = regex_exec(re->prog, s, len, (size_t)b, caps, first_only, by, re->scratch);
   if (!hit) regexp_check_exec(mrb, re);
   return hit;
 }
 
 static mrb_value
-match_data_new(mrb_state *mrb, mrb_value re_obj, mrb_value str, const int32_t *caps, int nsave)
+match_data_new(mrb_state *mrb, mrb_value re_obj, mrb_value str, const int32_t *caps, int nsave, mrb_bool bytes)
 {
   int32_t *copy = (int32_t *)mrb_malloc_simple(mrb, sizeof(int32_t) * (size_t)nsave);
   picorb_match_data *md = (picorb_match_data *)mrb_malloc_simple(mrb, sizeof(picorb_match_data));
@@ -230,6 +308,7 @@ match_data_new(mrb_state *mrb, mrb_value re_obj, mrb_value str, const int32_t *c
   memcpy(copy, caps, sizeof(int32_t) * (size_t)nsave);
   md->caps = copy;
   md->nsave = nsave;
+  md->bytes = bytes;
 
   struct RData *data = mrb_data_object_alloc(mrb, class_MatchData, md, &match_data_type);
   mrb_value obj = mrb_obj_value(data);
@@ -282,8 +361,9 @@ regexp_match_at(mrb_state *mrb, mrb_value re_obj, mrb_value str, mrb_int cpos)
   picorb_regexp *re = get_regexp(mrb, re_obj);
   int32_t caps[PICORB_RX_MAX_NSAVE];
   mrb_value md = mrb_nil_value();
-  if (regexp_run(mrb, re, str, cpos, caps, FALSE)) {
-    md = match_data_new(mrb, re_obj, str, caps, (int)re->prog[1]);
+  mrb_bool bytes;
+  if (regexp_run(mrb, re, str, cpos, caps, FALSE, &bytes)) {
+    md = match_data_new(mrb, re_obj, str, caps, (int)re->prog[1], bytes);
   }
   set_last_match(mrb, md);
   return md;
@@ -295,18 +375,27 @@ regexp_test_at(mrb_state *mrb, mrb_value re_obj, mrb_value str, mrb_int cpos)
 {
   picorb_regexp *re = get_regexp(mrb, re_obj);
   int32_t caps[PICORB_RX_MAX_NSAVE];
-  return regexp_run(mrb, re, str, cpos, caps, TRUE);
+  return regexp_run(mrb, re, str, cpos, caps, TRUE, NULL);
 }
 
-/* the character offset where the match starts, or nil; $~ follows */
+/* the offset (character, or byte for a match by byte) of byte offset
+ * boff in the subject of md */
+static mrb_value
+md_offset_value(mrb_state *mrb, mrb_value str, const picorb_match_data *md, int32_t boff)
+{
+  if (md->bytes) return mrb_int_value(mrb, (mrb_int)boff);
+  long c = picorb_utf8_byte_to_char((const uint8_t *)RSTRING_PTR(str), (size_t)RSTRING_LEN(str), boff);
+  return mrb_int_value(mrb, (mrb_int)c);
+}
+
+/* the offset where the match starts, or nil; $~ follows */
 static mrb_value
 regexp_index_of(mrb_state *mrb, mrb_value re_obj, mrb_value str)
 {
   mrb_value md = regexp_match_at(mrb, re_obj, str, 0);
   if (mrb_nil_p(md)) return md;
   picorb_match_data *m = get_match_data(mrb, md);
-  long c = picorb_utf8_byte_to_char((const uint8_t *)RSTRING_PTR(str), (size_t)RSTRING_LEN(str), m->caps[0]);
-  return mrb_int_value(mrb, (mrb_int)c);
+  return md_offset_value(mrb, str, m, m->caps[0]);
 }
 
 /* The String a match target stands for: a Symbol matches its name, as
@@ -434,13 +523,11 @@ md_group(mrb_state *mrb, mrb_value self, picorb_match_data *md, mrb_int idx)
   return mrb_str_new(mrb, RSTRING_PTR(str) + b, e - b);
 }
 
-/* the character offset of byte offset boff in the subject */
+/* the offset of byte offset boff in the subject, as md reports offsets */
 static mrb_value
-md_char_offset(mrb_state *mrb, mrb_value self, int32_t boff)
+md_char_offset(mrb_state *mrb, mrb_value self, const picorb_match_data *md, int32_t boff)
 {
-  mrb_value str = md_string(mrb, self);
-  long c = picorb_utf8_byte_to_char((const uint8_t *)RSTRING_PTR(str), (size_t)RSTRING_LEN(str), boff);
-  return mrb_int_value(mrb, (mrb_int)c);
+  return md_offset_value(mrb, md_string(mrb, self), md, boff);
 }
 
 /* group index from an argument: negative counts from the end;
@@ -596,7 +683,7 @@ mrb_match_data_begin(mrb_state *mrb, mrb_value self)
   mrb_int idx = md_offset_index(mrb, self, md);
   int32_t b = md->caps[2 * idx];
   if (b < 0) return mrb_nil_value();
-  return md_char_offset(mrb, self, b);
+  return md_char_offset(mrb, self, md, b);
 }
 
 /* MatchData#end(idx_or_name) -> character offset or nil */
@@ -607,7 +694,7 @@ mrb_match_data_end(mrb_state *mrb, mrb_value self)
   mrb_int idx = md_offset_index(mrb, self, md);
   int32_t e = md->caps[2 * idx + 1];
   if (e < 0) return mrb_nil_value();
-  return md_char_offset(mrb, self, e);
+  return md_char_offset(mrb, self, md, e);
 }
 
 /* MatchData#to_s -> the whole match */
@@ -643,7 +730,8 @@ ensure_regexp(mrb_state *mrb, mrb_value pattern)
 {
   if (regexp_p(mrb, pattern)) return pattern;
   if (mrb_string_p(pattern)) {
-    return regexp_new(mrb, RSTRING_PTR(pattern), RSTRING_LEN(pattern), 0);
+    mrb_bool binary = RSTR_BINARY_P(mrb_str_ptr(pattern));
+    return regexp_new(mrb, RSTRING_PTR(pattern), RSTRING_LEN(pattern), binary ? PICORB_RX_FIXEDENCODING : 0, binary);
   }
   mrb_raisef(mrb, E_TYPE_ERROR, "wrong argument type %C (expected Regexp)", mrb_obj_class(mrb, pattern));
   return mrb_nil_value();
@@ -721,14 +809,15 @@ mrb_symbol_match_p(mrb_state *mrb, mrb_value self)
  * is here. mrblib/regexp.rb keeps the Ruby forms for mruby/c, over the
  * __bmatch, __sub, __scan and __split primitives below. */
 
-/* Run re over str from byte offset bpos. */
+/* Run re over str from byte offset bpos; *bytes says how the match ran. */
 static mrb_bool
-regexp_run_bytes(mrb_state *mrb, picorb_regexp *re, mrb_value str, mrb_int bpos, int32_t *caps, mrb_bool first_only)
+regexp_run_bytes(mrb_state *mrb, picorb_regexp *re, mrb_value str, mrb_int bpos, int32_t *caps, mrb_bool first_only, mrb_bool *bytes)
 {
   size_t len = (size_t)RSTRING_LEN(str);
+  mrb_bool by = regexp_bytes_p(mrb, re, str);
+  if (bytes) *bytes = by;
   if (bpos < 0 || (size_t)bpos > len) return FALSE;
-  mrb_bool bytes = (regex_prog_flags(re->prog) & (int)REGEX_BYTES) != 0;
-  mrb_bool hit = regex_exec(re->prog, (const uint8_t *)RSTRING_PTR(str), len, (size_t)bpos, caps, first_only, bytes, re->scratch);
+  mrb_bool hit = regex_exec(re->prog, (const uint8_t *)RSTRING_PTR(str), len, (size_t)bpos, caps, first_only, by, re->scratch);
   if (!hit) regexp_check_exec(mrb, re);
   return hit;
 }
@@ -742,8 +831,32 @@ mrb_regexp_bmatch(mrb_state *mrb, mrb_value self)
   mrb_get_args(mrb, "Si", &str, &bpos);
   picorb_regexp *re = get_regexp(mrb, self);
   int32_t caps[PICORB_RX_MAX_NSAVE];
-  if (!regexp_run_bytes(mrb, re, str, bpos, caps, FALSE)) return mrb_nil_value();
-  return match_data_new(mrb, self, str, caps, (int)re->prog[1]);
+  mrb_bool bytes;
+  if (!regexp_run_bytes(mrb, re, str, bpos, caps, FALSE, &bytes)) return mrb_nil_value();
+  return match_data_new(mrb, self, str, caps, (int)re->prog[1], bytes);
+}
+
+/* Regexp#__bytes? -> the pattern was compiled by byte (n, or a binary
+ * pattern String) */
+static mrb_value
+mrb_regexp_bytes_p(mrb_state *mrb, mrb_value self)
+{
+  return mrb_bool_value((regex_prog_flags(get_regexp(mrb, self)->prog) & (int)REGEX_BYTES) != 0);
+}
+
+/* MatchData#__bytes? -> the match ran by byte, and begin, end and
+ * offset are byte offsets */
+static mrb_value
+mrb_match_data_bytes_p(mrb_state *mrb, mrb_value self)
+{
+  return mrb_bool_value(get_match_data(mrb, self)->bytes);
+}
+
+/* String#__binary? -> the String is binary (String#b) */
+static mrb_value
+mrb_string_binary_p(mrb_state *mrb, mrb_value self)
+{
+  return mrb_bool_value(RSTR_BINARY_P(mrb_str_ptr(self)));
 }
 
 /* MatchData#byteoffset(idx_or_name) -> [begin, end] in bytes, or nil */
@@ -791,7 +904,8 @@ pattern_regexp(mrb_state *mrb, mrb_value pattern)
   if (mrb_string_p(pattern)) {
     build_ctx c = { mrb, mrb_str_new_capa(mrb, RSTRING_LEN(pattern)), pattern };
     picorb_rx_escape((const uint8_t *)RSTRING_PTR(pattern), (size_t)RSTRING_LEN(pattern), emit_to_str, &c);
-    return regexp_new(mrb, RSTRING_PTR(c.out), RSTRING_LEN(c.out), 0);
+    mrb_bool binary = RSTR_BINARY_P(mrb_str_ptr(pattern));
+    return regexp_new(mrb, RSTRING_PTR(c.out), RSTRING_LEN(c.out), binary ? PICORB_RX_FIXEDENCODING : 0, binary);
   }
   mrb_raisef(mrb, E_TYPE_ERROR, "wrong argument type %C (expected Regexp)", mrb_obj_class(mrb, pattern));
   return mrb_nil_value();
@@ -803,6 +917,7 @@ static mrb_value
 sub_string(mrb_state *mrb, mrb_value self, mrb_value re_obj, mrb_value repl, mrb_bool global)
 {
   picorb_regexp *re = get_regexp(mrb, re_obj);
+  mrb_bool bytes = regexp_bytes_p(mrb, re, self);
   build_ctx c = { mrb, mrb_str_new_capa(mrb, RSTRING_LEN(self)), self };
   int32_t last[PICORB_RX_MAX_NSAVE];
   const uint8_t *bad_name = NULL;
@@ -814,7 +929,7 @@ sub_string(mrb_state *mrb, mrb_value self, mrb_value re_obj, mrb_value repl, mrb
     mrb_raisef(mrb, E_INDEX_ERROR, "undefined group name reference: %l", (const char *)bad_name, bad_len);
   }
   regexp_check_exec(mrb, re);
-  set_last_match(mrb, n ? match_data_new(mrb, re_obj, self, last, (int)re->prog[1]) : mrb_nil_value());
+  set_last_match(mrb, n ? match_data_new(mrb, re_obj, self, last, (int)re->prog[1], bytes) : mrb_nil_value());
   return n ? c.out : mrb_nil_value();
 }
 
@@ -951,8 +1066,9 @@ mrb_string_start_with(mrb_state *mrb, mrb_value self)
       picorb_regexp *re = get_regexp(mrb, pre);
       int32_t caps[PICORB_RX_MAX_NSAVE];
       mrb_value md = mrb_nil_value();
-      if (regexp_run_bytes(mrb, re, self, 0, caps, FALSE) && caps[0] == 0) {
-        md = match_data_new(mrb, pre, self, caps, (int)re->prog[1]);
+      mrb_bool bytes;
+      if (regexp_run_bytes(mrb, re, self, 0, caps, FALSE, &bytes) && caps[0] == 0) {
+        md = match_data_new(mrb, pre, self, caps, (int)re->prog[1], bytes);
       }
       set_last_match(mrb, md);
       if (!mrb_nil_p(md)) return mrb_true_value();
@@ -994,11 +1110,12 @@ static mrb_value
 scan_all(mrb_state *mrb, mrb_value self, mrb_value re_obj)
 {
   picorb_regexp *re = get_regexp(mrb, re_obj);
+  mrb_bool bytes = regexp_bytes_p(mrb, re, self);
   build_ctx c = { mrb, mrb_ary_new(mrb), self };
   int32_t last[PICORB_RX_MAX_NSAVE];
   int n = picorb_rx_scan(re->prog, re->scratch, (const uint8_t *)RSTRING_PTR(self), (size_t)RSTRING_LEN(self), last, scan_match, &c);
   regexp_check_exec(mrb, re);
-  set_last_match(mrb, n ? match_data_new(mrb, re_obj, self, last, (int)re->prog[1]) : mrb_nil_value());
+  set_last_match(mrb, n ? match_data_new(mrb, re_obj, self, last, (int)re->prog[1], bytes) : mrb_nil_value());
   return c.out;
 }
 
@@ -1142,15 +1259,15 @@ regexp_first(mrb_state *mrb, mrb_value *re)
   return TRUE;
 }
 
-/* the character offset of byte offset boff in str */
+/* the offset where the match md over str starts, as md reports offsets */
 static mrb_value
-char_offset(mrb_state *mrb, mrb_value str, int32_t boff)
+match_start(mrb_state *mrb, mrb_value str, mrb_value md)
 {
-  long c = picorb_utf8_byte_to_char((const uint8_t *)RSTRING_PTR(str), (size_t)RSTRING_LEN(str), boff);
-  return mrb_int_value(mrb, (mrb_int)c);
+  picorb_match_data *m = get_match_data(mrb, md);
+  return md_offset_value(mrb, str, m, m->caps[0]);
 }
 
-/* String#index(re, pos = 0) -> character offset or nil */
+/* String#index(re, pos = 0) -> offset or nil */
 static mrb_value
 mrb_string_index(mrb_state *mrb, mrb_value self)
 {
@@ -1161,27 +1278,29 @@ mrb_string_index(mrb_state *mrb, mrb_value self)
   mrb_get_args(mrb, "o|i", &pat, &pos);
   mrb_value md = regexp_match_at(mrb, re, self, pos);
   if (mrb_nil_p(md)) return md;
-  return char_offset(mrb, self, get_match_data(mrb, md)->caps[0]);
+  return match_start(mrb, self, md);
 }
 
-/* the last match starting at character offset cpos or before: MatchData or nil; $~ follows */
+/* the last match starting at offset cpos or before (a character offset,
+ * or a byte offset for a match by byte): MatchData or nil; $~ follows */
 static mrb_value
 regexp_rmatch_at(mrb_state *mrb, mrb_value re_obj, mrb_value str, mrb_int cpos)
 {
   picorb_regexp *re = get_regexp(mrb, re_obj);
   const uint8_t *s = (const uint8_t *)RSTRING_PTR(str);
   size_t len = (size_t)RSTRING_LEN(str);
-  long chars = picorb_utf8_length(s, len);
+  mrb_bool bytes = regexp_bytes_p(mrb, re, str);
+  long chars = bytes ? (long)len : picorb_utf8_length(s, len);
   if (cpos < 0) cpos += chars;
   mrb_value md = mrb_nil_value();
   if (cpos >= 0) {
     if (cpos > chars) cpos = chars;
-    long b = picorb_utf8_char_to_byte(s, len, (long)cpos);
+    long b = bytes ? (long)cpos : picorb_utf8_char_to_byte(s, len, (long)cpos);
     int32_t caps[PICORB_RX_MAX_NSAVE];
     mrb_bool hit = picorb_rx_rindex(re->prog, re->scratch, s, len, (size_t)b, caps);
     regexp_check_exec(mrb, re);
     if (hit) {
-      md = match_data_new(mrb, re_obj, str, caps, (int)re->prog[1]);
+      md = match_data_new(mrb, re_obj, str, caps, (int)re->prog[1], bytes);
     }
   }
   set_last_match(mrb, md);
@@ -1199,7 +1318,7 @@ mrb_string_rindex(mrb_state *mrb, mrb_value self)
   mrb_get_args(mrb, "o|i", &pat, &pos);
   mrb_value md = regexp_rmatch_at(mrb, re, self, pos);
   if (mrb_nil_p(md)) return md;
-  return char_offset(mrb, self, get_match_data(mrb, md)->caps[0]);
+  return match_start(mrb, self, md);
 }
 
 /* String#[](re, capture = 0), #slice -> String or nil */
@@ -1401,6 +1520,9 @@ mrb_picoruby_regexp_gem_init(mrb_state *mrb)
   mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(escape), mrb_regexp_escape, MRB_ARGS_REQ(1));
   mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(quote), mrb_regexp_escape, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM(__bmatch), mrb_regexp_bmatch, MRB_ARGS_REQ(2));
+  mrb_define_method_id(mrb, class_Regexp, MRB_SYM_Q(__bytes), mrb_regexp_bytes_p, MRB_ARGS_NONE());
+  mrb_define_method_id(mrb, class_MatchData, MRB_SYM_Q(__bytes), mrb_match_data_bytes_p, MRB_ARGS_NONE());
+  mrb_define_method_id(mrb, string_class, MRB_SYM_Q(__binary), mrb_string_binary_p, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(byteoffset), mrb_match_data_byteoffset, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, string_class, MRB_SYM(__sub), mrb_string_sub_c, MRB_ARGS_REQ(3));
   mrb_define_method_id(mrb, string_class, MRB_SYM(__scan), mrb_string_scan_c, MRB_ARGS_REQ(1));

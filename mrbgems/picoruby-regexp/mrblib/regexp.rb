@@ -14,25 +14,31 @@ class Regexp
   # One Regexp that matches any of the patterns. A String matches
   # itself; a Regexp keeps its own options in an inline option group,
   # as Regexp#to_s writes it. With no pattern the result never matches.
+  # A byte regexp (n, or a binary String) among the patterns makes the
+  # union an n regexp: CRuby gives it a BINARY encoding instead.
   def self.union(*patterns)
     list = patterns #: Array[untyped]
     list = list[0] if list.size == 1 && list[0].is_a?(Array)
     return Regexp.new("(?!)") if list.empty?
     source = ""
+    bytes = false
     i = 0
-    while i < list.size
+    list_size = list.size
+    while i < list_size
       pat = list[i]
       source << "|" if 0 < i
       if pat.is_a?(Regexp)
         source << pat.to_s
+        bytes = true if pat.__bytes?
       elsif pat.is_a?(String)
         source << Regexp.escape(pat)
+        bytes = true if pat.__binary?
       else
         raise TypeError, "no implicit conversion of #{pat.class} into Regexp"
       end
       i += 1
     end
-    Regexp.new(source)
+    bytes ? Regexp.new(source, "n") : Regexp.new(source)
   end
 end
 

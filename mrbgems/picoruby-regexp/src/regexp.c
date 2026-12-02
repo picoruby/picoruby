@@ -64,6 +64,54 @@ picorb_rx_engine_flags(int options)
   return flags;
 }
 
+/* How a match reads its subject, decided once per match from the
+ * program's flags (regex_prog_flags) and the subject: CHARS reads UTF-8
+ * characters and reports character offsets, BYTES reads one byte per
+ * unit and reports byte offsets, and the two negative answers are the
+ * pairings CRuby refuses with Encoding::CompatibilityError. A pattern
+ * that spelled nothing past 0x7F reads the same either way, so it takes
+ * the subject's reading; one that did can only be read as it was
+ * compiled, so a subject of the other kind holding a byte past 0x7F is
+ * refused. subject_high is read only when the program has
+ * REGEX_HAS_HIGH, so a caller may compute it lazily. */
+enum {
+  PICORB_RX_CHARS = 0,
+  PICORB_RX_BYTES = 1,
+  PICORB_RX_BINARY_REGEXP_UTF8_STRING = -1,
+  PICORB_RX_UTF8_REGEXP_BINARY_STRING = -2
+};
+
+static int
+picorb_rx_mode(int prog_flags, bool subject_binary, bool subject_high)
+{
+  if (!(prog_flags & (int)REGEX_HAS_HIGH)) return subject_binary ? PICORB_RX_BYTES : PICORB_RX_CHARS;
+  if (prog_flags & (int)REGEX_BYTES) {
+    if (subject_binary || !subject_high) return PICORB_RX_BYTES;
+    return PICORB_RX_BINARY_REGEXP_UTF8_STRING;
+  }
+  if (!subject_binary) return PICORB_RX_CHARS;
+  return subject_high ? PICORB_RX_UTF8_REGEXP_BINARY_STRING : PICORB_RX_BYTES;
+}
+
+/* CRuby's message for a refused pairing */
+static const char *
+picorb_rx_mode_error(int mode)
+{
+  return mode == PICORB_RX_BINARY_REGEXP_UTF8_STRING
+    ? "incompatible encoding regexp match (BINARY (ASCII-8BIT) regexp with UTF-8 string)"
+    : "incompatible encoding regexp match (UTF-8 regexp with BINARY (ASCII-8BIT) string)";
+}
+
+/* a byte past 0x7F in s */
+static bool
+picorb_rx_has_high(const uint8_t *s, size_t len)
+{
+  for (size_t i = 0; i < len; i++) {
+    if (s[i] >= 0x80) return true;
+  }
+  return false;
+}
+
 /* The letters of the options that are on, in CRuby's order "mixn":
  * NOENCODING is the n Regexp#inspect appends, FIXEDENCODING has no
  * letter. out holds at least 5 bytes; returns the length. */
