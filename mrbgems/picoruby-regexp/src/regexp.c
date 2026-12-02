@@ -60,6 +60,7 @@ picorb_rx_engine_flags(int options)
   if (options & PICORB_RX_IGNORECASE) flags |= (int)REGEX_ICASE;
   if (options & PICORB_RX_MULTILINE) flags |= (int)REGEX_DOTALL;
   if (options & PICORB_RX_EXTENDED) flags |= (int)REGEX_EXTENDED;
+  if (options & PICORB_RX_NOENCODING) flags |= (int)REGEX_BYTES;
   return flags;
 }
 
@@ -286,10 +287,11 @@ picorb_rx_sub(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_t 
 {
   int32_t caps[PICORB_RX_MAX_NSAVE];
   int nsave = (int)prog[1];
+  bool bytes = (regex_prog_flags(prog) & (int)REGEX_BYTES) != 0;
   size_t pos = 0, last = 0;
   int count = 0;
   while (pos <= len) {
-    if (!regex_exec(prog, s, len, pos, caps, false, scratch)) break;
+    if (!regex_exec(prog, s, len, pos, caps, false, bytes, scratch)) break;
     size_t b = (size_t)caps[0], e = (size_t)caps[1];
     count++;
     if (last_caps) memcpy(last_caps, caps, sizeof(int32_t) * (size_t)nsave);
@@ -316,10 +318,11 @@ picorb_rx_scan(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_t
 {
   int32_t caps[PICORB_RX_MAX_NSAVE];
   int nsave = (int)prog[1];
+  bool bytes = (regex_prog_flags(prog) & (int)REGEX_BYTES) != 0;
   size_t pos = 0;
   int count = 0;
   while (pos <= len) {
-    if (!regex_exec(prog, s, len, pos, caps, false, scratch)) break;
+    if (!regex_exec(prog, s, len, pos, caps, false, bytes, scratch)) break;
     size_t b = (size_t)caps[0], e = (size_t)caps[1];
     count++;
     if (last_caps) memcpy(last_caps, caps, sizeof(int32_t) * (size_t)nsave);
@@ -345,10 +348,11 @@ picorb_rx_rindex(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size
 {
   int32_t found[PICORB_RX_MAX_NSAVE];
   int nsave = (int)prog[1];
+  bool bytes = (regex_prog_flags(prog) & (int)REGEX_BYTES) != 0;
   bool hit = false;
   size_t pos = 0;
   while (pos <= len && pos <= max_start) {
-    if (!regex_exec(prog, s, len, pos, found, false, scratch)) break;
+    if (!regex_exec(prog, s, len, pos, found, false, bytes, scratch)) break;
     size_t b = (size_t)found[0];
     if (b > max_start) break;
     memcpy(caps, found, sizeof(int32_t) * (size_t)nsave);
@@ -370,6 +374,7 @@ picorb_rx_split(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_
 {
   int32_t caps[PICORB_RX_MAX_NSAVE];
   int nsave = (int)prog[1];
+  bool bytes = (regex_prog_flags(prog) & (int)REGEX_BYTES) != 0;
   size_t pos = 0, beg = 0;
   long count = 0;
   /* regex_exec_error reads scratch[0]: a split that runs no search
@@ -378,7 +383,7 @@ picorb_rx_split(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_
   if (len == 0) return;
   while (pos <= len) {
     if (limit > 0 && count >= limit - 1) break;
-    if (!regex_exec(prog, s, len, pos, caps, false, scratch)) break;
+    if (!regex_exec(prog, s, len, pos, caps, false, bytes, scratch)) break;
     size_t b = (size_t)caps[0], e = (size_t)caps[1];
     if (e == b) {
       if (b >= len) break;

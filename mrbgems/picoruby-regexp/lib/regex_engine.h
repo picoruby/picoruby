@@ -16,6 +16,15 @@
 #define REGEX_DOTALL 2u   /* `.` also matches a newline ("m") */
 #define REGEX_EXTENDED 4u /* whitespace and # comments in the pattern
                              are not part of it ("x"); compile only */
+#define REGEX_BYTES 8u    /* the pattern is read by byte: a byte past 0x7F
+                             is one unit and \xHH is the byte HH; \u is an
+                             error ("n"); compile only */
+#define REGEX_HAS_HIGH 16u /* set in the program's flags by the compiler,
+                              never passed: the pattern spelled a byte,
+                              character or escape past 0x7F */
+
+/* The flags prog was compiled with, REGEX_HAS_HIGH included */
+int regex_prog_flags(const uint32_t *prog);
 
 /* The capture groups a pattern may have, group 0 included. A build with
  * the memory for more may raise it, to 64 at most; a host sizes the
@@ -58,9 +67,10 @@ size_t regex_scratch_words(const uint32_t *prog);
  * lookaround, one level per nesting depth, at most 4 deep. A pattern with a
  * backreference runs on a backtracker instead: that one takes its
  * stack from regex_realloc (freed before it returns) and nests a C
- * call per lookaround level. */
+ * call per lookaround level. bytes steps s one byte at a time, whatever
+ * prog was compiled with; otherwise s is read as UTF-8. */
 bool regex_exec(const uint32_t *prog, const uint8_t *s, size_t len,
-                   size_t start, int32_t *out, bool first_only,
+                   size_t start, int32_t *out, bool first_only, bool bytes,
                    uint32_t *scratch);
 
 /* Why the last regex_exec of prog on scratch found no match, when it

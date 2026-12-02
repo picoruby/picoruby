@@ -207,7 +207,8 @@ regexp_run(mrbc_vm *vm, picorb_regexp *re, const mrbc_value *str, mrbc_int_t cpo
   }
   long b = picorb_utf8_char_to_byte(s, len, (long)cpos);
   if (b < 0) return 0;
-  int hit = regex_exec(re->prog, s, len, (size_t)b, caps, first_only != 0, re->scratch);
+  bool bytes = (regex_prog_flags(re->prog) & (int)REGEX_BYTES) != 0;
+  int hit = regex_exec(re->prog, s, len, (size_t)b, caps, first_only != 0, bytes, re->scratch);
   if (!hit) regexp_exec_failed(vm, re);
   return hit;
 }
@@ -759,7 +760,8 @@ regexp_run_bytes(mrbc_vm *vm, picorb_regexp *re, const mrbc_value *str, mrbc_int
 {
   size_t len = (size_t)mrbc_string_size(str);
   if (bpos < 0 || (size_t)bpos > len) return 0;
-  int hit = regex_exec(re->prog, (const uint8_t *)mrbc_string_cstr(str), len, (size_t)bpos, caps, first_only != 0, re->scratch);
+  bool bytes = (regex_prog_flags(re->prog) & (int)REGEX_BYTES) != 0;
+  int hit = regex_exec(re->prog, (const uint8_t *)mrbc_string_cstr(str), len, (size_t)bpos, caps, first_only != 0, bytes, re->scratch);
   if (!hit) regexp_exec_failed(vm, re);
   return hit;
 }
