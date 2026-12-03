@@ -844,6 +844,14 @@ mrb_regexp_bytes_p(mrb_state *mrb, mrb_value self)
   return mrb_bool_value((regex_prog_flags(get_regexp(mrb, self)->prog) & (int)REGEX_BYTES) != 0);
 }
 
+/* Regexp#__has_high? -> the pattern spelled a byte, character or escape
+ * past 0x7F */
+static mrb_value
+mrb_regexp_has_high_p(mrb_state *mrb, mrb_value self)
+{
+  return mrb_bool_value((regex_prog_flags(get_regexp(mrb, self)->prog) & (int)REGEX_HAS_HIGH) != 0);
+}
+
 /* MatchData#__bytes? -> the match ran by byte, and begin, end and
  * offset are byte offsets */
 static mrb_value
@@ -857,6 +865,13 @@ static mrb_value
 mrb_string_binary_p(mrb_state *mrb, mrb_value self)
 {
   return mrb_bool_value(RSTR_BINARY_P(mrb_str_ptr(self)));
+}
+
+/* String#__has_high? -> the String holds a byte past 0x7F */
+static mrb_value
+mrb_string_has_high_p(mrb_state *mrb, mrb_value self)
+{
+  return mrb_bool_value(str_has_high(self));
 }
 
 /* MatchData#byteoffset(idx_or_name) -> [begin, end] in bytes, or nil */
@@ -1524,6 +1539,8 @@ mrb_picoruby_regexp_gem_init(mrb_state *mrb)
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM_Q(__bytes), mrb_regexp_bytes_p, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM_Q(__bytes), mrb_match_data_bytes_p, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, string_class, MRB_SYM_Q(__binary), mrb_string_binary_p, MRB_ARGS_NONE());
+  mrb_define_method_id(mrb, class_Regexp, MRB_SYM_Q(__has_high), mrb_regexp_has_high_p, MRB_ARGS_NONE());
+  mrb_define_method_id(mrb, string_class, MRB_SYM_Q(__has_high), mrb_string_has_high_p, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(byteoffset), mrb_match_data_byteoffset, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, string_class, MRB_SYM(__sub), mrb_string_sub_c, MRB_ARGS_REQ(3));
   mrb_define_method_id(mrb, string_class, MRB_SYM(__scan), mrb_string_scan_c, MRB_ARGS_REQ(1));

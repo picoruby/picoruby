@@ -81,6 +81,15 @@ class RegexpByteModeTest < Picotest::Test
     assert_false Regexp.union(/a/, /b/).__bytes?
   end
 
+  def test_union_with_all_ascii_byte_patterns_stays_utf8
+    re = Regexp.union(n('a'), "é")
+    assert_false re.__bytes?
+    assert_equal 0, (re =~ "é")
+    assert_equal "/(?-mix:a)|b/", Regexp.union(n('a'), "b").inspect
+    return unless RUBY_ENGINE == "mruby"
+    assert_equal 0, (Regexp.union("a".b, "é") =~ "é")
+  end
+
   private
 
   def n(source)

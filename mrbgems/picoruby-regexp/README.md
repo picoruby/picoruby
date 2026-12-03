@@ -147,9 +147,15 @@ the reason and the byte offset in the pattern.
 
 - An all-ASCII `n` regexp matches a UTF-8 string by character without a
   warning (CRuby warns "historical binary regexp match").
-- `Regexp.union` with an `n` regexp or a binary String among its patterns
-  is an `n` regexp (CRuby gives the union a BINARY encoding and
-  `FIXEDENCODING`).
+- `Regexp.union` with an `n` regexp or a binary String that spells a byte
+  past 0x7F among its patterns is an `n` regexp. CRuby gives the union a
+  BINARY encoding and `FIXEDENCODING` instead. When another pattern has a
+  character past 0x7F, CRuby raises `ArgumentError` ("incompatible
+  encodings"). Here the union reads that character as its UTF-8 bytes.
+- An `n` regexp reads a byte past 0x7F that its pattern holds as itself
+  (not as `\xHH`) as that byte. CRuby raises `RegexpError` for it ("/.../n
+  has a non escaped non ASCII character") unless the pattern String is
+  binary. Write `\xHH` to keep the pattern portable.
 - mruby/c has no binary Strings, so there a subject is never read by byte
   on its own account: only an `n` regexp (or a copy of one) matches by
   byte, and a build without `Encoding` raises `ArgumentError` where

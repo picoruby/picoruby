@@ -14,8 +14,10 @@ class Regexp
   # One Regexp that matches any of the patterns. A String matches
   # itself; a Regexp keeps its own options in an inline option group,
   # as Regexp#to_s writes it. With no pattern the result never matches.
-  # A byte regexp (n, or a binary String) among the patterns makes the
-  # union an n regexp: CRuby gives it a BINARY encoding instead.
+  # A byte regexp (n, or a binary String) that spells a byte past 0x7F
+  # among the patterns makes the union an n regexp: CRuby gives it a
+  # BINARY encoding instead. An all-ASCII byte regexp reads the same either
+  # way, so it leaves the union UTF-8, as in CRuby.
   def self.union(*patterns)
     list = patterns #: Array[untyped]
     list = list[0] if list.size == 1 && list[0].is_a?(Array)
@@ -29,10 +31,10 @@ class Regexp
       source << "|" if 0 < i
       if pat.is_a?(Regexp)
         source << pat.to_s
-        bytes = true if pat.__bytes?
+        bytes = true if pat.__bytes? && pat.__has_high?
       elsif pat.is_a?(String)
         source << Regexp.escape(pat)
-        bytes = true if pat.__binary?
+        bytes = true if pat.__binary? && pat.__has_high?
       else
         raise TypeError, "no implicit conversion of #{pat.class} into Regexp"
       end

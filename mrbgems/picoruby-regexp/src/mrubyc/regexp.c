@@ -853,6 +853,14 @@ c_regexp_bytes_p(mrbc_vm *vm, mrbc_value v[], int argc)
   SET_BOOL_RETURN((regex_prog_flags(get_regexp(&v[0])->prog) & (int)REGEX_BYTES) != 0);
 }
 
+/* Regexp#__has_high? -> the pattern spelled a byte, character or escape
+ * past 0x7F */
+static void
+c_regexp_has_high_p(mrbc_vm *vm, mrbc_value v[], int argc)
+{
+  SET_BOOL_RETURN((regex_prog_flags(get_regexp(&v[0])->prog) & (int)REGEX_HAS_HIGH) != 0);
+}
+
 /* MatchData#__bytes? -> the match ran by byte, and begin, end and
  * offset are byte offsets */
 static void
@@ -866,6 +874,13 @@ static void
 c_string_binary_p(mrbc_vm *vm, mrbc_value v[], int argc)
 {
   SET_FALSE_RETURN();
+}
+
+/* String#__has_high? -> the String holds a byte past 0x7F */
+static void
+c_string_has_high_p(mrbc_vm *vm, mrbc_value v[], int argc)
+{
+  SET_BOOL_RETURN(picorb_rx_has_high((const uint8_t *)mrbc_string_cstr(&v[0]), (size_t)mrbc_string_size(&v[0])));
 }
 
 /* MatchData#byteoffset(idx) -> [begin, end] in bytes, or nil */
@@ -1376,6 +1391,8 @@ mrbc_regexp_init(mrbc_vm *vm)
   mrbc_define_method(vm, class_Regexp, "__bytes?", c_regexp_bytes_p);
   mrbc_define_method(vm, class_MatchData, "__bytes?", c_match_data_bytes_p);
   mrbc_define_method(vm, string_class, "__binary?", c_string_binary_p);
+  mrbc_define_method(vm, class_Regexp, "__has_high?", c_regexp_has_high_p);
+  mrbc_define_method(vm, string_class, "__has_high?", c_string_has_high_p);
   mrbc_define_method(vm, class_MatchData, "byteoffset", c_match_data_byteoffset);
   mrbc_define_method(vm, string_class, "__sub",   c_string_sub_c);
   mrbc_define_method(vm, string_class, "__scan",  c_string_scan_c);

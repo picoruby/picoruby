@@ -5,12 +5,16 @@ class Regexp
   def __bmatch: (String str, Integer byte_pos) -> MatchData?
   # the pattern was compiled by byte (n, or a binary pattern String)
   def __bytes?: () -> bool
+  # the pattern spelled a byte, character or escape past 0x7F
+  def __has_high?: () -> bool
 end
 
 # @added_by picoruby-regexp
 class String
   # the String is binary (String#b); always false on mruby/c
   def __binary?: () -> bool
+  # the String holds a byte past 0x7F
+  def __has_high?: () -> bool
   # the helpers behind split, and behind sub, gsub, scan, start_with? and
   # slice! on mruby/c (mrblib/regexp.rb)
   def __regexp_for: (untyped pattern) -> Regexp
