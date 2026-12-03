@@ -140,7 +140,7 @@ the reason and the byte offset in the pattern.
 | `i` | Case folding for ASCII letters only |
 | `m` | `.` also matches a newline |
 | `x` | Whitespace, and `#` to the end of the line, are not part of the pattern outside a class |
-| `n` | The pattern is read by byte (`\xHH` and `\ooo` are that byte, `\u` is an error), and when it spells a byte past 0x7F, so is any subject it is matched against; `Regexp::NOENCODING` in `options` |
+| `n` | The pattern is read by byte (`\xHH` and `\ooo` are that byte, so is a `\u` below 0x80, and a `\u` from 0x80 up is an error), and when it spells a byte past 0x7F, so is any subject it is matched against; `Regexp::NOENCODING` in `options` |
 | `e`, `s`, `u` | Recorded in `options` as `Regexp::FIXEDENCODING`; nothing else changes |
 
 ## Differences from CRuby

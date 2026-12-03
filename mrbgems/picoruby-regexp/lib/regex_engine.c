@@ -525,14 +525,14 @@ hex_byte_escape(rx_parser *p)
  * \xHH escapes right after it complete, as Ruby reads them in a UTF-8
  * pattern: /\xE3\x81\x82/ is /あ/, and a byte that leaves the sequence
  * incomplete or invalid is an error. Under REGEX_BYTES a \xHH is the
- * byte HH, whatever its value, and \u names a character the pattern
- * has no way to hold. */
+ * byte HH, whatever its value, and a \u is the byte it names when that
+ * is below 0x80 (/\u0000/n, as CRuby accepts it); from 0x80 up it names
+ * a character the pattern has no way to hold. */
 static bool
 code_escape(rx_parser *p, uint32_t e, uint32_t *out)
 {
   uint32_t v = 0;
   int n = 0;
-  if (p->bytes && e != 'x') { perr(p, "UTF-8 character in binary regexp"); return false; }
   if (e == 'x') {
     int b = hex_byte_escape(p);
     if (b < 0) { perr(p, "invalid hex escape"); return false; }
@@ -577,6 +577,7 @@ code_escape(rx_parser *p, uint32_t e, uint32_t *out)
   if (v > 0x10FFFF) { perr(p, "invalid Unicode escape"); return false; }
   /* a surrogate is no character, so it could never match */
   if (v >= 0xD800 && v <= 0xDFFF) { perr(p, "invalid Unicode range"); return false; }
+  if (p->bytes && e == 'u' && v >= 0x80) { perr(p, "UTF-8 character in binary regexp"); return false; }
   if (v >= 0x80) p->has_high = true;
   *out = v;
   return true;
