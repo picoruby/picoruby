@@ -285,6 +285,8 @@ typedef struct {
   int look_depth;     /* lookarounds open around the current position */
   int look_depth_max;
   int flags;          /* the options in force at the current position */
+  bool bytes;         /* REGEX_BYTES: the pattern is read by byte */
+  bool has_high;      /* the pattern spelled a unit past 0x7F */
   const char *err;    /* NULL while fine */
   size_t err_at;
 } rx_parser;
@@ -402,19 +404,23 @@ skip_extended(rx_parser *p)
   }
 }
 
+/* the unit at the parser's position: a byte under REGEX_BYTES, a UTF-8
+ * character otherwise */
 static uint32_t
 peek(rx_parser *p)
 {
   int w;
+  if (p->bytes) return p->src[p->pos];
   return utf8_decode(p->src + p->pos, p->len - p->pos, &w);
 }
 
 static uint32_t
 next(rx_parser *p)
 {
-  int w;
-  uint32_t c = utf8_decode(p->src + p->pos, p->len - p->pos, &w);
+  int w = 1;
+  uint32_t c = p->bytes ? p->src[p->pos] : utf8_decode(p->src + p->pos, p->len - p->pos, &w);
   p->pos += (size_t)w;
+  if (c >= 0x80) p->has_high = true;
   return c;
 }
 
@@ -518,17 +524,21 @@ hex_byte_escape(rx_parser *p)
  * A \xHH from 0x80 up is the lead byte of a UTF-8 sequence that the
  * \xHH escapes right after it complete, as Ruby reads them in a UTF-8
  * pattern: /\xE3\x81\x82/ is /あ/, and a byte that leaves the sequence
- * incomplete or invalid is an error. */
+ * incomplete or invalid is an error. Under REGEX_BYTES a \xHH is the
+ * byte HH, whatever its value, and \u names a character the pattern
+ * has no way to hold. */
 static bool
 code_escape(rx_parser *p, uint32_t e, uint32_t *out)
 {
   uint32_t v = 0;
   int n = 0;
+  if (p->bytes && e != 'x') { perr(p, "UTF-8 character in binary regexp"); return false; }
   if (e == 'x') {
     int b = hex_byte_escape(p);
     if (b < 0) { perr(p, "invalid hex escape"); return false; }
     v = (uint32_t)b;
-    if (v >= 0x80) {
+    if (v >= 0x80) p->has_high = true;
+    if (v >= 0x80 && !p->bytes) {
       int more;
       uint32_t min;
       if (v >= 0xC2 && v <= 0xDF) { more = 1; v &= 0x1F; min = 0x80; }
@@ -567,13 +577,15 @@ code_escape(rx_parser *p, uint32_t e, uint32_t *out)
   if (v > 0x10FFFF) { perr(p, "invalid Unicode escape"); return false; }
   /* a surrogate is no character, so it could never match */
   if (v >= 0xD800 && v <= 0xDFFF) { perr(p, "invalid Unicode range"); return false; }
+  if (v >= 0x80) p->has_high = true;
   *out = v;
   return true;
 }
 
 /* \0 and the octal digits after it, or \1 to \7 and up to
- * two more: a codepoint below 0x80, as Ruby reads them in a UTF-8 pattern.
- * first is the digit after the backslash, already read. */
+ * two more: a codepoint below 0x80, as Ruby reads them in a UTF-8 pattern,
+ * or any byte under REGEX_BYTES. first is the digit after the backslash,
+ * already read. */
 static uint32_t
 octal_escape(rx_parser *p, uint32_t first)
 {
@@ -584,7 +596,10 @@ octal_escape(rx_parser *p, uint32_t first)
     v = v * 8 + (uint32_t)(d - '0');
     p->pos++;
   }
-  if (v >= 0x80) { perr(p, "invalid multibyte escape"); return 0; }
+  if (v >= 0x80) {
+    if (!p->bytes || v > 0xFF) { perr(p, "invalid multibyte escape"); return 0; }
+    p->has_high = true;
+  }
   return v;
 }
 
@@ -1684,7 +1699,9 @@ regex_compile_words(const uint8_t *src, size_t len, int flags,
   /* the work buffers start empty and grow with the pattern (rx_grow) */
   rx_parser p;
   memset(&p, 0, sizeof p);
+  flags &= ~(int)REGEX_HAS_HIGH;  /* the compiler's to set, below */
   p.src = src; p.len = len; p.flags = flags;
+  p.bytes = (flags & (int)REGEX_BYTES) != 0;
   p.ngroups = 1;
   *err = NULL;
   *err_at = 0;
@@ -1749,7 +1766,7 @@ regex_compile_words(const uint8_t *src, size_t len, int flags,
   if (prog) {
     prog[H_NINST] = (uint32_t)g.ninst;
     prog[H_NSAVE] = (uint32_t)(2 * p.ngroups);
-    prog[H_FLAGS] = (uint32_t)flags;
+    prog[H_FLAGS] = (uint32_t)flags | (p.has_high ? REGEX_HAS_HIGH : 0u);
     prog[H_CLASS_OFF] = (uint32_t)(H_WORDS + 3 * g.ninst);
     prog[H_NLOOK] = (uint32_t)g.nlook;
     prog[H_LOOK_DEPTH] = (uint32_t)g.look_depth_max;
@@ -1834,7 +1851,17 @@ typedef struct {
   size_t start;         /* where the search began: \G */
   uint32_t *scratch;
   size_t level_words;   /* scratch words per level */
+  bool bytes;           /* the subject is stepped by byte */
 } rx_shared;
+
+/* the unit at pos and its width: a byte when the run is by byte, the
+ * UTF-8 character there otherwise. pos < sh->len. */
+static inline uint32_t
+step(const rx_shared *sh, size_t pos, int *w)
+{
+  if (sh->bytes) { *w = 1; return sh->s[pos]; }
+  return utf8_decode(sh->s + pos, sh->len - pos, w);
+}
 
 /* Does the anchor of kind at (an RX_AT_*) hold at pos? */
 static bool
@@ -1908,13 +1935,14 @@ at_word_boundary(const rx_shared *sh, size_t pos)
   return before != after;
 }
 
-/* the byte offset n characters before pos, or 0 */
+/* the byte offset n units before pos, or 0 */
 static size_t
-back_chars(const uint8_t *s, size_t pos, uint32_t n)
+back_chars(const rx_shared *sh, size_t pos, uint32_t n)
 {
+  if (sh->bytes) return pos > n ? pos - n : 0;
   while (n-- && pos > 0) {
     pos--;
-    while (pos > 0 && (s[pos] & 0xc0) == 0x80) pos--;
+    while (pos > 0 && (sh->s[pos] & 0xc0) == 0x80) pos--;
   }
   return pos;
 }
@@ -1938,7 +1966,7 @@ look_test(rx_vm *vm, const uint32_t *i, size_t pos)
   bool first_only = neg || !(y & RX_LOOK_CAPS);
   bool hit;
   if (y & RX_LOOK_BEHIND) {
-    size_t from = back_chars(sh->s, pos, y >> RX_LOOK_SHIFT);
+    size_t from = back_chars(sh, pos, y >> RX_LOOK_SHIFT);
     hit = run(sh, vm->depth + 1, body, from, pos, false, vm->work, vm->lout,
               first_only);
   } else {
@@ -2105,7 +2133,7 @@ run(const rx_shared *sh, int depth, uint32_t pc0, size_t start, size_t end_at,
 
     uint32_t c = 0;
     int w = 0;
-    if (pos < len) c = utf8_decode(s + pos, len - pos, &w);
+    if (pos < len) c = step(sh, pos, &w);
 
     nlist->gen = ++vm.gen;
     nlist->n = 0;
@@ -2250,8 +2278,8 @@ bt_bref(const rx_bt *bt, uint32_t g, uint32_t flags, size_t pos, size_t *w)
   while (i < (size_t)e) {
     if (j >= sh->len) return false;
     int wi, wj;
-    uint32_t ci = utf8_decode(sh->s + i, (size_t)e - i, &wi);
-    uint32_t cj = utf8_decode(sh->s + j, sh->len - j, &wj);
+    uint32_t ci = step(sh, i, &wi);
+    uint32_t cj = step(sh, j, &wj);
     if (ci != cj && fold(ci) != fold(cj)) return false;
     i += (size_t)wi;
     j += (size_t)wj;
@@ -2275,12 +2303,12 @@ bt_look(rx_bt *bt, int depth, const uint32_t *i, size_t pos)
   size_t base = bt->sp;
   int r;
   if (y & RX_LOOK_BEHIND) {
-    size_t from = back_chars(sh->s, pos, y >> RX_LOOK_SHIFT);
+    size_t from = back_chars(sh, pos, y >> RX_LOOK_SHIFT);
     for (;;) {
       r = bt_match(bt, depth + 1, body, from, pos);
       if (r != 0 || from >= pos) break;
       int w;
-      utf8_decode(sh->s + from, sh->len - from, &w);
+      step(sh, from, &w);
       from += (size_t)w;
     }
   } else {
@@ -2310,17 +2338,17 @@ bt_match(rx_bt *bt, int depth, uint32_t pc, size_t pos, size_t end_at)
     int w = 0;
     switch (i[0]) {
     case OP_CHAR:
-      if (pos < sh->len) c = utf8_decode(sh->s + pos, sh->len - pos, &w);
+      if (pos < sh->len) c = step(sh, pos, &w);
       ok = pos < sh->len && (c == i[1] || ((i[2] & RX_ICASE) && fold(c) == fold(i[1])));
       if (ok) { pos += (size_t)w; pc++; continue; }
       break;
     case OP_ANY:
-      if (pos < sh->len) c = utf8_decode(sh->s + pos, sh->len - pos, &w);
+      if (pos < sh->len) c = step(sh, pos, &w);
       ok = pos < sh->len && ((i[2] & RX_DOTALL) || c != '\n');
       if (ok) { pos += (size_t)w; pc++; continue; }
       break;
     case OP_CLASS:
-      if (pos < sh->len) c = utf8_decode(sh->s + pos, sh->len - pos, &w);
+      if (pos < sh->len) c = step(sh, pos, &w);
       ok = pos < sh->len && class_match(sh, i[1], i[2], c);
       if (ok) { pos += (size_t)w; pc++; continue; }
       break;
@@ -2411,7 +2439,7 @@ bt_exec(const rx_shared *sh, const uint32_t *prog, size_t start, int32_t *out,
     }
     if (anchored || pos >= sh->len) break;
     int w;
-    utf8_decode(sh->s + pos, sh->len - pos, &w);
+    step(sh, pos, &w);
     pos += (size_t)w;
   }
   regex_free(bt.stk);
@@ -2431,11 +2459,18 @@ bt_exec(const rx_shared *sh, const uint32_t *prog, size_t start, int32_t *out,
  * one that deeper input changes, or no match one that it finds: the
  * search reports none, with the error. A first_only match stands, as
  * the copy left out could only have added matches. */
+int
+regex_prog_flags(const uint32_t *prog)
+{
+  return (int)prog[H_FLAGS];
+}
+
 bool
 regex_exec(const uint32_t *prog, const uint8_t *s, size_t len, size_t start,
-              int32_t *out, bool first_only, uint32_t *scratch)
+              int32_t *out, bool first_only, bool bytes, uint32_t *scratch)
 {
   rx_shared sh;
+  sh.bytes = bytes;
   sh.code = prog + H_WORDS;
   sh.cls = prog + prog[H_CLASS_OFF];
   sh.ninst = (int)prog[H_NINST];
