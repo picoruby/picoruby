@@ -2,19 +2,15 @@ class VRAMTest < Picotest::Test
   def test_pages_release_memory
     skip 'mruby/c reference counting regression' unless femtoruby?
     vram = VRAM.new(w: 128, h: 64, cols: 1, rows: 8)
-    extract_pages(vram, false)
-    before = free_memory
-    extract_pages(vram, false)
-    assert_equal before, free_memory
+    before, after = free_memory_around { extract_pages(vram, false) }
+    assert_equal before, after
   end
 
   def test_dirty_pages_release_memory
     skip 'mruby/c reference counting regression' unless femtoruby?
     vram = VRAM.new(w: 128, h: 64, cols: 1, rows: 8)
-    extract_pages(vram, true)
-    before = free_memory
-    extract_pages(vram, true)
-    assert_equal before, free_memory
+    before, after = free_memory_around { extract_pages(vram, true) }
+    assert_equal before, after
   end
 
   def test_page_buffers_survive_releasing_results
@@ -65,9 +61,18 @@ class VRAMTest < Picotest::Test
     nil
   end
 
-  def free_memory
+  # The free size after one round of the block and after one more round.
+  # Call PicoRubyVM.memory_statistics directly in this frame. A call to a
+  # Ruby helper method allocates a call frame, and the allocator can put
+  # that frame in a block with a few bytes of unsplit slack. The free size
+  # then moves by those bytes even with no leak.
+  def free_memory_around
     require 'picorubyvm'
+    yield
     GC.start
-    PicoRubyVM.memory_statistics[:free]
+    before = PicoRubyVM.memory_statistics[:free]
+    yield
+    GC.start
+    [before, PicoRubyVM.memory_statistics[:free]]
   end
 end

@@ -285,25 +285,24 @@ class DataTest < Picotest::Test
   # earlier tests left (their order depends on the host Ruby) moves it by
   # a few bytes on the first rounds even with no leak. A leak grows it
   # every round and never settles. Both sizes are taken here, in the same
-  # frame, so the block and this method's registers count in both.
+  # frame, so the block and this method's registers count in both. Call
+  # PicoRubyVM.memory_statistics directly: a call to a Ruby helper method
+  # allocates a call frame, and the allocator can put that frame in a block
+  # with a few bytes of unsplit slack.
   def memory_around
+    require 'picorubyvm'
     last = nil
     before = nil
     round = 0
     while round < 5
       yield
-      before = used_memory
+      before = PicoRubyVM.memory_statistics[:used]
       break if before == last
       last = before
       round += 1
     end
     yield
-    [before, used_memory]
-  end
-
-  def used_memory
-    require 'picorubyvm'
-    PicoRubyVM.memory_statistics[:used]
+    [before, PicoRubyVM.memory_statistics[:used]]
   end
 
   def discard_instances(klass)
