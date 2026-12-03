@@ -12,6 +12,9 @@ MRuby::Build.new do |conf|
   # no cap of 4096 dynamic symbols, and so no symbol GC: a large library
   # interns more, and the host has the memory
   conf.cc.defines << "MRB_SYMBOL_MAX=0"
+  # no cap of 131072 elements on an Array: a generated parser's state table
+  # is a literal of 200,000, and the host has the memory
+  conf.cc.defines << "MRB_ARY_LENGTH_MAX=0"
   # the uri gem's RFC 3986 patterns have 21 named groups; the default is 16
   conf.cc.defines << "REGEX_MAX_GROUPS=64"
 
