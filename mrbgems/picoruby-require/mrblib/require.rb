@@ -61,6 +61,23 @@ module Kernel
     end
   end
 
+  # The path a found file is loaded under: its real path, as CRuby's
+  # require has it, so that __FILE__ and a caller's path agree with
+  # __dir__ (which resolves links) when the load path runs through a
+  # symbolic link, and a feature reached through two links is one feature.
+  # The File of picoruby-vfs has no realpath and the VFS no links: the path
+  # as found, which is also the answer when the real path cannot be read
+  # (the file went away between the search and here). mruby only: mruby/c's
+  # respond_to? is picoruby-metaprog's.
+  def __require_real_path(path)
+    return path unless RUBY_ENGINE == "mruby" && File.respond_to?(:realpath)
+    begin
+      File.realpath(path)
+    rescue StandardError
+      path
+    end
+  end
+
   def __require_load_file(name_with_ext, cwd = false)
     path = ""
     lps = __require_load_paths(name_with_ext, cwd)
@@ -73,6 +90,7 @@ module Kernel
     if path.empty?
       raise __require_load_error(name_with_ext)
     else
+      path = __require_real_path(path)
       sandbox = Sandbox.new('require')
       begin
         if RUBY_ENGINE == "mruby"
@@ -108,6 +126,7 @@ module Kernel
       while ei < exts.size
         path = File.expand_path("#{name}#{exts[ei]}", lps[lpi])
         if File.file?(path)
+          path = __require_real_path(path)
           # A file still loading further up is not loaded again, as CRuby
           # has it for a circular require: an autoload for a constant the
           # file is defining asks for the file it is in.

@@ -151,6 +151,38 @@ class RequireTest < Picotest::Test
     assert_equal "nope", error&.path
   end
 
+  # The file found on the load path is loaded under its real path, as
+  # CRuby's require has it, so that __FILE__ and a caller's path name the
+  # same file as __dir__ when the load path runs through a symbolic link,
+  # and a feature reached through two links is loaded once
+  def test_require_loads_the_real_path
+    return unless RUBY_ENGINE == "mruby"
+    stub(File).file? { true }
+    stub(File).realpath { "/real/lib/foo.mrb" }
+    assert_equal true, require("foo")
+    assert_equal ["/real/lib/foo.mrb"], @loaded
+    $LOADED_FEATURES << "/real/lib/foo.mrb"
+    assert_equal false, require("other_link_to_foo")
+    assert_equal ["/real/lib/foo.mrb"], @loaded
+  end
+
+  # The File of picoruby-vfs has no realpath (and no links): the path as found
+  def test_require_without_file_realpath_loads_the_path_as_found
+    return unless RUBY_ENGINE == "mruby"
+    # realpath goes before the stub: a stubbed File has another singleton class
+    sc = File.singleton_class
+    sc.send(:alias_method, :__realpath_saved, :realpath)
+    sc.send(:remove_method, :realpath)
+    begin
+      stub(File).file? { true }
+      assert_equal true, require("foo")
+      assert_equal ["#{LOAD_PATH}/foo.mrb"], @loaded
+    ensure
+      sc.send(:alias_method, :realpath, :__realpath_saved)
+      sc.send(:remove_method, :__realpath_saved)
+    end
+  end
+
   # __dir__ and require_relative read the caller's file from the debug
   # info of its code, which mruby/c does not have.
 
