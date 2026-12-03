@@ -51,6 +51,22 @@ static uint32_t wrq_dropped = 0;
 static portMUX_TYPE wrq_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static bool started = false;
+
+/* Clients in the order they first acquired; the BLE class's is legacy_client */
+static picoruby_nimble_client_t *clients = NULL;
+static picoruby_nimble_client_t legacy_client = {
+  .name = "BLE",
+  .priority = 1,                      /* the running script's */
+  .on_sync = picoruby_ble_on_sync,
+  .on_reset = picoruby_ble_on_reset,
+};
+/* The BLE class's GATT services are in the host's database */
+static bool legacy_gatt = false;
+
+/* Holders of the procedures run one at a time (picoruby_nimble_claim) */
+static picoruby_nimble_client_t *proc_holder[PICORUBY_NIMBLE_PROC_COUNT];
+static portMUX_TYPE proc_mux = portMUX_INITIALIZER_UNLOCKED;
+static volatile bool synced = false;
 static uint8_t own_addr_type = BLE_OWN_ADDR_PUBLIC;
 static SemaphoreHandle_t sync_sem = NULL;
 static esp_timer_handle_t heartbeat_timer = NULL;
@@ -216,13 +232,23 @@ on_sync(void)
   if (ble_hs_id_infer_auto(0, &own_addr_type) != 0) {
     own_addr_type = 0;
   }
+  synced = true;
   if (sync_sem) xSemaphoreGive(sync_sem);
+  for (picoruby_nimble_client_t *c = clients; c; c = c->next) {
+    if (c->held && c->set_up && c->on_sync) c->on_sync();
+  }
 }
+
+static void clear_procs(void);
 
 static void
 on_reset(int reason)
 {
-  (void)reason;
+  synced = false;
+  clear_procs();          /* the controller dropped advertising and scans */
+  for (picoruby_nimble_client_t *c = clients; c; c = c->next) {
+    if (c->held && c->on_reset) c->on_reset(reason);
+  }
 }
 
 static void
@@ -245,11 +271,42 @@ ensure_timers(void)
   }
 }
 
-int
-picoruby_nimble_start(picoruby_nimble_setup_fn setup)
-{
-  if (started) return 0;
+static SemaphoreHandle_t owner_lock = NULL;
+static portMUX_TYPE owner_lock_mux = portMUX_INITIALIZER_UNLOCKED;
 
+static void
+lock_owner(void)
+{
+  if (owner_lock == NULL) {
+    SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex();
+    taskENTER_CRITICAL(&owner_lock_mux);
+    if (owner_lock == NULL) {
+      owner_lock = m;
+      m = NULL;
+    }
+    taskEXIT_CRITICAL(&owner_lock_mux);
+    if (m) vSemaphoreDelete(m);
+  }
+  xSemaphoreTakeRecursive(owner_lock, portMAX_DELAY);
+}
+
+static void
+unlock_owner(void)
+{
+  xSemaphoreGiveRecursive(owner_lock);
+}
+
+static void
+notify_reset(int reason)
+{
+  for (picoruby_nimble_client_t *c = clients; c; c = c->next) {
+    if (c->held && c->on_reset) c->on_reset(reason);
+  }
+}
+
+static int
+host_start(void)
+{
   esp_err_t err = nvs_flash_init();
   if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
     nvs_flash_erase();
@@ -274,41 +331,292 @@ picoruby_nimble_start(picoruby_nimble_setup_fn setup)
   ble_hs_cfg.sm_mitm = 0;
   ble_hs_cfg.sm_sc = 0;
 
-  if (setup && setup() != 0) {
-    ESP_LOGE(TAG, "GATT service registration failed");
-    nimble_port_deinit();
-    return -1;
+  for (picoruby_nimble_client_t *c = clients; c; c = c->next) {
+    if (c->held && c->configure) c->configure();
+  }
+  for (picoruby_nimble_client_t *c = clients; c; c = c->next) {
+    c->set_up = false;
+    if (!c->held) continue;
+    if (c->setup && c->setup() != 0) {
+      ESP_LOGE(TAG, "NimBLE client %s: GATT service registration failed", c->name ? c->name : "?");
+      nimble_port_deinit();
+      return -1;
+    }
+    c->set_up = true;
   }
 
   ensure_timers();
-  picoruby_nimble_attach_vm();
-  picoruby_nimble_reset_events();
-  picoruby_nimble_reset_writes();
+  if (!legacy_client.held) {
+    /* (a restart for another client keeps the BLE class's queues) */
+    picoruby_nimble_reset_events();
+    picoruby_nimble_reset_writes();
+  }
 
   if (sync_sem == NULL) sync_sem = xSemaphoreCreateBinary();
+  xSemaphoreTake(sync_sem, 0);
+  synced = false;
+  started = true;  /* before the host task: on_sync runs on it */
   nimble_port_freertos_init(host_task);
 
   if (xSemaphoreTake(sync_sem, SYNC_TIMEOUT_TICKS) != pdTRUE) {
     ESP_LOGE(TAG, "NimBLE host did not sync");
+    started = false;
     nimble_port_stop();
     nimble_port_deinit();
     return -1;
   }
-
-  started = true;
   return 0;
 }
 
-int
-picoruby_nimble_stop(void)
+static void
+clear_procs(void)
 {
-  if (!started) return 0;
-  picoruby_nimble_heartbeat_enable(false);
+  taskENTER_CRITICAL(&proc_mux);
+  for (int i = 0; i < PICORUBY_NIMBLE_PROC_COUNT; i++) proc_holder[i] = NULL;
+  for (picoruby_nimble_client_t *c = clients; c; c = c->next) c->waiting = 0;
+  taskEXIT_CRITICAL(&proc_mux);
+}
+
+static void
+host_stop(void)
+{
+  if (!started) return;
+  notify_reset(PICORUBY_NIMBLE_REASON_STOPPED);
+  clear_procs();
+  if (!legacy_client.held) picoruby_nimble_heartbeat_enable(false);
   ble_gap_adv_stop();
   ble_gap_disc_cancel();
   nimble_port_stop();
   nimble_port_deinit();
+  synced = false;
   started = false;
+  for (picoruby_nimble_client_t *c = clients; c; c = c->next) c->set_up = false;
+}
+
+static bool
+held_by_other(const picoruby_nimble_client_t *self, bool exclusive_only)
+{
+  for (picoruby_nimble_client_t *c = clients; c; c = c->next) {
+    if (c == self || !c->held) continue;
+    if (!exclusive_only || c->exclusive) return true;
+  }
+  return false;
+}
+
+int
+picoruby_nimble_acquire(picoruby_nimble_client_t *client)
+{
+  if (client == NULL) return -1;
+  lock_owner();
+  if (held_by_other(client, true) || (client->exclusive && held_by_other(client, false))) {
+    unlock_owner();
+    return -2;
+  }
+  bool known = false;
+  picoruby_nimble_client_t **tail = &clients;
+  for (; *tail; tail = &(*tail)->next) {
+    if (*tail == client) known = true;
+  }
+  if (!known) {
+    client->next = NULL;
+    *tail = client;
+  }
+  bool was_held = client->held;
+  client->held = true;
+  int rc = 0;
+  if (!started) {
+    rc = host_start();
+  } else if (client->setup && !client->set_up) {
+    /* Services can only be added to a stopped host */
+    host_stop();
+    rc = host_start();
+  } else if (!was_held) {
+    if (client->configure) client->configure();
+    client->set_up = true;
+    if (synced && client->on_sync) client->on_sync();
+  }
+  if (rc != 0) {
+    client->held = false;
+    /* the others had the host before: bring it back for them */
+    if (!started && held_by_other(client, false)) host_start();
+  }
+  unlock_owner();
+  return rc;
+}
+
+void
+picoruby_nimble_release(picoruby_nimble_client_t *client)
+{
+  if (client == NULL) return;
+  lock_owner();
+  if (client->held) {
+    for (int i = 0; i < PICORUBY_NIMBLE_PROC_COUNT; i++) picoruby_nimble_unclaim(client, i);
+    client->held = false;
+    client->waiting = 0;
+    if (!held_by_other(client, false)) host_stop();
+  }
+  unlock_owner();
+}
+
+/* --- procedures run one at a time ---------------------------------- */
+
+static picoruby_nimble_client_t *
+client_or_legacy(picoruby_nimble_client_t *c)
+{
+  return c ? c : &legacy_client;
+}
+
+bool
+picoruby_nimble_claim(picoruby_nimble_client_t *client, int proc)
+{
+  if (proc < 0 || proc >= PICORUBY_NIMBLE_PROC_COUNT) return false;
+  client = client_or_legacy(client);
+  picoruby_nimble_client_t *victim = NULL;
+  bool ok;
+  taskENTER_CRITICAL(&proc_mux);
+  picoruby_nimble_client_t *h = proc_holder[proc];
+  if (h == NULL || h == client) {
+    ok = true;
+  } else if (client->priority > h->priority) {
+    ok = true;
+    victim = h;
+    h->waiting |= (uint8_t)(1u << proc);
+  } else {
+    ok = false;
+    client->waiting |= (uint8_t)(1u << proc);
+  }
+  if (ok) {
+    proc_holder[proc] = client;
+    client->waiting &= (uint8_t)~(1u << proc);
+  }
+  taskEXIT_CRITICAL(&proc_mux);
+  if (victim) {
+    ESP_LOGI(TAG, "%s takes %s from %s", client->name ? client->name : "?",
+             proc == PICORUBY_NIMBLE_PROC_ADV ? "advertising" : "scanning",
+             victim->name ? victim->name : "?");
+    if (victim->yield) victim->yield(proc);
+  }
+  return ok;
+}
+
+void
+picoruby_nimble_unclaim(picoruby_nimble_client_t *client, int proc)
+{
+  if (proc < 0 || proc >= PICORUBY_NIMBLE_PROC_COUNT) return;
+  client = client_or_legacy(client);
+  enum { MAX_WAKE = 8 };
+  picoruby_nimble_client_t *wake[MAX_WAKE];
+  int n = 0;
+  taskENTER_CRITICAL(&proc_mux);
+  if (proc_holder[proc] != client) {
+    taskEXIT_CRITICAL(&proc_mux);
+    return;
+  }
+  proc_holder[proc] = NULL;
+  for (picoruby_nimble_client_t *c = clients; c && n < MAX_WAKE; c = c->next) {
+    if (c != client && c->held && (c->waiting & (1u << proc))) {
+      c->waiting &= (uint8_t)~(1u << proc);
+      wake[n++] = c;
+    }
+  }
+  taskEXIT_CRITICAL(&proc_mux);
+  for (int i = 0; i < n; i++) {
+    if (wake[i]->proc_free) wake[i]->proc_free(proc);
+  }
+}
+
+bool
+picoruby_nimble_holds(const picoruby_nimble_client_t *client, int proc)
+{
+  if (proc < 0 || proc >= PICORUBY_NIMBLE_PROC_COUNT) return false;
+  const picoruby_nimble_client_t *c = client ? client : &legacy_client;
+  taskENTER_CRITICAL(&proc_mux);
+  bool held = (proc_holder[proc] == c);
+  taskEXIT_CRITICAL(&proc_mux);
+  return held;
+}
+
+bool
+picoruby_nimble_gap_provided(void)
+{
+  for (picoruby_nimble_client_t *c = clients; c; c = c->next) {
+    if (c->held && c->provides_gap) return true;
+  }
+  return false;
+}
+
+bool
+picoruby_nimble_shared(const picoruby_nimble_client_t *self)
+{
+  bool shared;
+  lock_owner();
+  shared = held_by_other(self ? self : &legacy_client, false);
+  unlock_owner();
+  return shared;
+}
+
+bool
+picoruby_nimble_synced(void)
+{
+  return started && synced;
+}
+
+/* The BLE class (BLE.new): `setup` registers its GATT services, NULL when
+ * it has none. Runs on the VM's task: its queues start empty and the running
+ * VM pumps them. */
+int
+picoruby_nimble_start(picoruby_nimble_setup_fn setup)
+{
+  lock_owner();
+  picoruby_ble_teardown();          /* the previous BLE.new's procedures and link */
+  picoruby_nimble_heartbeat_enable(false);
+  picoruby_nimble_attach_vm();      /* the running VM pumps the queues */
+  picoruby_nimble_reset_events();
+  picoruby_nimble_reset_writes();
+
+  bool restart = legacy_client.held && started && (setup != NULL || legacy_gatt);
+  legacy_client.setup = setup;
+  int rc;
+  if (restart) {
+    /* services can only change on a stopped host */
+    host_stop();
+    rc = host_start();
+    if (rc != 0) {
+      legacy_client.held = false;
+      if (held_by_other(&legacy_client, false)) host_start();   /* back for the others */
+    }
+  } else if (legacy_client.held && started) {
+    rc = 0;
+  } else {
+    if (legacy_client.held) legacy_client.held = false;   /* host went down under it */
+    rc = picoruby_nimble_acquire(&legacy_client);
+  }
+  legacy_gatt = (rc == 0 && setup != NULL);
+  unlock_owner();
+  return rc == 0 ? 0 : -1;
+}
+
+/* The BLE class lets go (script end; its VM may be gone already) */
+int
+picoruby_nimble_stop(void)
+{
+  lock_owner();
+  if (legacy_client.held) {
+    picoruby_ble_teardown();
+    picoruby_nimble_heartbeat_enable(false);
+    picoruby_nimble_reset_events();
+    picoruby_nimble_reset_writes();
+    bool drop_services = legacy_gatt && held_by_other(&legacy_client, false);
+    legacy_client.setup = NULL;
+    legacy_gatt = false;
+    picoruby_nimble_release(&legacy_client);
+    if (drop_services && started) {
+      /* take its services out of the database the others go on with */
+      host_stop();
+      host_start();
+    }
+  }
+  unlock_owner();
   return 0;
 }
 
