@@ -629,7 +629,7 @@ class Sqlite3Test < Picotest::Test
       db = SQLite3::Database._open_file(path)
       db.execute("CREATE TABLE t (v TEXT)")
       db.execute("INSERT INTO t VALUES (?)", ["kept"])
-      assert_equal(path, db.filename)
+      assert_equal(File.realpath(path), db.filename)
       db.close
       db = SQLite3::Database._open_file(path)
       assert_equal([["kept"]], db.execute("SELECT v FROM t"))

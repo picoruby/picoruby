@@ -189,12 +189,14 @@ class RequireTest < Picotest::Test
   # The real path, as CRuby's: /tmp is a link to /private/tmp on macOS
   def test_dir_is_the_real_directory_of_the_caller_s_file
     return unless RUBY_ENGINE == "mruby"
+    stub(File).exist? { true }
     assert_equal File.dirname(File.realpath(__FILE__)), __dir__
   end
 
   def test_require_relative_looks_beside_the_caller_s_file
     return unless RUBY_ENGINE == "mruby"
     stub(File).file? { true }
+    stub(File).exist? { true }
     dir = File.dirname(File.realpath(__FILE__))
     assert_equal true, require_relative("foo")
     assert_equal true, require_relative("../bar.rb")
