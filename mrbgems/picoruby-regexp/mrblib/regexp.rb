@@ -11,6 +11,26 @@ class Regexp
   FIXEDENCODING = 16
   NOENCODING    = 32
 
+  # Two Regexps are equal when their source and options are, as in CRuby
+  # (the encoding flags are among the options); hash follows. The hash is
+  # folded over the bytes of the source: mruby/c has no String#hash.
+  def ==(other)
+    other.is_a?(Regexp) && source == other.source && options == other.options
+  end
+  alias eql? ==
+
+  def hash
+    src = source
+    h = options
+    i = 0
+    n = src.bytesize
+    while i < n
+      h = (h * 31 + (src.getbyte(i) || 0)) & 0x3fffffff
+      i += 1
+    end
+    h
+  end
+
   # One Regexp that matches any of the patterns. A String matches
   # itself; a Regexp keeps its own options in an inline option group,
   # as Regexp#to_s writes it. With no pattern the result never matches.
