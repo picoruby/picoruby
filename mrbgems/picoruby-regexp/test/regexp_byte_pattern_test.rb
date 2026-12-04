@@ -25,6 +25,18 @@ class RegexpBytePatternTest < Picotest::Test
   def test_unicode_escape_is_refused_under_n
     # "\\u" rather than '\u': the compiler resolves \u inside single quotes
     assert_raise(RegexpError) { n("\\u00e9") }
+    assert_raise(RegexpError) { n("\\u0080") }
+    assert_raise(RegexpError) { n("\\u{e9}") }
+  end
+
+  # a \u escape below 0x80 names a byte the pattern can hold, as CRuby
+  # accepts it under n (/\u0000/n)
+  def test_unicode_escape_below_0x80_is_a_byte_under_n
+    assert_equal 1, (n("a\\u0000") =~ "xa\0")
+    assert_equal 0, (n("\\u007f") =~ "\x7f")
+    assert_equal 0, (n("[\\u0000-\\u001f]") =~ "\t")
+    return unless RUBY_ENGINE == "mruby"
+    assert_equal 0, (n("\\u{0}") =~ "\0\xff".b)
   end
 
   def test_utf8_escape_still_assembles_without_n
