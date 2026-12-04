@@ -36,7 +36,7 @@ BLE_central_set_scan_params(uint8_t scan_type, uint16_t scan_interval, uint16_t 
 /* Scanning and connection setup are claimed from the shared host
  * (nimble_owner.h); the BLE class has priority over BLE-MIDI's scans. */
 static bool scan_wanted = false;
-static bool connecting = false;
+static volatile bool connecting = false;
 
 static int
 scan_start(void)
@@ -64,6 +64,14 @@ BLE_central_stop_scan(void)
     if (ble_gap_disc_active()) ble_gap_disc_cancel();
     if (!connecting) picoruby_nimble_unclaim(NULL, PICORUBY_NIMBLE_PROC_CENTRAL);
   }
+}
+
+/* Whether a connection setup of the BLE class is going on: a CONNECT event
+ * without one belongs to a BLE.new that is gone */
+bool
+picoruby_ble_central_connecting(void)
+{
+  return connecting;
 }
 
 /* The scan completed or the connection setup ended (connected or not) */

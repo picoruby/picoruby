@@ -40,6 +40,11 @@ bool picoruby_nimble_started(void);
  * priority (its `yield` stops it); a refused claimant hears `proc_free`
  * when the procedure is free again.
  */
+/*
+ * Not on the host task (GAP / GATT callbacks): picoruby_nimble_acquire(),
+ * release(), shared(), start() and stop() take the owner's lock, which a host
+ * stop holds while it waits for the host task to end.
+ */
 #define PICORUBY_NIMBLE_PROC_ADV     0   /* advertising */
 #define PICORUBY_NIMBLE_PROC_CENTRAL 1   /* scanning or initiating a connection */
 #define PICORUBY_NIMBLE_PROC_COUNT   2

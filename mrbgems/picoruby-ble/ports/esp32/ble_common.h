@@ -30,6 +30,7 @@ void picoruby_ble_teardown(void);
 void picoruby_ble_peripheral_adv_ended(void);
 /* The link `conn` is gone (0xffff: any): stop notifying it */
 void picoruby_ble_peripheral_conn_gone(uint16_t conn);
+bool picoruby_ble_central_connecting(void);
 void picoruby_ble_central_proc_ended(void);
 bool picoruby_ble_central_rescan(void);
 void picoruby_ble_central_teardown(void);

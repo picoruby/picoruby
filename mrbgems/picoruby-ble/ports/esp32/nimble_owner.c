@@ -596,7 +596,8 @@ picoruby_nimble_start(picoruby_nimble_setup_fn setup)
   return rc == 0 ? 0 : -1;
 }
 
-/* The BLE class lets go (script end; its VM may be gone already) */
+/* The BLE class lets go (BLE_final when its VM closes; a no-op when it does
+ * not hold the host, so calling it again is fine) */
 int
 picoruby_nimble_stop(void)
 {

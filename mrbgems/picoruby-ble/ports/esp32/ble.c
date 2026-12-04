@@ -593,11 +593,20 @@ picoruby_ble_gap_event(struct ble_gap_event *event, void *arg)
 {
   (void)arg;
   switch (event->type) {
-    case BLE_GAP_EVENT_CONNECT:
+    case BLE_GAP_EVENT_CONNECT: {
+      /* A central's CONNECT belongs to this BLE.new only while its connection
+       * setup is going on: the teardown of a previous one cancels the setup
+       * and clears the flag, and the event of that comes later. Read it
+       * before proc_ended() clears it. */
+      bool mine = role != BLE_ROLE_CENTRAL || picoruby_ble_central_connecting();
       /* the procedure that made it (advertising / connection setup) ended */
       if (role == BLE_ROLE_CENTRAL) picoruby_ble_central_proc_ended();
       else picoruby_ble_peripheral_adv_ended();
-      if (event->connect.status == 0) {
+      if (!mine) {
+        if (event->connect.status == 0) {
+          ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        }
+      } else if (event->connect.status == 0) {
         link_handle = event->connect.conn_handle;
         if (role == BLE_ROLE_CENTRAL) {
           ble_gattc_exchange_mtu(event->connect.conn_handle, NULL, NULL);
@@ -610,9 +619,14 @@ picoruby_ble_gap_event(struct ble_gap_event *event, void *arg)
         picoruby_ble_peripheral_rearm_adv();
       }
       break;
-    case BLE_GAP_EVENT_DISCONNECT:
-      if (event->disconnect.conn.conn_handle == link_handle) link_handle = 0xffff;
+    }
+    case BLE_GAP_EVENT_DISCONNECT: {
+      /* Only this BLE.new's link: the teardown of a previous one terminates
+       * that link and forgets its handle, and the event of that comes later */
+      bool mine = link_handle != 0xffff && event->disconnect.conn.conn_handle == link_handle;
+      if (mine) link_handle = 0xffff;
       picoruby_ble_peripheral_conn_gone(event->disconnect.conn.conn_handle);
+      if (!mine) break;
       if (role == BLE_ROLE_PERIPHERAL || role == BLE_ROLE_CENTRAL) {
         synth_disconnection_complete(event->disconnect.conn.conn_handle,
                                      (uint8_t)event->disconnect.reason);
@@ -623,6 +637,7 @@ picoruby_ble_gap_event(struct ble_gap_event *event, void *arg)
         picoruby_ble_peripheral_rearm_adv();
       }
       break;
+    }
     case BLE_GAP_EVENT_ADV_COMPLETE:
       picoruby_ble_peripheral_adv_ended();
       if (role == BLE_ROLE_PERIPHERAL || role == BLE_ROLE_BROADCASTER) {
@@ -630,7 +645,7 @@ picoruby_ble_gap_event(struct ble_gap_event *event, void *arg)
       }
       break;
     case BLE_GAP_EVENT_MTU:
-      if (role == BLE_ROLE_PERIPHERAL) {
+      if (role == BLE_ROLE_PERIPHERAL && event->mtu.conn_handle == link_handle) {
         synth_mtu_exchange_complete(event->mtu.conn_handle, event->mtu.value);
       }
       break;
@@ -693,6 +708,13 @@ picoruby_ble_teardown(void)
   link_handle = 0xffff;
   picoruby_ble_peripheral_conn_gone(0xffff);
   role = BLE_ROLE_NONE;
+}
+
+/* The BLE class ends (its VM closes): let go of the shared host */
+void
+BLE_final(void)
+{
+  picoruby_nimble_stop();
 }
 
 int
