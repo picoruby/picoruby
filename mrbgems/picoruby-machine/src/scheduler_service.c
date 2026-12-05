@@ -44,9 +44,14 @@ picorb_scheduler_service_add(mrb_state *mrb, void (*fn)(mrb_state *mrb, void *ud
   int i = 0;
 
   if (fn == NULL) return;
-  if (owner_ != mrb) {
-    /* A new VM: drop entries left over from the previous one rather
-       than call into whatever they closed over. */
+  /* A new VM: drop entries left over from the previous one rather than
+     call into whatever they closed over. The pointer alone does not tell:
+     an embedder that closes a VM and opens the next from the same heap
+     gets the same address back, and then a service the old VM had
+     registered looked registered already -- the new VM's slot was never
+     set and the service never ran. A slot that is not the dispatcher's
+     is a VM this table has not fed yet. */
+  if (owner_ != mrb || mrb->task.scheduler_hook != scheduler_dispatch) {
     service_count_ = 0;
     owner_ = mrb;
   }
