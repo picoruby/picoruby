@@ -169,6 +169,30 @@ class JsonTest < Picotest::Test
     assert_equal('[{"custom":true}]', JSON.generate([klass.new]))
   end
 
+  # to_json comes from JSON::GeneratorMethods included into Object, as in
+  # the json library, so a module a library includes into Object, Hash,
+  # Array and the others afterwards is found first.
+  def test_a_module_included_later_overrides_to_json
+    assert_equal(JSON::GeneratorMethods, Object.instance_method(:to_json).owner) if Object.respond_to?(:instance_method)
+    mod = Module.new do
+      def to_json(*) = '"mine"'
+    end
+    [Object, Hash, Array, String, Integer, Float, TrueClass, FalseClass, NilClass].each do |klass|
+      klass.include(mod)
+    end
+    assert_equal('"mine"', Object.new.to_json)
+    assert_equal('"mine"', {}.to_json)
+    assert_equal('"mine"', [].to_json)
+    assert_equal('"mine"', "s".to_json)
+    assert_equal('"mine"', 1.to_json)
+    assert_equal('"mine"', 1.5.to_json)
+    assert_equal('"mine"', true.to_json)
+    assert_equal('"mine"', false.to_json)
+    assert_equal('"mine"', nil.to_json)
+  ensure
+    mod.remove_method(:to_json)
+  end
+
   def test_object_is_written_as_its_to_s
     obj = Object.new
     assert_equal("[#{JSON.generate(obj.to_s)}]", JSON.generate([obj]))

@@ -960,57 +960,22 @@ end
 
 # to_json, as the json library defines it: the argument is a State or an
 # option Hash, or nothing. An object is written as its to_s; the classes
-# that JSON has values for are written as those.
+# that JSON has values for are written as those. It lives in a module
+# included into Object, as in the json library, so that a module a library
+# includes into Object, Hash, Array and the others afterwards comes first
+# in the method lookup.
+module JSON
+  module GeneratorMethods
+    def to_json(state = nil, *)
+      obj = case self
+            when nil, false, true, Integer, Float, String, Array, Hash then self
+            else to_s
+            end
+      JSON.generate(obj, state)
+    end
+  end
+end
+
 class Object
-  def to_json(state = nil)
-    JSON.generate(to_s, state)
-  end
-end
-
-class Hash
-  def to_json(state = nil)
-    JSON.generate(self, state)
-  end
-end
-
-class Array
-  def to_json(state = nil)
-    JSON.generate(self, state)
-  end
-end
-
-class String
-  def to_json(state = nil)
-    JSON.generate(self, state)
-  end
-end
-
-class Integer
-  def to_json(state = nil)
-    JSON.generate(self, state)
-  end
-end
-
-class Float
-  def to_json(state = nil)
-    JSON.generate(self, state)
-  end
-end
-
-class TrueClass
-  def to_json(state = nil)
-    JSON.generate(self, state)
-  end
-end
-
-class FalseClass
-  def to_json(state = nil)
-    JSON.generate(self, state)
-  end
-end
-
-class NilClass
-  def to_json(state = nil)
-    JSON.generate(self, state)
-  end
+  include JSON::GeneratorMethods
 end
