@@ -20,8 +20,12 @@ class SSLContext
   end
 end
 
-class SSLSocket < BasicSocket
-  # SSLSocket is mostly implemented in C
+class SSLSocket
+  # SSLSocket is mostly implemented in C, its superclass too: BasicSocket,
+  # or Object where the sockets are IO objects (an SSLSocket is no IO, as
+  # OpenSSL's is not in CRuby). The IO-like methods come from the module.
+  include BasicSocket::IOCompat
+
   # This file provides additional Ruby-level methods
 
   # Keep references to prevent GC

@@ -118,8 +118,13 @@ class BasicSocket
     Signal.trap(:INT, current) unless current.object_id == handler.object_id
   end
 
-  # IO-compatible methods
+end
 
+# The IO-like methods written in Ruby over readpartial and send. BasicSocket
+# takes them where a socket is not an IO object (the lwIP ports, mruby/c);
+# where the sockets are IO (BasicSocket < IO, the POSIX port with mruby-io)
+# IO's own methods do this and only SSLSocket, no IO as in CRuby, takes them.
+module BasicSocket::IOCompat
   def read(maxlen = nil)
     raise TypeError, "no implicit conversion into Integer" unless maxlen.nil? || maxlen.is_a?(Integer)
     if maxlen.nil?
@@ -228,4 +233,79 @@ class BasicSocket
     # Not implemented yet
     nil
   end
+end
+
+if Object.const_defined?(:IO) && BasicSocket.ancestors.include?(IO)
+  # Sockets are IO objects: the stream, read, write, gets, eof?, close and
+  # fileno are IO's. Here is what a socket has besides, over the class
+  # methods of socket_io.c, which take the descriptor.
+  class BasicSocket
+    # The peer, as connect or accept recorded it, else as the socket says
+    def remote_host
+      @remote_host ||= BasicSocket.__peername(fileno)[0]
+    end
+
+    def remote_port
+      @remote_port ||= BasicSocket.__peername(fileno)[1]
+    end
+
+    def peeraddr
+      host = remote_host
+      ["AF_INET", remote_port, host, host]
+    end
+
+    def remote_address
+      "#{remote_host}:#{remote_port}"
+    end
+
+    # This end: [address_family, port, hostname, numeric_address]
+    def addr
+      name = BasicSocket.__sockname(fileno)
+      host = name[0]
+      ["AF_INET", name[1], host, host]
+    end
+
+    # No Addrinfo here
+    def local_address
+      nil
+    end
+
+    def send(data, flags = 0)
+      write(data)
+    end
+
+    # Bytes are waiting to be read
+    def ready?
+      BasicSocket.__ready?(fileno)
+    end
+
+    # IO's, with the gem's answer for nothing pending: nil for the bare
+    # call (what the net gems poll on), :wait_readable with exception:
+    # false, as CRuby answers. The end of the stream is EOFError, or nil
+    # with exception: false.
+    def read_nonblock(maxlen, buf = nil, exception: true)
+      r = super(maxlen, buf, exception: false)
+      return r unless exception
+      raise EOFError, "end of file reached" if r.nil?
+      r == :wait_readable ? nil : r
+    end
+
+    # End one or both directions of the connection, as shutdown(2); a
+    # socket with no connection raises Errno::ENOTCONN (CRuby too)
+    def shutdown(how = Socket::SHUT_RDWR)
+      BasicSocket.__shutdown(fileno, how)
+    end
+
+    # Kept for the callers that set it (servers do); peeraddr here never
+    # looks a name up, so it changes nothing
+    def do_not_reverse_lookup
+      @do_not_reverse_lookup
+    end
+
+    def do_not_reverse_lookup=(value)
+      @do_not_reverse_lookup = value
+    end
+  end
+else
+  BasicSocket.include(BasicSocket::IOCompat)
 end

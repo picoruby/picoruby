@@ -48,6 +48,15 @@
 #ifndef IPPROTO_UDP
 #define IPPROTO_UDP 17
 #endif
+#ifndef SHUT_RD
+#define SHUT_RD     0
+#endif
+#ifndef SHUT_WR
+#define SHUT_WR     1
+#endif
+#ifndef SHUT_RDWR
+#define SHUT_RDWR   2
+#endif
 
 const struct mrb_data_type mrb_socket_type = {
   "Socket", mrb_socket_free,
@@ -264,6 +273,9 @@ mrb_init_socket_constants(mrb_state *mrb, struct RClass *basic_socket_class)
   SOCKET_CONST(IPPROTO_IP);
   SOCKET_CONST(IPPROTO_TCP);
   SOCKET_CONST(IPPROTO_UDP);
+  SOCKET_CONST(SHUT_RD);
+  SOCKET_CONST(SHUT_WR);
+  SOCKET_CONST(SHUT_RDWR);
 #undef SOCKET_CONST
   mrb_include_module(mrb, socket_class, constants);
 }
@@ -274,8 +286,13 @@ mrb_picoruby_socket_gem_init(mrb_state *mrb)
 {
   struct RClass *basic_socket_class;
 
-  /* BasicSocket class */
+#ifdef PICORB_SOCKET_IO
+  /* With mruby-io in the build a socket is an IO: BasicSocket under IO,
+   * the stream made from the socket's descriptor (socket_io.c) */
+  basic_socket_class = mrb_define_class_id(mrb, MRB_SYM(BasicSocket), mrb_class_get_id(mrb, MRB_SYM(IO)));
+#else
   basic_socket_class = mrb_define_class_id(mrb, MRB_SYM(BasicSocket), mrb->object_class);
+#endif
   mrb_init_socket_constants(mrb, basic_socket_class);
 
 #ifdef PICO_CYW43_ARCH_POLL
@@ -283,9 +300,13 @@ mrb_picoruby_socket_gem_init(mrb_state *mrb)
 #endif
 
   /* Initialize each socket type */
+#ifdef PICORB_SOCKET_IO
+  socket_io_init(mrb, basic_socket_class);
+#else
   tcp_socket_init(mrb, basic_socket_class);
   udp_socket_init(mrb, basic_socket_class);
   tcp_server_init(mrb, basic_socket_class);
+#endif
   ssl_socket_init(mrb, basic_socket_class);
 }
 

@@ -12,7 +12,17 @@ class Socket < BasicSocket
     IPPROTO_IP: Integer
     IPPROTO_TCP: Integer
     IPPROTO_UDP: Integer
+    SHUT_RD: Integer
+    SHUT_WR: Integer
+    SHUT_RDWR: Integer
   end
 
   include Constants
+
+  # Listening sockets for host and port (one, IPv4); with a block they are
+  # yielded and closed afterwards, and the block's value is answered
+  def self.tcp_server_sockets: [T] (String? | Integer host_or_port, ?Integer? port) { (Array[Socket]) -> T } -> T
+                             | (String? | Integer host_or_port, ?Integer? port) -> Array[Socket]
+  # the host's name, as gethostname(2) has it
+  def self.gethostname: () -> String
 end

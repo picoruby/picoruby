@@ -7,6 +7,17 @@
 require 'env'
 
 class IO
+  # The console's read_nonblock (C: raw mode for the call, Ctrl-C raises
+  # Interrupt, Ctrl-Z SignalException; nil when nothing was typed). STDIN
+  # is extended with it where IO is a stream class whose own read_nonblock
+  # reads the stream (POSIX, mruby-io); the embedded IO class has it as
+  # IO#read_nonblock itself. exception: is taken and makes no difference.
+  module ConsoleRead
+    def read_nonblock(maxlen, outbuf = nil, exception: true)
+      outbuf ? __console_read_nonblock(maxlen, outbuf) : __console_read_nonblock(maxlen)
+    end
+  end
+
   def raw(&block)
     raw!
     res = block.call(self)
