@@ -35,6 +35,8 @@ typedef struct {
 } BLE_read_value_t;
 
 int BLE_init(const uint8_t *profile, int ble_role);
+/* The BLE class ends: the port lets go of what BLE_init took */
+void BLE_final(void);
 void BLE_hci_power_control(uint8_t power_mode);
 void BLE_gap_local_bd_addr(uint8_t *local_addr);
 void BLE_push_event(uint8_t *data, uint16_t size);

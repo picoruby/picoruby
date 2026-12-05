@@ -241,6 +241,7 @@ mrb_picoruby_ble_gem_init(mrb_state* mrb)
 void
 mrb_picoruby_ble_gem_final(mrb_state* mrb)
 {
+  BLE_final();
   if (profile_buf) {
     mrb_free(mrb, profile_buf);
     profile_buf = NULL;

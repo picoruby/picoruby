@@ -5,6 +5,7 @@
 
 #include "../../include/ble.h"
 #include "../../include/ble_peripheral.h"
+#include "../../include/ble_central.h"
 
 #include "host/ble_hs.h"
 #include "host/ble_gap.h"
@@ -58,6 +59,21 @@ static const char *BLE_TAG = "prb_ble_evq";
 
 static enum BLE_role_t role = BLE_ROLE_NONE;
 static uint8_t power_state = HCI_STATE_OFF;
+/* The BLE class's connection, for the shared host's restarts (on_reset) */
+static uint16_t link_handle = 0xffff;
+/* The generation of this BLE.new's GAP procedures: the teardown moves it on,
+ * and it goes as the `arg` of ble_gap_adv_start / ble_gap_disc /
+ * ble_gap_connect. NimBLE hands each event that arg, and a connection keeps
+ * the one of the procedure that made it, so an event of a previous BLE.new
+ * (any role) shows by its arg. Never 0. Changed and read under the
+ * procedure lock, like role and link_handle. */
+static uintptr_t gap_gen = 1;
+
+void *
+picoruby_ble_gap_arg(void)
+{
+  return (void *)gap_gen;
+}
 
 static void
 power_state_reset(void)
@@ -260,7 +276,10 @@ void
 picoruby_ble_gatts_register_cb(struct ble_gatt_register_ctxt *ctxt, void *arg)
 {
   (void)arg;
-  if (ctxt->op == BLE_GATT_REGISTER_OP_DSC && ctxt->dsc.dsc_def->arg) {
+  /* Other clients of the shared host register services of their own: only
+   * descriptors from dsc_slots carry an attr_map_t as their arg. */
+  if (ctxt->op == BLE_GATT_REGISTER_OP_DSC && ctxt->dsc.dsc_def->arg
+      && ctxt->dsc.dsc_def >= dsc_slots && ctxt->dsc.dsc_def < dsc_slots + MAX_DSC_SLOTS) {
     ((attr_map_t *)ctxt->dsc.dsc_def->arg)->nimble_handle = ctxt->dsc.handle;
   }
 }
@@ -429,13 +448,36 @@ parse_att_db(const uint8_t *db, size_t db_len)
   return 0;
 }
 
+/* GAP (0x1800) / GATT (0x1801) services of the profile are left out when
+ * another client of the shared host registers NimBLE's own (BLE-MIDI device):
+ * a database must not have them twice. The device name is then that
+ * client's. */
+static struct ble_gatt_svc_def svc_defs_shared[MAX_SVCS + 1];
+
+static bool
+is_gap_or_gatt(const struct ble_gatt_svc_def *d)
+{
+  if (d->uuid == NULL || d->uuid->type != BLE_UUID_TYPE_16) return false;
+  uint16_t u = BLE_UUID16(d->uuid)->value;
+  return u == 0x1800 || u == 0x1801;
+}
+
 static int
 register_services(void)
 {
-  power_state_reset();
   if (!have_services) return 0;
-  int rc = ble_gatts_count_cfg(svc_defs);
-  if (rc == 0) rc = ble_gatts_add_svcs(svc_defs);
+  const struct ble_gatt_svc_def *defs = svc_defs;
+  if (picoruby_nimble_gap_provided()) {
+    int n = 0;
+    for (int i = 0; i < svc_count; i++) {
+      if (!is_gap_or_gatt(&svc_defs[i])) svc_defs_shared[n++] = svc_defs[i];
+    }
+    memset(&svc_defs_shared[n], 0, sizeof(svc_defs_shared[0]));
+    if (n == 0) return 0;
+    defs = svc_defs_shared;
+  }
+  int rc = ble_gatts_count_cfg(defs);
+  if (rc == 0) rc = ble_gatts_add_svcs(defs);
   return rc;
 }
 
@@ -456,7 +498,7 @@ power_quiet(void)
       break;
     case BLE_ROLE_CENTRAL:
     case BLE_ROLE_OBSERVER:
-      ble_gap_disc_cancel();
+      BLE_central_stop_scan();
       break;
     default:
       break;
@@ -559,13 +601,34 @@ synth_advertising_report(const struct ble_gap_disc_desc *d)
   picoruby_nimble_enqueue_event(p, total_len);
 }
 
-int
-picoruby_ble_gap_event(struct ble_gap_event *event, void *arg)
+static int
+gap_event_locked(struct ble_gap_event *event, void *arg)
 {
-  (void)arg;
+  if ((uintptr_t)arg != gap_gen) {
+    /* A previous BLE.new's: its teardown let go of its procedures and link
+     * already. A connection that its cancelled setup made anyway is not
+     * anyone's. */
+    if (event->type == BLE_GAP_EVENT_CONNECT && event->connect.status == 0) {
+      ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+    }
+    return 0;
+  }
   switch (event->type) {
-    case BLE_GAP_EVENT_CONNECT:
-      if (event->connect.status == 0) {
+    case BLE_GAP_EVENT_CONNECT: {
+      /* A central's CONNECT belongs to this BLE.new only while its connection
+       * setup is going on: the teardown of a previous one cancels the setup
+       * and clears the flag, and the event of that comes later. Read it
+       * before proc_ended() clears it. */
+      bool mine = role != BLE_ROLE_CENTRAL || picoruby_ble_central_connecting();
+      /* the procedure that made it (advertising / connection setup) ended */
+      if (role == BLE_ROLE_CENTRAL) picoruby_ble_central_proc_ended();
+      else picoruby_ble_peripheral_adv_ended();
+      if (!mine) {
+        if (event->connect.status == 0) {
+          ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        }
+      } else if (event->connect.status == 0) {
+        link_handle = event->connect.conn_handle;
         if (role == BLE_ROLE_CENTRAL) {
           ble_gattc_exchange_mtu(event->connect.conn_handle, NULL, NULL);
           synth_le_connection_complete(event->connect.conn_handle, 0);
@@ -577,7 +640,14 @@ picoruby_ble_gap_event(struct ble_gap_event *event, void *arg)
         picoruby_ble_peripheral_rearm_adv();
       }
       break;
-    case BLE_GAP_EVENT_DISCONNECT:
+    }
+    case BLE_GAP_EVENT_DISCONNECT: {
+      /* Only this BLE.new's link: the teardown of a previous one terminates
+       * that link and forgets its handle, and the event of that comes later */
+      bool mine = link_handle != 0xffff && event->disconnect.conn.conn_handle == link_handle;
+      if (mine) link_handle = 0xffff;
+      picoruby_ble_peripheral_conn_gone(event->disconnect.conn.conn_handle);
+      if (!mine) break;
       if (role == BLE_ROLE_PERIPHERAL || role == BLE_ROLE_CENTRAL) {
         synth_disconnection_complete(event->disconnect.conn.conn_handle,
                                      (uint8_t)event->disconnect.reason);
@@ -588,13 +658,15 @@ picoruby_ble_gap_event(struct ble_gap_event *event, void *arg)
         picoruby_ble_peripheral_rearm_adv();
       }
       break;
+    }
     case BLE_GAP_EVENT_ADV_COMPLETE:
+      picoruby_ble_peripheral_adv_ended();
       if (role == BLE_ROLE_PERIPHERAL || role == BLE_ROLE_BROADCASTER) {
         picoruby_ble_peripheral_rearm_adv();
       }
       break;
     case BLE_GAP_EVENT_MTU:
-      if (role == BLE_ROLE_PERIPHERAL) {
+      if (role == BLE_ROLE_PERIPHERAL && event->mtu.conn_handle == link_handle) {
         synth_mtu_exchange_complete(event->mtu.conn_handle, event->mtu.value);
       }
       break;
@@ -614,19 +686,88 @@ picoruby_ble_gap_event(struct ble_gap_event *event, void *arg)
         synth_advertising_report(&event->disc);
       }
       break;
+    case BLE_GAP_EVENT_DISC_COMPLETE:
+      picoruby_ble_central_proc_ended();
+      break;
     default:
       break;
   }
   return 0;
 }
 
+/* The BLE class's link state (gap_gen, role, link_handle, the central's
+ * connecting) also changes on the VM's task (teardown, BLE_init). Each event
+ * is judged under the procedure lock, against one BLE.new only: a teardown
+ * comes either before the event (which is then a stale one) or after it.
+ * Recursive and fine on the host task (nimble_owner.h). */
+int
+picoruby_ble_gap_event(struct ble_gap_event *event, void *arg)
+{
+  picoruby_nimble_proc_lock();
+  int rc = gap_event_locked(event, arg);
+  picoruby_nimble_proc_unlock();
+  return rc;
+}
+
+/* --- the BLE class's side of the shared host (nimble_owner.h) --- */
+
+void
+picoruby_ble_on_sync(void)
+{
+  picoruby_ble_peripheral_rearm_adv();
+  picoruby_ble_central_rescan();
+}
+
+/* Another client restarted the host (or the controller reset): the link is
+ * gone; tell the script like a disconnection */
+void
+picoruby_ble_on_reset(int reason)
+{
+  (void)reason;
+  picoruby_nimble_proc_lock();
+  uint16_t h = link_handle;
+  link_handle = 0xffff;
+  picoruby_ble_peripheral_conn_gone(0xffff);
+  if (h != 0xffff && (role == BLE_ROLE_PERIPHERAL || role == BLE_ROLE_CENTRAL)) {
+    synth_disconnection_complete(h, 0x16);   /* terminated by the local host */
+  }
+  picoruby_nimble_proc_unlock();
+}
+
+void
+picoruby_ble_teardown(void)
+{
+  /* (under the procedure lock: a GAP event is judged before or after it) */
+  picoruby_nimble_proc_lock();
+  if (picoruby_nimble_started()) {
+    BLE_peripheral_stop_advertise();
+    picoruby_ble_central_teardown();
+    if (link_handle != 0xffff) ble_gap_terminate(link_handle, BLE_ERR_REM_USER_CONN_TERM);
+  }
+  link_handle = 0xffff;
+  picoruby_ble_peripheral_conn_gone(0xffff);
+  role = BLE_ROLE_NONE;
+  /* the events of what was just stopped or terminated come later: stale */
+  gap_gen++;
+  if (gap_gen == 0) gap_gen = 1;
+  picoruby_nimble_proc_unlock();
+}
+
+/* The BLE class ends (its VM closes): let go of the shared host */
+void
+BLE_final(void)
+{
+  picoruby_nimble_stop();
+}
+
 int
 BLE_init(const uint8_t *profile_data, int ble_role)
 {
-  role = (enum BLE_role_t)ble_role;
-  if (picoruby_nimble_started()) {
-    picoruby_nimble_stop();
-  }
+  /* The host is shared with other clients (e.g. BLE-MIDI). picoruby_nimble_
+   * start() below drops what the previous BLE.new left (under the owner's
+   * lock) and restarts the host when GATT services come or go. The role is
+   * set once that is done. */
+  power_state_reset();
   have_services = false;
   attr_map_count = 0;
   rdm_used = 0;
@@ -640,16 +781,22 @@ BLE_init(const uint8_t *profile_data, int ble_role)
     owned_profile_data = (uint8_t *)malloc(len);
     if (owned_profile_data == NULL) {
       ESP_LOGE(BLE_TAG, "profile copy allocation failed: %u bytes", (unsigned)len);
+      picoruby_nimble_stop();   /* its tables are gone: let go like the end of a script */
       return -1;
     }
     memcpy(owned_profile_data, profile_data, len);
     if (parse_att_db(owned_profile_data, len) < 0) {
       ESP_LOGE(BLE_TAG, "profile could not be converted to NimBLE service definitions");
+      picoruby_nimble_stop();
       return -1;
     }
   }
 
-  return picoruby_nimble_start(register_services);
+  int rc = picoruby_nimble_start(have_services ? register_services : NULL);
+  picoruby_nimble_proc_lock();
+  role = rc == 0 ? (enum BLE_role_t)ble_role : BLE_ROLE_NONE;
+  picoruby_nimble_proc_unlock();
+  return rc;
 }
 
 void
