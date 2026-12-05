@@ -466,6 +466,30 @@ client_or_legacy(picoruby_nimble_client_t *c)
   return c ? c : &legacy_client;
 }
 
+static SemaphoreHandle_t proc_lock = NULL;
+
+void
+picoruby_nimble_proc_lock(void)
+{
+  if (proc_lock == NULL) {
+    SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex();
+    taskENTER_CRITICAL(&proc_mux);
+    if (proc_lock == NULL) {
+      proc_lock = m;
+      m = NULL;
+    }
+    taskEXIT_CRITICAL(&proc_mux);
+    if (m) vSemaphoreDelete(m);
+  }
+  xSemaphoreTakeRecursive(proc_lock, portMAX_DELAY);
+}
+
+void
+picoruby_nimble_proc_unlock(void)
+{
+  xSemaphoreGiveRecursive(proc_lock);
+}
+
 bool
 picoruby_nimble_claim(picoruby_nimble_client_t *client, int proc)
 {

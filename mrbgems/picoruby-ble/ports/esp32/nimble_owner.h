@@ -100,6 +100,13 @@ bool picoruby_nimble_shared(const picoruby_nimble_client_t *self);
  * true when the caller may start it now. */
 bool picoruby_nimble_claim(picoruby_nimble_client_t *client, int proc);
 void picoruby_nimble_unclaim(picoruby_nimble_client_t *client, int proc);
+/* Hold around a claim and the start (or stop) of the procedure it is for:
+ * claim, then ble_gap_adv_start / ble_gap_disc / ble_gap_connect. A claim
+ * that takes the procedure over then waits for a start under way, instead
+ * of the yield finding nothing to stop and the late start winning.
+ * Recursive; fine on the host task. */
+void picoruby_nimble_proc_lock(void);
+void picoruby_nimble_proc_unlock(void);
 /* Whether `client` (NULL: the BLE class) holds the procedure */
 bool picoruby_nimble_holds(const picoruby_nimble_client_t *client, int proc);
 /* Whether a client holding the host registers NimBLE's GAP / GATT services */

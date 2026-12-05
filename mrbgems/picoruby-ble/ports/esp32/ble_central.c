@@ -41,11 +41,15 @@ static volatile bool connecting = false;
 static int
 scan_start(void)
 {
-  if (!picoruby_nimble_claim(NULL, PICORUBY_NIMBLE_PROC_CENTRAL)) return BLE_HS_EBUSY;
-  if (ble_gap_disc_active()) ble_gap_disc_cancel();   /* ours, with new parameters */
-  int rc = ble_gap_disc(picoruby_nimble_own_addr_type(), BLE_HS_FOREVER,
-                        &scan_params, picoruby_ble_gap_event, NULL);
-  if (rc != 0 && !connecting) picoruby_nimble_unclaim(NULL, PICORUBY_NIMBLE_PROC_CENTRAL);
+  picoruby_nimble_proc_lock();
+  int rc = BLE_HS_EBUSY;
+  if (picoruby_nimble_claim(NULL, PICORUBY_NIMBLE_PROC_CENTRAL)) {
+    if (ble_gap_disc_active()) ble_gap_disc_cancel();   /* ours, with new parameters */
+    rc = ble_gap_disc(picoruby_nimble_own_addr_type(), BLE_HS_FOREVER,
+                      &scan_params, picoruby_ble_gap_event, NULL);
+    if (rc != 0 && !connecting) picoruby_nimble_unclaim(NULL, PICORUBY_NIMBLE_PROC_CENTRAL);
+  }
+  picoruby_nimble_proc_unlock();
   return rc;
 }
 
@@ -60,10 +64,12 @@ void
 BLE_central_stop_scan(void)
 {
   scan_wanted = false;
+  picoruby_nimble_proc_lock();
   if (picoruby_nimble_holds(NULL, PICORUBY_NIMBLE_PROC_CENTRAL)) {
     if (ble_gap_disc_active()) ble_gap_disc_cancel();
     if (!connecting) picoruby_nimble_unclaim(NULL, PICORUBY_NIMBLE_PROC_CENTRAL);
   }
+  picoruby_nimble_proc_unlock();
 }
 
 /* Whether a connection setup of the BLE class is going on: a CONNECT event
@@ -98,16 +104,29 @@ void
 picoruby_ble_central_teardown(void)
 {
   scan_wanted = false;
+  picoruby_nimble_proc_lock();
   if (picoruby_nimble_holds(NULL, PICORUBY_NIMBLE_PROC_CENTRAL)) {
     if (ble_gap_disc_active()) ble_gap_disc_cancel();
     if (connecting) ble_gap_conn_cancel();
   }
   connecting = false;
   picoruby_nimble_unclaim(NULL, PICORUBY_NIMBLE_PROC_CENTRAL);
+  picoruby_nimble_proc_unlock();
 }
+
+static uint8_t gap_connect_locked(const uint8_t *addr, uint8_t addr_type);
 
 uint8_t
 BLE_central_gap_connect(const uint8_t *addr, uint8_t addr_type)
+{
+  picoruby_nimble_proc_lock();
+  uint8_t rc = gap_connect_locked(addr, addr_type);
+  picoruby_nimble_proc_unlock();
+  return rc;
+}
+
+static uint8_t
+gap_connect_locked(const uint8_t *addr, uint8_t addr_type)
 {
   if (!picoruby_nimble_claim(NULL, PICORUBY_NIMBLE_PROC_CENTRAL)) return 0xff;
   if (ble_gap_disc_active()) {

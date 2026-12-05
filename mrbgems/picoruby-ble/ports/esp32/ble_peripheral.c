@@ -46,7 +46,7 @@ static portMUX_TYPE adv_mux = portMUX_INITIALIZER_UNLOCKED;
 /* Advertising is claimed from the shared host (nimble_owner.h); the BLE
  * class has priority, so a BLE-MIDI device's advertising pauses for it. */
 static int
-adv_start(void)
+adv_start_locked(void)
 {
   if (!picoruby_nimble_claim(NULL, PICORUBY_NIMBLE_PROC_ADV)) return BLE_HS_EBUSY;
   if (ble_gap_adv_active()) ble_gap_adv_stop();   /* ours, restarted with new data */
@@ -63,11 +63,28 @@ adv_start(void)
   params.itvl_min = ADV_INTERVAL_0625MS;
   params.itvl_max = ADV_INTERVAL_0625MS;
   int rc = ble_gap_adv_set_data(data, len);
+  /* The controller keeps the scan response of whoever advertised before
+   * on the shared host (a BLE-MIDI device puts its name there), and
+   * scanners show that name over ours. The BLE class has no scan
+   * response: send an empty one. */
+  if (rc == 0) rc = ble_gap_adv_rsp_set_data(NULL, 0);
   if (rc == 0) {
     rc = ble_gap_adv_start(picoruby_nimble_own_addr_type(), NULL, BLE_HS_FOREVER,
                            &params, picoruby_ble_gap_event, NULL);
   }
-  if (rc != 0) picoruby_nimble_unclaim(NULL, PICORUBY_NIMBLE_PROC_ADV);
+  if (rc != 0) {
+    ESP_LOGE("prb_ble_evq", "advertising did not start: %d", rc);
+    picoruby_nimble_unclaim(NULL, PICORUBY_NIMBLE_PROC_ADV);
+  }
+  return rc;
+}
+
+static int
+adv_start(void)
+{
+  picoruby_nimble_proc_lock();
+  int rc = adv_start_locked();
+  picoruby_nimble_proc_unlock();
   return rc;
 }
 
@@ -94,10 +111,12 @@ BLE_peripheral_stop_advertise(void)
   taskENTER_CRITICAL(&adv_mux);
   adv_wanted = false;
   taskEXIT_CRITICAL(&adv_mux);
+  picoruby_nimble_proc_lock();
   if (picoruby_nimble_holds(NULL, PICORUBY_NIMBLE_PROC_ADV)) {
     ble_gap_adv_stop();
     picoruby_nimble_unclaim(NULL, PICORUBY_NIMBLE_PROC_ADV);
   }
+  picoruby_nimble_proc_unlock();
 }
 
 /* NimBLE ended the advertising (a central connected, or it completed) */
