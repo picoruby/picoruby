@@ -70,7 +70,7 @@ adv_start_locked(void)
   if (rc == 0) rc = ble_gap_adv_rsp_set_data(NULL, 0);
   if (rc == 0) {
     rc = ble_gap_adv_start(picoruby_nimble_own_addr_type(), NULL, BLE_HS_FOREVER,
-                           &params, picoruby_ble_gap_event, NULL);
+                           &params, picoruby_ble_gap_event, picoruby_ble_gap_arg());
   }
   if (rc != 0) {
     ESP_LOGE("prb_ble_evq", "advertising did not start: %d", rc);

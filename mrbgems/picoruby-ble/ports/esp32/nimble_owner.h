@@ -44,6 +44,9 @@ bool picoruby_nimble_started(void);
  * Not on the host task (GAP / GATT callbacks): picoruby_nimble_acquire(),
  * release(), shared(), start() and stop() take the owner's lock, which a host
  * stop holds while it waits for the host task to end.
+ * For the same reason, not while holding picoruby_nimble_proc_lock() (nor
+ * from yield / proc_free, which run under it): the host task may be waiting
+ * for that lock. The order is the owner's lock, then the procedure lock.
  */
 #define PICORUBY_NIMBLE_PROC_ADV     0   /* advertising */
 #define PICORUBY_NIMBLE_PROC_CENTRAL 1   /* scanning or initiating a connection */

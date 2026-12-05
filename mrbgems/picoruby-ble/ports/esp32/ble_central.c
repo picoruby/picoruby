@@ -46,7 +46,7 @@ scan_start(void)
   if (picoruby_nimble_claim(NULL, PICORUBY_NIMBLE_PROC_CENTRAL)) {
     if (ble_gap_disc_active()) ble_gap_disc_cancel();   /* ours, with new parameters */
     rc = ble_gap_disc(picoruby_nimble_own_addr_type(), BLE_HS_FOREVER,
-                      &scan_params, picoruby_ble_gap_event, NULL);
+                      &scan_params, picoruby_ble_gap_event, picoruby_ble_gap_arg());
     if (rc != 0 && !connecting) picoruby_nimble_unclaim(NULL, PICORUBY_NIMBLE_PROC_CENTRAL);
   }
   picoruby_nimble_proc_unlock();
@@ -151,7 +151,7 @@ gap_connect_locked(const uint8_t *addr, uint8_t addr_type)
 
   connecting = true;
   int rc = ble_gap_connect(picoruby_nimble_own_addr_type(), &peer, 30000,
-                           &params, picoruby_ble_gap_event, NULL);
+                           &params, picoruby_ble_gap_event, picoruby_ble_gap_arg());
   if (rc == 0) return 0;
   connecting = false;
   picoruby_nimble_unclaim(NULL, PICORUBY_NIMBLE_PROC_CENTRAL);
