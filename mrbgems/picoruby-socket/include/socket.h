@@ -259,6 +259,8 @@ bool resolve_address(const char *host, char *ip, size_t ip_len);
   void udp_socket_init(mrb_state *mrb, struct RClass *class_BasicSocket);
   void ssl_socket_init(mrb_state *mrb, struct RClass *class_BasicSocket);
   void tcp_server_init(mrb_state *mrb, struct RClass *class_BasicSocket);
+  /* PICORB_SOCKET_IO: the TCP classes over mruby-io (src/mruby/socket_io.c) */
+  void socket_io_init(mrb_state *mrb, struct RClass *class_BasicSocket);
 
   /* Forward declaration for mruby data type */
   struct mrb_data_type;

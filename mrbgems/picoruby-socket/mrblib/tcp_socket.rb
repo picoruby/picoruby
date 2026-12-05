@@ -1,5 +1,6 @@
-class TCPSocket < BasicSocket
-  # TCPSocket is mostly implemented in C
+class TCPSocket
+  # TCPSocket is mostly implemented in C (its superclass is set there:
+  # BasicSocket, itself under IO where mruby-io is in the build)
   # This file provides additional Ruby-level methods
 
   if Object.const_defined?(:SocketDNSResolver)
@@ -34,10 +35,13 @@ class TCPSocket < BasicSocket
 
   # Instance methods
 
-  def addr
-    # Returns [address_family, port, hostname, numeric_address]
-    # For local address (not yet implemented, returns placeholder)
-    ["AF_INET", 0, "0.0.0.0", "0.0.0.0"]
+  unless Object.const_defined?(:IO) && BasicSocket.ancestors.include?(IO)
+    def addr
+      # Returns [address_family, port, hostname, numeric_address]
+      # For local address (not yet implemented, returns placeholder; the IO
+      # build asks the socket, BasicSocket#addr)
+      ["AF_INET", 0, "0.0.0.0", "0.0.0.0"]
+    end
   end
 
   def connected?
@@ -47,6 +51,25 @@ class TCPSocket < BasicSocket
   if Object.const_defined?(:SocketDNSResolver)
     def readpartial(maxlen)
       __readpartial_event_queue(maxlen, "read timeout")
+    end
+  end
+end
+
+if Object.const_defined?(:IO) && BasicSocket.ancestors.include?(IO)
+  class TCPSocket
+    # Connect, then take the descriptor as the stream of this IO
+    def initialize(host, port)
+      fd = TCPSocket.__connect(host, port)
+      super(fd, "r+")
+      self.sync = true
+      @remote_host = host
+      @remote_port = port
+    end
+
+    # The peer of a socket made from a descriptor (TCPServer#accept_nonblock)
+    private def __set_peer(host, port)
+      @remote_host = host
+      @remote_port = port
     end
   end
 end

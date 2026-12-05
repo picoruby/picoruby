@@ -1,5 +1,11 @@
 class UDPSocket < BasicSocket
-  def self.new: (?Integer port) -> UDPSocket
+  def self.new: (?Integer address_family) -> UDPSocket
+  def self.__socket: () -> Integer
+  def self.__bind: (Integer fd, String? host, Integer port) -> nil
+  def self.__connect: (Integer fd, String host, Integer port) -> nil
+  def self.__send: (Integer fd, String data, Integer flags, String? host, Integer port) -> Integer
+  def self.__recvfrom: (Integer fd, Integer maxlen, Integer flags) -> ([String, Array[String | Integer]] | nil)
+  def initialize: (?Integer address_family) -> void
   def bind: (String host, Integer port) -> void
   def connect: (String host, Integer port) -> void
   def send: (String data, Integer flags, ?String? host, ?Integer? port) -> Integer
@@ -11,4 +17,8 @@ class UDPSocket < BasicSocket
 
   # Incompatible with CRuby but maxlen should be specified in restricted environments
   def read: (Integer maxlen) -> String?
+  # no streams on UDP: these raise NotImplementedError
+  def gets: (?String separator) -> bot
+  def readpartial: (Integer maxlen) -> bot
+  def read_nonblock: (Integer maxlen) -> bot
 end

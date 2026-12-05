@@ -744,7 +744,15 @@ ssl_socket_init(mrb_state *mrb, struct RClass *basic_socket_class)
   mrb_define_const_id(mrb, ssl_context_class, MRB_SYM(VERIFY_PEER), mrb_int_value(mrb, SSL_VERIFY_PEER));
 
   /* SSLSocket class */
+#ifdef PICORB_SOCKET_IO
+  /* Where the sockets are IO objects this one is not (as OpenSSL's in
+   * CRuby): it reads and writes through its own methods, and takes the
+   * IO-like Ruby methods from BasicSocket::IOCompat (mrblib) */
+  (void)basic_socket_class;
+  ssl_socket_class = mrb_define_class_id(mrb, MRB_SYM(SSLSocket), mrb->object_class);
+#else
   ssl_socket_class = mrb_define_class_id(mrb, MRB_SYM(SSLSocket), basic_socket_class);
+#endif
   MRB_SET_INSTANCE_TT(ssl_socket_class, MRB_TT_DATA);
 
   mrb_define_method_id(mrb, ssl_socket_class, MRB_SYM(initialize), mrb_ssl_socket_initialize, MRB_ARGS_REQ(2));

@@ -1,7 +1,31 @@
 class SocketError < StandardError
 end
 
-class BasicSocket
+# What BasicSocket::IOCompat needs of the class it is included in
+interface _SocketStream
+  def readpartial: (Integer maxlen) -> String
+  def send: (String data, Integer flags) -> Integer
+  def closed?: () -> bool
+  def remote_host: () -> String
+  def remote_port: () -> Integer
+end
+
+# The signatures describe the host build, where the sockets are IO objects.
+class BasicSocket < IO
+  # The IO-like methods written in Ruby: BasicSocket's where a socket is no
+  # IO (lwIP, mruby/c), SSLSocket's everywhere
+  module IOCompat : Kernel, _SocketStream
+    def puts: (*untyped args) -> nil
+    def gets: (?String sep) -> String?
+    def print: (*untyped args) -> nil
+    def eof?: () -> bool
+    def peeraddr: () -> Array[String | Integer]
+    def remote_address: () -> String
+    def local_address: () -> nil
+    def write: (*String str) -> Integer
+    def read: (?Integer maxlen) -> (String | nil)
+  end
+
   CONNECTION_TIMEOUT_MS: Integer
   READ_TIMEOUT_MS: Integer
 
@@ -9,22 +33,29 @@ class BasicSocket
   @interrupted: bool?
   @int_handler: Proc?
   @previous_int_handler: Signal::handler_t
+  @remote_host: String?
+  @remote_port: Integer?
+  @do_not_reverse_lookup: bool?
 
-  def puts: (*untyped args) -> nil
-  def gets: (?String sep) -> String?
-  def print: (*untyped args) -> nil
-  def eof?: () -> bool
+  def self.__peername: (Integer fd) -> [String, Integer]
+  def self.__sockname: (Integer fd) -> [String, Integer]
+  def self.__shutdown: (Integer fd, Integer how) -> Integer
+  def self.__ready?: (Integer fd) -> bool
+
   def peeraddr: () -> Array[String | Integer]
   def remote_address: () -> String
   def local_address: () -> nil
-  def write: (*String str) -> Integer
-  def send: (String data, Integer flags) -> Integer
-  def read: (?Integer maxlen) -> (String | nil)
+  def addr: () -> Array[String | Integer]
+  def send: (String data, ?Integer flags) -> Integer
   def readpartial: (Integer maxlen) -> String
-  def read_nonblock: (Integer maxlen) -> String?
-  def closed?: () -> bool
+  # the bare call: a String, or nil with nothing pending; with exception:
+  # false, :wait_readable instead of nil
+  def read_nonblock: (Integer maxlen, ?String? buf) -> String?
+                   | (Integer maxlen, ?String? buf, exception: bool) -> (String | :wait_readable | nil)
   def ready?: () -> bool
-  def close: () -> void
+  def shutdown: (?Integer how) -> Integer
+  def do_not_reverse_lookup: () -> bool?
+  def do_not_reverse_lookup=: (bool? value) -> bool?
   def remote_host: () -> String
   def remote_port: () -> Integer
   private def __connection_timeout_ms: () -> Integer

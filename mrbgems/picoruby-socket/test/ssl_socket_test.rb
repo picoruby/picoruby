@@ -32,9 +32,10 @@ class SSLSocketTest < Picotest::Test
     assert_true(methods.include?(:ssl_context))
   end
 
-  def test_ssl_socket_inherits_from_basic_socket
-    # SSLSocket should inherit from BasicSocket
-    assert_true(SSLSocket.ancestors.include?(BasicSocket))
+  def test_ssl_socket_has_the_io_compatible_methods
+    # BasicSocket::IOCompat holds read/write/gets/puts; SSLSocket takes it
+    # whether or not it inherits BasicSocket (it does not where sockets are IO)
+    assert_true(SSLSocket.ancestors.include?(BasicSocket::IOCompat))
   end
 
   def test_ssl_socket_io_compatible_methods_exist

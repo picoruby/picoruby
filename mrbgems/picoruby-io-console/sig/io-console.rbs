@@ -2,6 +2,11 @@
 
 # Classes
 class IO
+  module ConsoleRead : IO
+    def read_nonblock: (Integer maxlen, ?String? outbuf, ?exception: bool) -> String?
+  end
+  private def __console_read_nonblock: (Integer maxlen, ?String outbuf) -> String?
+
   def self.get_cursor_position: -> ([Integer, Integer])
   def self.wait_terminal: (?timeout: Integer|Float) -> String
   def self.clear_screen: () -> nil

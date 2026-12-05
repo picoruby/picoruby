@@ -1,0 +1,593 @@
+/*
+ * Sockets as IO objects (PICORB_SOCKET_IO: the POSIX port built with
+ * mruby-io).
+ *
+ * BasicSocket sits under IO and a socket is an mruby-io stream made from
+ * its descriptor (IO#initialize(fd, "r+") or for_fd), so read, gets, write,
+ * select, fileno and close are mruby-io's. What is left to the gem are the
+ * socket calls: class methods on plain Integers and Strings that hand a
+ * descriptor over or look one up (connect, listen, accept, the two names,
+ * the data-ready probe), through the POSIX port (ports/posix) as the other
+ * bindings use it, with the socket struct on the stack around the descriptor. The
+ * Ruby side (mrblib) builds the classes on these.
+ */
+#include <string.h>
+#include <errno.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include "picoruby.h"
+#include "mruby.h"
+#include "mruby/array.h"
+#include "mruby/class.h"
+#include "mruby/data.h"
+#include "mruby/error.h"
+#include "mruby/presym.h"
+#include "mruby/string.h"
+#include "mruby/variable.h"
+#include "mruby/io.h"   /* struct mrb_io, E_EOF_ERROR */
+
+#define E_SOCKET_ERROR (mrb_class_get_id(mrb, MRB_SYM(SocketError)))
+#define E_IO_ERROR_    (mrb_class_get_id(mrb, MRB_SYM(IOError)))
+
+/* mruby-io defines it in io.c and its header leaves it undeclared */
+extern struct mrb_data_type mrb_io_type;
+
+static void
+check_port(mrb_state *mrb, mrb_int port)
+{
+  if (port < 0 || 65535 < port) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid port number: %i", port);
+  }
+}
+
+/* TCPSocket.__connect(host, port) -> fd, connected; SocketError otherwise */
+static mrb_value
+socket_io_s_connect(mrb_state *mrb, mrb_value klass)
+{
+  const char *host;
+  mrb_int port;
+  picorb_socket_t sock;
+
+  mrb_get_args(mrb, "zi", &host, &port);
+  check_port(mrb, port);
+  if (!TCPSocket_create(mrb, &sock)) {
+    mrb_raise(mrb, E_RUNTIME_ERROR, "failed to create socket");
+  }
+  /* the port closes the descriptor when the connection fails */
+  if (!TCPSocket_connect(mrb, &sock, host, (int)port)) {
+    mrb_raisef(mrb, E_SOCKET_ERROR, "%s", sock.errmsg[0] ? sock.errmsg : "failed to connect");
+  }
+  return mrb_int_value(mrb, sock.fd);
+}
+
+/* TCPServer.__listen(host, port, backlog) -> fd, listening; host nil or ""
+ * is every interface */
+static mrb_value
+socket_io_s_listen(mrb_state *mrb, mrb_value klass)
+{
+  mrb_value host_arg;
+  mrb_int port, backlog;
+  const char *host = NULL;
+
+  mrb_get_args(mrb, "oii", &host_arg, &port, &backlog);
+  if (mrb_string_p(host_arg)) {
+    host = RSTRING_CSTR(mrb, host_arg);
+  }
+  else if (!mrb_nil_p(host_arg)) {
+    mrb_raise(mrb, E_TYPE_ERROR, "host must be a String or nil");
+  }
+  check_port(mrb, port);
+  if (backlog <= 0) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "backlog must be positive");
+  }
+  /* the port closes the descriptor when bind or listen fails */
+  picorb_tcp_server_t *server = TCPServer_create(mrb, host, (int)port, (int)backlog);
+  if (!server) {
+    mrb_raisef(mrb, E_RUNTIME_ERROR,
+               "failed to create TCP server on %s:%i (the host may not resolve, or the port be in use or in TIME_WAIT state)",
+               host ? host : "*", port);
+  }
+  int fd = server->listen_fd;
+  picorb_free(mrb, server);
+  return mrb_int_value(mrb, fd);
+}
+
+/* TCPServer.__accept(fd) -> [fd, host, port] of a pending connection, nil
+ * when there is none */
+static mrb_value
+socket_io_s_accept(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int fd;
+  picorb_tcp_server_t server;
+  picorb_socket_t *client;
+
+  mrb_get_args(mrb, "i", &fd);
+  memset(&server, 0, sizeof(server));
+  server.listen_fd = (int)fd;
+  server.listening = true;
+  client = TCPServer_accept_nonblock(mrb, &server);
+  if (!client) {
+    return mrb_nil_value();
+  }
+  mrb_value result = mrb_ary_new_capa(mrb, 3);
+  mrb_ary_push(mrb, result, mrb_int_value(mrb, client->fd));
+  mrb_ary_push(mrb, result, mrb_str_new_cstr(mrb, client->remote_host));
+  mrb_ary_push(mrb, result, mrb_int_value(mrb, client->remote_port));
+  picorb_free(mrb, client);
+  return result;
+}
+
+/* [host, port] of one end of a socket */
+static mrb_value
+addr_pair(mrb_state *mrb, int fd,
+          int (*name)(int, struct sockaddr *, socklen_t *), const char *what)
+{
+  struct sockaddr_in addr;
+  socklen_t len = sizeof(addr);
+  char host[INET_ADDRSTRLEN];
+
+  memset(&addr, 0, sizeof(addr));
+  if (name(fd, (struct sockaddr *)&addr, &len) < 0) {
+    mrb_sys_fail(mrb, what);
+  }
+  if (!inet_ntop(AF_INET, &addr.sin_addr, host, sizeof(host))) {
+    mrb_sys_fail(mrb, "inet_ntop");
+  }
+  mrb_value pair = mrb_ary_new_capa(mrb, 2);
+  mrb_ary_push(mrb, pair, mrb_str_new_cstr(mrb, host));
+  mrb_ary_push(mrb, pair, mrb_int_value(mrb, ntohs(addr.sin_port)));
+  return pair;
+}
+
+/* BasicSocket.__peername(fd) -> [host, port] of the peer */
+static mrb_value
+socket_io_s_peername(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int fd;
+  mrb_get_args(mrb, "i", &fd);
+  return addr_pair(mrb, (int)fd, getpeername, "getpeername");
+}
+
+/* BasicSocket.__sockname(fd) -> [host, port] of this end */
+static mrb_value
+socket_io_s_sockname(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int fd;
+  mrb_get_args(mrb, "i", &fd);
+  return addr_pair(mrb, (int)fd, getsockname, "getsockname");
+}
+
+/* BasicSocket.__shutdown(fd, how) -> 0; the Errno of shutdown(2) otherwise */
+static mrb_value
+socket_io_s_shutdown(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int fd, how;
+  mrb_get_args(mrb, "ii", &fd, &how);
+  if (shutdown((int)fd, (int)how) < 0) {
+    mrb_sys_fail(mrb, "shutdown");
+  }
+  return mrb_int_value(mrb, 0);
+}
+
+/* Socket.gethostname -> the host's name, as gethostname(2) has it */
+static mrb_value
+socket_io_s_gethostname(mrb_state *mrb, mrb_value klass)
+{
+  char name[256];
+  if (gethostname(name, sizeof(name)) < 0) {
+    mrb_sys_fail(mrb, "gethostname");
+  }
+  name[sizeof(name) - 1] = '\0';
+  return mrb_str_new_cstr(mrb, name);
+}
+
+/* BasicSocket.__ready?(fd): bytes are waiting to be read */
+static mrb_value
+socket_io_s_ready_p(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int fd;
+  picorb_socket_t sock;
+
+  mrb_get_args(mrb, "i", &fd);
+  memset(&sock, 0, sizeof(sock));
+  sock.fd = (int)fd;
+  sock.socktype = SOCK_STREAM;
+  return mrb_bool_value(Socket_ready(mrb, &sock));
+}
+
+/* A UDP socket struct around a descriptor, for the port's functions */
+static void
+udp_sock(picorb_socket_t *sock, mrb_int fd, bool connected)
+{
+  memset(sock, 0, sizeof(*sock));
+  sock->fd = (int)fd;
+  sock->family = AF_INET;
+  sock->socktype = SOCK_DGRAM;
+  sock->protocol = IPPROTO_UDP;
+  sock->connected = connected;
+}
+
+/* UDPSocket.__socket -> fd of a new, non-blocking UDP socket */
+static mrb_value
+socket_io_s_udp_socket(mrb_state *mrb, mrb_value klass)
+{
+  picorb_socket_t sock;
+  if (!UDPSocket_create(mrb, &sock)) {
+    mrb_raise(mrb, E_RUNTIME_ERROR, "failed to create UDP socket");
+  }
+  return mrb_int_value(mrb, sock.fd);
+}
+
+/* UDPSocket.__bind(fd, host, port); host nil, "" or "0.0.0.0" is every interface */
+static mrb_value
+socket_io_s_udp_bind(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int fd, port;
+  mrb_value host_arg;
+  picorb_socket_t sock;
+
+  mrb_get_args(mrb, "ioi", &fd, &host_arg, &port);
+  check_port(mrb, port);
+  const char *host = mrb_nil_p(host_arg) ? NULL : RSTRING_CSTR(mrb, mrb_ensure_string_type(mrb, host_arg));
+  udp_sock(&sock, fd, false);
+  if (!UDPSocket_bind(mrb, &sock, host, (int)port)) {
+    mrb_raisef(mrb, E_SOCKET_ERROR, "%s", sock.errmsg[0] ? sock.errmsg : "failed to bind");
+  }
+  return mrb_nil_value();
+}
+
+/* UDPSocket.__connect(fd, host, port): the default destination */
+static mrb_value
+socket_io_s_udp_connect(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int fd, port;
+  const char *host;
+  picorb_socket_t sock;
+
+  mrb_get_args(mrb, "izi", &fd, &host, &port);
+  check_port(mrb, port);
+  udp_sock(&sock, fd, false);
+  if (!UDPSocket_connect(mrb, &sock, host, (int)port)) {
+    mrb_raisef(mrb, E_SOCKET_ERROR, "%s", sock.errmsg[0] ? sock.errmsg : "failed to connect");
+  }
+  return mrb_nil_value();
+}
+
+/* UDPSocket.__send(fd, data, flags, host, port) -> bytes sent; host nil
+ * sends to the connected destination */
+static mrb_value
+socket_io_s_udp_send(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int fd, flags, port;
+  mrb_value data, host_arg;
+  picorb_socket_t sock;
+  ssize_t sent;
+
+  mrb_get_args(mrb, "iSioi", &fd, &data, &flags, &host_arg, &port);
+  (void)flags;
+  if (mrb_nil_p(host_arg)) {
+    udp_sock(&sock, fd, true);
+    sent = UDPSocket_send(mrb, &sock, RSTRING_PTR(data), RSTRING_LEN(data));
+  }
+  else {
+    check_port(mrb, port);
+    udp_sock(&sock, fd, false);
+    sent = UDPSocket_sendto(mrb, &sock, RSTRING_PTR(data), RSTRING_LEN(data),
+                            RSTRING_CSTR(mrb, mrb_ensure_string_type(mrb, host_arg)), (int)port);
+  }
+  if (sent < 0) {
+    mrb_raisef(mrb, E_SOCKET_ERROR, "%s", sock.errmsg[0] ? sock.errmsg : "send failed");
+  }
+  return mrb_int_value(mrb, sent);
+}
+
+/* UDPSocket.__recvfrom(fd, maxlen, flags) -> [data, ["AF_INET", port, host, host]],
+ * nil when no datagram is waiting */
+static mrb_value
+socket_io_s_udp_recvfrom(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int fd, maxlen, flags;
+  picorb_socket_t sock;
+  char host[INET_ADDRSTRLEN];
+  int port = 0;
+
+  mrb_get_args(mrb, "iii", &fd, &maxlen, &flags);
+  (void)flags;
+  if (maxlen <= 0) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "maxlen must be positive");
+  }
+  udp_sock(&sock, fd, false);
+  mrb_value data = mrb_str_new(mrb, NULL, maxlen);
+  ssize_t received = UDPSocket_recvfrom(mrb, &sock, RSTRING_PTR(data), (size_t)maxlen,
+                                        host, sizeof(host), &port);
+  if (received < 0) {
+    mrb_raise(mrb, E_RUNTIME_ERROR, "recvfrom failed");
+  }
+  if (received == 0) {
+    return mrb_nil_value();
+  }
+  mrb_str_resize(mrb, data, received);
+  mrb_value host_str = mrb_str_new_cstr(mrb, host);
+  mrb_value addr = mrb_ary_new_capa(mrb, 4);
+  mrb_ary_push(mrb, addr, mrb_str_new_lit(mrb, "AF_INET"));
+  mrb_ary_push(mrb, addr, mrb_int_value(mrb, port));
+  mrb_ary_push(mrb, addr, host_str);
+  mrb_ary_push(mrb, addr, host_str);
+  mrb_value result = mrb_ary_new_capa(mrb, 2);
+  mrb_ary_push(mrb, result, data);
+  mrb_ary_push(mrb, result, addr);
+  return result;
+}
+
+/*
+ * What mruby-io lacks of CRuby's IO, defined on IO here while it does:
+ * each only when IO has no method of the name, so an mruby-io that gains
+ * it keeps its own.
+ */
+
+static struct mrb_io *
+io_open_fptr(mrb_state *mrb, mrb_value io)
+{
+  struct mrb_io *fptr = (struct mrb_io*)mrb_data_get_ptr(mrb, io, &mrb_io_type);
+  if (fptr == NULL) {
+    mrb_raise(mrb, E_IO_ERROR_, "uninitialized stream");
+  }
+  if (fptr->fd < 0) {
+    mrb_raise(mrb, E_IO_ERROR_, "closed stream");
+  }
+  return fptr;
+}
+
+/* The bytes the stream read ahead (gets, read) come before the descriptor's */
+static mrb_int
+io_take_buffered(struct mrb_io *fptr, char *dst, mrb_int maxlen)
+{
+  struct mrb_io_buf *buf = fptr->buf;
+  if (buf == NULL || buf->len <= 0) {
+    return 0;
+  }
+  mrb_int n = buf->len < maxlen ? buf->len : maxlen;
+  memcpy(dst, buf->mem + buf->start, (size_t)n);
+  buf->start += (short)n;
+  buf->len -= (short)n;
+  return n;
+}
+
+/* The String the bytes go in: outbuf when given, else a new one */
+static mrb_value
+io_read_buf(mrb_state *mrb, mrb_value outbuf, mrb_int maxlen)
+{
+  if (maxlen < 0) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "negative length given");
+  }
+  if (mrb_nil_p(outbuf)) {
+    return mrb_str_new(mrb, NULL, maxlen);
+  }
+  return mrb_str_resize(mrb, outbuf, maxlen);
+}
+
+/* io.readpartial(maxlen, outbuf = nil): what is there, up to maxlen,
+ * waiting for the first byte; EOFError at the end of the stream */
+static mrb_value
+io_readpartial(mrb_state *mrb, mrb_value io)
+{
+  mrb_int maxlen;
+  mrb_value outbuf = mrb_nil_value();
+
+  mrb_get_args(mrb, "i|S!", &maxlen, &outbuf);
+  mrb_value str = io_read_buf(mrb, outbuf, maxlen);
+  if (maxlen == 0) {
+    return str;
+  }
+  struct mrb_io *fptr = io_open_fptr(mrb, io);
+  char *p = RSTRING_PTR(str);
+  mrb_int n = io_take_buffered(fptr, p, maxlen);
+  if (n == 0) {
+    ssize_t r;
+    do {   /* retried when a signal, such as the VM's tick, interrupts the wait */
+      r = read(fptr->fd, p, (size_t)maxlen);
+    } while (r < 0 && errno == EINTR);
+    if (r < 0) {
+      mrb_sys_fail(mrb, "readpartial");
+    }
+    if (r == 0) {
+      fptr->eof = 1;
+      mrb_raise(mrb, E_EOF_ERROR, "end of file reached");
+    }
+    n = (mrb_int)r;
+  }
+  return mrb_str_resize(mrb, str, n);
+}
+
+/* A read that does not wait: MSG_DONTWAIT on a socket, O_NONBLOCK around
+ * the call on any other descriptor. -1 with EAGAIN when nothing is there. */
+static ssize_t
+read_without_waiting(int fd, char *buf, size_t len)
+{
+  ssize_t r = recv(fd, buf, len, MSG_DONTWAIT);
+  if (r < 0 && errno == ENOTSOCK) {
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+      return -1;
+    }
+    r = read(fd, buf, len);
+    int saved_errno = errno;
+    fcntl(fd, F_SETFL, flags);
+    errno = saved_errno;
+  }
+  return r;
+}
+
+static ssize_t
+write_without_waiting(int fd, const char *buf, size_t len)
+{
+  ssize_t r = send(fd, buf, len, MSG_DONTWAIT);
+  if (r < 0 && errno == ENOTSOCK) {
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+      return -1;
+    }
+    r = write(fd, buf, len);
+    int saved_errno = errno;
+    fcntl(fd, F_SETFL, flags);
+    errno = saved_errno;
+  }
+  return r;
+}
+
+/* the exception: keyword, true unless given false */
+static mrb_bool
+exception_kwarg(mrb_value v)
+{
+  return mrb_undef_p(v) ? TRUE : mrb_test(v);
+}
+
+static struct RClass *
+io_wait_error(mrb_state *mrb, mrb_sym name)
+{
+  return mrb_class_get_under_id(mrb, mrb_class_get_id(mrb, MRB_SYM(IO)), name);
+}
+
+/* io.read_nonblock(maxlen, outbuf = nil, exception: true): what is there,
+ * up to maxlen, without waiting. Nothing: IO::EAGAINWaitReadable, or
+ * :wait_readable with exception: false. End of stream: EOFError, or nil. */
+static mrb_value
+io_read_nonblock(mrb_state *mrb, mrb_value io)
+{
+  mrb_int maxlen;
+  mrb_value outbuf = mrb_nil_value();
+  const mrb_sym kw_names[] = { MRB_SYM(exception) };
+  mrb_value kw_values[1];
+  mrb_kwargs kwargs = { 1, 0, kw_names, kw_values, NULL };
+
+  mrb_get_args(mrb, "i|S!:", &maxlen, &outbuf, &kwargs);
+  mrb_bool exception = exception_kwarg(kw_values[0]);
+  mrb_value str = io_read_buf(mrb, outbuf, maxlen);
+  if (maxlen == 0) {
+    return str;
+  }
+  struct mrb_io *fptr = io_open_fptr(mrb, io);
+  char *p = RSTRING_PTR(str);
+  mrb_int n = io_take_buffered(fptr, p, maxlen);
+  if (n == 0) {
+    ssize_t r = read_without_waiting(fptr->fd, p, (size_t)maxlen);
+    if (r < 0) {
+      if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        mrb_str_resize(mrb, str, 0);
+        if (!exception) {
+          return mrb_symbol_value(MRB_SYM(wait_readable));
+        }
+        mrb_raise(mrb, io_wait_error(mrb, MRB_SYM(EAGAINWaitReadable)), "Resource temporarily unavailable - read would block");
+      }
+      mrb_sys_fail(mrb, "read_nonblock");
+    }
+    if (r == 0) {
+      fptr->eof = 1;
+      mrb_str_resize(mrb, str, 0);
+      if (!exception) {
+        return mrb_nil_value();
+      }
+      mrb_raise(mrb, E_EOF_ERROR, "end of file reached");
+    }
+    n = (mrb_int)r;
+  }
+  return mrb_str_resize(mrb, str, n);
+}
+
+/* io.write_nonblock(str, exception: true) -> bytes written, without
+ * waiting; IO::EAGAINWaitWritable or :wait_writable when none could be */
+static mrb_value
+io_write_nonblock(mrb_state *mrb, mrb_value io)
+{
+  mrb_value str;
+  const mrb_sym kw_names[] = { MRB_SYM(exception) };
+  mrb_value kw_values[1];
+  mrb_kwargs kwargs = { 1, 0, kw_names, kw_values, NULL };
+
+  mrb_get_args(mrb, "S:", &str, &kwargs);
+  mrb_bool exception = exception_kwarg(kw_values[0]);
+  struct mrb_io *fptr = io_open_fptr(mrb, io);
+  int fd = fptr->fd2 >= 0 ? fptr->fd2 : fptr->fd;
+  ssize_t r = write_without_waiting(fd, RSTRING_PTR(str), (size_t)RSTRING_LEN(str));
+  if (r < 0) {
+    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+      if (!exception) {
+        return mrb_symbol_value(MRB_SYM(wait_writable));
+      }
+      mrb_raise(mrb, io_wait_error(mrb, MRB_SYM(EAGAINWaitWritable)), "Resource temporarily unavailable - write would block");
+    }
+    mrb_sys_fail(mrb, "write_nonblock");
+  }
+  return mrb_int_value(mrb, (mrb_int)r);
+}
+
+/* io.to_io -> io */
+static mrb_value
+io_to_io(mrb_state *mrb, mrb_value io)
+{
+  return io;
+}
+
+static void
+io_fallbacks_init(mrb_state *mrb)
+{
+  struct RClass *io_class = mrb_class_get_id(mrb, MRB_SYM(IO));
+
+  if (!mrb_const_defined_at(mrb, mrb_obj_value(io_class), MRB_SYM(WaitReadable))) {
+    /* IO::WaitReadable and IO::WaitWritable, and the EAGAIN errors that
+     * are them, as CRuby names them */
+    struct RClass *errno_module = mrb_module_get_id(mrb, MRB_SYM(Errno));
+    struct RClass *eagain = mrb_class_get_under_id(mrb, errno_module, MRB_SYM(EAGAIN));
+    struct RClass *wait_readable = mrb_define_module_under_id(mrb, io_class, MRB_SYM(WaitReadable));
+    struct RClass *wait_writable = mrb_define_module_under_id(mrb, io_class, MRB_SYM(WaitWritable));
+    struct RClass *c = mrb_define_class_under_id(mrb, io_class, MRB_SYM(EAGAINWaitReadable), eagain);
+    mrb_include_module(mrb, c, wait_readable);
+    c = mrb_define_class_under_id(mrb, io_class, MRB_SYM(EAGAINWaitWritable), eagain);
+    mrb_include_module(mrb, c, wait_writable);
+  }
+  if (!mrb_obj_respond_to(mrb, io_class, MRB_SYM(readpartial))) {
+    mrb_define_method_id(mrb, io_class, MRB_SYM(readpartial), io_readpartial, MRB_ARGS_ARG(1, 1));
+  }
+  if (!mrb_obj_respond_to(mrb, io_class, MRB_SYM(read_nonblock))) {
+    mrb_define_method_id(mrb, io_class, MRB_SYM(read_nonblock), io_read_nonblock, MRB_ARGS_ARG(1, 1) | MRB_ARGS_KEY(1, 0));
+  }
+  if (!mrb_obj_respond_to(mrb, io_class, MRB_SYM(write_nonblock))) {
+    mrb_define_method_id(mrb, io_class, MRB_SYM(write_nonblock), io_write_nonblock, MRB_ARGS_REQ(1) | MRB_ARGS_KEY(1, 0));
+  }
+  if (!mrb_obj_respond_to(mrb, io_class, MRB_SYM(to_io))) {
+    mrb_define_method_id(mrb, io_class, MRB_SYM(to_io), io_to_io, MRB_ARGS_NONE());
+  }
+}
+
+void
+socket_io_init(mrb_state *mrb, struct RClass *basic_socket_class)
+{
+  struct RClass *tcp_socket_class, *tcp_server_class, *udp_socket_class;
+
+  io_fallbacks_init(mrb);
+
+  mrb_define_class_method_id(mrb, mrb_class_get_id(mrb, MRB_SYM(Socket)), MRB_SYM(gethostname), socket_io_s_gethostname, MRB_ARGS_NONE());
+
+  mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__peername), socket_io_s_peername, MRB_ARGS_REQ(1));
+  mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__sockname), socket_io_s_sockname, MRB_ARGS_REQ(1));
+  mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM_Q(__ready), socket_io_s_ready_p, MRB_ARGS_REQ(1));
+  mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__shutdown), socket_io_s_shutdown, MRB_ARGS_REQ(2));
+
+  /* no instance type of their own: IO's (MRB_TT_CDATA) is inherited */
+  tcp_socket_class = mrb_define_class_id(mrb, MRB_SYM(TCPSocket), basic_socket_class);
+  mrb_define_class_method_id(mrb, tcp_socket_class, MRB_SYM(__connect), socket_io_s_connect, MRB_ARGS_REQ(2));
+
+  tcp_server_class = mrb_define_class_id(mrb, MRB_SYM(TCPServer), basic_socket_class);
+  mrb_define_class_method_id(mrb, tcp_server_class, MRB_SYM(__listen), socket_io_s_listen, MRB_ARGS_REQ(3));
+  mrb_define_class_method_id(mrb, tcp_server_class, MRB_SYM(__accept), socket_io_s_accept, MRB_ARGS_REQ(1));
+
+  udp_socket_class = mrb_define_class_id(mrb, MRB_SYM(UDPSocket), basic_socket_class);
+  mrb_define_class_method_id(mrb, udp_socket_class, MRB_SYM(__socket), socket_io_s_udp_socket, MRB_ARGS_NONE());
+  mrb_define_class_method_id(mrb, udp_socket_class, MRB_SYM(__bind), socket_io_s_udp_bind, MRB_ARGS_REQ(3));
+  mrb_define_class_method_id(mrb, udp_socket_class, MRB_SYM(__connect), socket_io_s_udp_connect, MRB_ARGS_REQ(3));
+  mrb_define_class_method_id(mrb, udp_socket_class, MRB_SYM(__send), socket_io_s_udp_send, MRB_ARGS_REQ(5));
+  mrb_define_class_method_id(mrb, udp_socket_class, MRB_SYM(__recvfrom), socket_io_s_udp_recvfrom, MRB_ARGS_REQ(3));
+}
