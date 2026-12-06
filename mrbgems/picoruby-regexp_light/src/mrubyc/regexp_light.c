@@ -423,6 +423,20 @@ c_regexp_free(mrbc_vm *vm, mrbc_value v[], int argc)
   SET_NIL_RETURN();
 }
 
+/* Regexp#dup: Object#dup of mruby/c makes the copy with no data area,
+ * and then the destructor frees what lies past it. The copy compiles
+ * the source of the original again. */
+static void
+c_regexp_dup(mrbc_vm *vm, mrbc_value v[], int argc)
+{
+  picorb_regexp_t *re = (picorb_regexp_t *)v[0].instance->data;
+  mrbc_value obj = create_regexp_obj(vm,
+    (const char *)re->source.string->data, re->source.string->size, NULL, 0);
+  if (obj.tt != MRBC_TT_OBJECT) return;
+  ((picorb_regexp_t *)obj.instance->data)->flags = re->flags;
+  SET_RETURN(obj);
+}
+
 /* ---- MatchData instance methods ---- */
 
 /* MatchData#[](idx) -> String or nil */
@@ -765,6 +779,7 @@ mrbc_regexp_light_init(mrbc_vm *vm)
   mrbc_define_method(vm, class_Regexp, "casefold?", c_regexp_casefold_p);
   mrbc_define_method(vm, class_Regexp, "options",   c_regexp_options);
   mrbc_define_method(vm, class_Regexp, "free",      c_regexp_free);
+  mrbc_define_method(vm, class_Regexp, "dup",       c_regexp_dup);
 
   /* MatchData class */
   class_MatchData = mrbc_define_class(vm, "MatchData", mrbc_class_object);

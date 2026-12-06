@@ -339,4 +339,28 @@ class RegexpLightTest < Picotest::Test
     assert_false re.match?("12abc")
   end
 
+  # ---- dup and clone (issue #614) ----
+
+  def test_regexp_dup
+    re = Regexp.new("a(b+)", "i")
+    copy = re.dup
+    assert_true  copy.match?("xabb")
+    assert_false copy.match?("xa")
+    assert_equal "a(b+)", copy.source
+    assert_equal re.options, copy.options
+    assert_equal "abb", copy.match("xabb")[0]
+  end
+
+  def test_regexp_clone
+    return if RUBY_ENGINE == "mruby/c"   # mruby/c has no clone
+    copy = /\d+/.clone
+    assert_equal "42", copy.match("x42y")[0]
+  end
+
+  def test_regexp_copy_after_the_original_is_gone
+    copy = Regexp.new("q" + "r").dup
+    GC.start if Object.const_defined?(:GC)
+    assert_true copy.match?("pqrs")
+  end
+
 end

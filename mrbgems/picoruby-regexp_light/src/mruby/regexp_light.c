@@ -124,10 +124,9 @@ build_cflags(const char *flags, int len)
   return cflags;
 }
 
-/* Create Regexp object */
-static mrb_value
-regexp_light_create_obj(mrb_state *mrb, const char *pattern, mrb_int plen,
-                         const char *flags, int flen)
+/* Compile pattern to the data of a Regexp */
+static picorb_regexp_light *
+regexp_light_compile(mrb_state *mrb, const char *pattern, mrb_int plen, int cflags)
 {
   char *converted = convert_ruby_pattern(mrb, pattern, plen);
 
@@ -143,7 +142,17 @@ regexp_light_create_obj(mrb_state *mrb, const char *pattern, mrb_int plen,
   }
 
   re->source = mrb_str_new(mrb, pattern, plen);
-  re->flags = flags ? build_cflags(flags, flen) : 0;
+  re->flags = cflags;
+  return re;
+}
+
+/* Create Regexp object */
+static mrb_value
+regexp_light_create_obj(mrb_state *mrb, const char *pattern, mrb_int plen,
+                         const char *flags, int flen)
+{
+  picorb_regexp_light *re =
+    regexp_light_compile(mrb, pattern, plen, flags ? build_cflags(flags, flen) : 0);
 
   struct RData *rdata =
     mrb_data_object_alloc(mrb, class_Regexp, re, &picorb_regexp_light_type);
@@ -247,6 +256,27 @@ mrb_regexp_light_compile(mrb_state *mrb, mrb_value self)
   }
 
   return regexp_light_create_obj(mrb, pattern, plen, flags, flen);
+}
+
+/* Regexp#initialize_copy(other), for dup and clone: mruby makes the copy
+ * with no data; the copy compiles the source of the original again */
+static mrb_value
+mrb_regexp_light_init_copy(mrb_state *mrb, mrb_value copy)
+{
+  mrb_value src;
+  mrb_get_args(mrb, "o", &src);
+  if (mrb_obj_equal(mrb, copy, src)) return copy;
+  if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
+    mrb_raise(mrb, E_TYPE_ERROR, "initialize_copy should take same class object");
+  }
+  picorb_regexp_light *from =
+    (picorb_regexp_light *)mrb_data_get_ptr(mrb, src, &picorb_regexp_light_type);
+  if (!from) mrb_raise(mrb, E_RUNTIME_ERROR, "Regexp not initialized");
+  picorb_regexp_light *re = regexp_light_compile(mrb,
+    RSTRING_PTR(from->source), RSTRING_LEN(from->source), from->flags);
+  regexp_light_free(mrb, DATA_PTR(copy));
+  mrb_data_init(copy, re, &picorb_regexp_light_type);
+  return copy;
 }
 
 /* Regexp#match(str) -> MatchData or nil */
@@ -636,6 +666,7 @@ mrb_picoruby_regexp_light_gem_init(mrb_state *mrb)
   mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(compile), mrb_regexp_light_compile, MRB_ARGS_ARG(1, 2));
   mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(new), mrb_regexp_light_compile, MRB_ARGS_ARG(1, 2));
 
+  mrb_define_private_method_id(mrb, class_Regexp, MRB_SYM(initialize_copy), mrb_regexp_light_init_copy, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM(match), mrb_regexp_light_match, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM_Q(match), mrb_regexp_light_match_p, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_Regexp, mrb_intern_lit(mrb, "==="), mrb_regexp_light_case_eq, MRB_ARGS_REQ(1));
