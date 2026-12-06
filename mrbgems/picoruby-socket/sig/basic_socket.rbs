@@ -47,7 +47,31 @@ class BasicSocket < IO
   def local_address: () -> nil
   def addr: () -> Array[String | Integer]
   def send: (String data, ?Integer flags) -> Integer
-  def readpartial: (Integer maxlen) -> String
+  # the reads and writes that wait on the caller's task
+  def wait_readable: (?Numeric? timeout) -> self?
+  def gets: (*untyped args) -> String?
+  def readline: (*untyped args) -> String
+  def readlines: (*untyped args) -> Array[String]
+  def readpartial: (Integer maxlen, ?String? outbuf) -> String
+  def read: (?Integer? length, ?String? outbuf) -> String?
+  def getc: () -> String?
+  def getbyte: () -> Integer?
+  def readchar: () -> String
+  def readbyte: () -> Integer
+  def eof?: () -> bool
+  def eof: () -> bool
+  def write: (*_ToS objs) -> Integer
+  def <<: (_ToS obj) -> self
+  def print: (*_ToS objs) -> nil
+  def puts: (*untyped objs) -> nil
+  def putc: (Integer | String c) -> (Integer | String)
+  private def __rbuf_size: () -> Integer
+  private def __rbuf_index: (String sep) -> Integer
+  private def __rbuf_fill: () -> (Integer | false | nil)
+  private def __rbuf_wait: () -> void
+  private def __gets_args: (Array[untyped] args, Integer? limit) -> Array[untyped]
+  private def __rbuf_join: (String? head, String? tail) -> String?
+  private def __puts_lines: (Array[untyped] objs, String out) -> void
   # the bare call: a String, or nil with nothing pending; with exception:
   # false, :wait_readable instead of nil
   def read_nonblock: (Integer maxlen, ?String? buf) -> String?

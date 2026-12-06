@@ -531,6 +531,79 @@ io_to_io(mrb_state *mrb, mrb_value io)
   return io;
 }
 
+/*
+ * The read buffer of a socket's stream, for the reads of mrblib that wait
+ * on the socket's task. mruby-io's read, gets and friends wait in read(2)
+ * when the buffer runs out, which holds every task, and cannot be made to
+ * give up halfway: gets moves the bytes it has to its result before it
+ * reads again. So mrblib fills the buffer without waiting until the C
+ * method can finish from what is there, and waits on the task in between.
+ */
+
+/* sock.__rbuf_size -> the bytes the buffer holds */
+static mrb_value
+socket_rbuf_size(mrb_state *mrb, mrb_value io)
+{
+  struct mrb_io *fptr = io_open_fptr(mrb, io);
+  return mrb_int_value(mrb, fptr->buf ? fptr->buf->len : 0);
+}
+
+/* sock.__rbuf_index(sep) -> where sep starts in the buffer, -1 if it is
+ * not there */
+static mrb_value
+socket_rbuf_index(mrb_state *mrb, mrb_value io)
+{
+  mrb_value sep;
+  mrb_get_args(mrb, "S", &sep);
+  struct mrb_io *fptr = io_open_fptr(mrb, io);
+  struct mrb_io_buf *buf = fptr->buf;
+  mrb_int seplen = RSTRING_LEN(sep);
+  if (buf == NULL || seplen == 0 || buf->len < seplen) {
+    return mrb_int_value(mrb, -1);
+  }
+  const char *p = buf->mem + buf->start;
+  const char *s = RSTRING_PTR(sep);
+  mrb_int last = buf->len - seplen;
+  for (mrb_int i = 0; i <= last; i++) {
+    if (p[i] == s[0] && memcmp(p + i, s, (size_t)seplen) == 0) {
+      return mrb_int_value(mrb, i);
+    }
+  }
+  return mrb_int_value(mrb, -1);
+}
+
+/* sock.__rbuf_fill -> read into the buffer after what it holds, without
+ * waiting: the bytes read (above 0), 0 at the end of the stream, nil when
+ * nothing has come yet, false when the buffer has no room (or there is
+ * none) */
+static mrb_value
+socket_rbuf_fill(mrb_state *mrb, mrb_value io)
+{
+  struct mrb_io *fptr = io_open_fptr(mrb, io);
+  struct mrb_io_buf *buf = fptr->buf;
+  if (buf == NULL || MRB_IO_BUF_SIZE <= buf->len) {
+    return mrb_false_value();
+  }
+  if (0 < buf->start) {
+    memmove(buf->mem, buf->mem + buf->start, (size_t)buf->len);
+    buf->start = 0;
+  }
+  ssize_t r;
+  do {   /* retried when a signal, such as the VM's tick, interrupts the call */
+    r = read_without_waiting(fptr->fd, buf->mem + buf->len, (size_t)(MRB_IO_BUF_SIZE - buf->len));
+  } while (r < 0 && errno == EINTR);
+  if (r < 0) {
+    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+      return mrb_nil_value();
+    }
+    mrb_sys_fail(mrb, "read");
+  }
+  buf->len += (short)r;
+  /* as mruby-io has it: the end is what the buffer can hand out */
+  fptr->eof = (buf->len == 0);
+  return mrb_int_value(mrb, (mrb_int)r);
+}
+
 static void
 io_fallbacks_init(mrb_state *mrb)
 {
@@ -575,6 +648,9 @@ socket_io_init(mrb_state *mrb, struct RClass *basic_socket_class)
   mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__sockname), socket_io_s_sockname, MRB_ARGS_REQ(1));
   mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM_Q(__ready), socket_io_s_ready_p, MRB_ARGS_REQ(1));
   mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__shutdown), socket_io_s_shutdown, MRB_ARGS_REQ(2));
+  mrb_define_private_method_id(mrb, basic_socket_class, MRB_SYM(__rbuf_size), socket_rbuf_size, MRB_ARGS_NONE());
+  mrb_define_private_method_id(mrb, basic_socket_class, MRB_SYM(__rbuf_index), socket_rbuf_index, MRB_ARGS_REQ(1));
+  mrb_define_private_method_id(mrb, basic_socket_class, MRB_SYM(__rbuf_fill), socket_rbuf_fill, MRB_ARGS_NONE());
 
   /* no instance type of their own: IO's (MRB_TT_CDATA) is inherited */
   tcp_socket_class = mrb_define_class_id(mrb, MRB_SYM(TCPSocket), basic_socket_class);
