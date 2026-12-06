@@ -1,6 +1,7 @@
 # IO#wait_readable and wait_writable (mrblib/io_wait.rb) are declared by the
 # core RBS (io/wait.rbs); declaring them again here would make steep drop
-# its checks of IO. Only the helper is ours.
+# its checks of IO. Only the helpers are ours.
 class IO
   private def __wait_ready: (untyped timeout, bool readable) -> IO?
+  private def __wait_probe: (bool readable) -> bool
 end

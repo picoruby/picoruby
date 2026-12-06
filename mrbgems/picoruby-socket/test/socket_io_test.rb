@@ -372,4 +372,74 @@ class SocketIOTest < Picotest::Test
     assert_equal "a\nb\nc\n\nd1e2fg\n", client.read(14)
     sock.close; client.close; server.close
   end
+
+  # In a task, wait_readable parks the task on a queue (socket_io.c's table)
+  # instead of the loop of probes the root context uses
+
+  def test_wait_readable_in_a_task_parks_until_data_or_timeout
+    server, client, sock = pair(18128)
+    results = []
+    waiter = Task.new do
+      results << sock.wait_readable(0.05)   # nothing comes: nil
+      results << sock.wait_readable(2)
+    end
+    sleep_ms 100
+    assert_equal [nil], results
+    client.write("x")
+    waiter.join
+    assert_equal [nil, sock], results
+    assert_equal "x", sock.readpartial(1)
+    # the timed-out entry is out of the table: more data wakes nobody stale
+    client.write("y")
+    assert_equal sock, sock.wait_readable(1)
+    sock.close; client.close; server.close
+  end
+
+  def test_many_tasks_wait_on_one_poll
+    server = TCPServer.new("127.0.0.1", 18129)
+    clients = []
+    socks = []
+    i = 0
+    while i < 20
+      clients << TCPSocket.new("127.0.0.1", 18129)
+      socks << server.accept
+      i += 1
+    end
+    lines = []
+    tasks = socks.map { |s| Task.new { lines << s.gets } }
+    sleep_ms 30
+    assert_equal [], lines
+    clients.each_with_index { |c, n| c.write("line#{n}\n") }
+    tasks.each(&:join)
+    assert_equal 20, lines.size
+    assert_equal (0...20).map { |n| "line#{n}\n" }.sort, lines.sort
+    socks.each(&:close); clients.each(&:close); server.close
+  end
+
+  def test_accept_in_a_task_wakes_on_a_connection
+    server = TCPServer.new("127.0.0.1", 18130)
+    accepted = nil
+    acceptor = Task.new { accepted = server.accept }
+    sleep_ms 30
+    assert_nil accepted
+    client = TCPSocket.new("127.0.0.1", 18130)
+    acceptor.join
+    assert_true accepted.is_a?(TCPSocket)
+    accepted.write("hi")
+    assert_equal "hi", client.read(2)
+    accepted.close; client.close; server.close
+  end
+
+  def test_a_close_from_another_task_ends_the_wait
+    server, client, sock = pair(18131)
+    result = :none
+    waiter = Task.new { result = sock.wait_readable(5) }
+    sleep_ms 30
+    start = Task.tick
+    sock.close
+    waiter.join
+    assert_true Task.tick - start < 1000   # well before the 5 s timeout
+    assert_equal sock, result
+    client.close; server.close
+  end
 end

@@ -18,6 +18,8 @@
 #include <arpa/inet.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <stdlib.h>
 #include "picoruby.h"
 #include "mruby.h"
 #include "mruby/array.h"
@@ -28,6 +30,11 @@
 #include "mruby/string.h"
 #include "mruby/variable.h"
 #include "mruby/io.h"   /* struct mrb_io, E_EOF_ERROR */
+#include "mruby/internal.h"   /* mrb_task_across_c_boundary */
+#include "task.h"
+/* Spelled out: picoruby-mruby/include/hal.h shadows this one on the
+   include path. */
+#include "../../../picoruby-machine/include/hal.h"
 
 #define E_SOCKET_ERROR (mrb_class_get_id(mrb, MRB_SYM(SocketError)))
 #define E_IO_ERROR_    (mrb_class_get_id(mrb, MRB_SYM(IOError)))
@@ -604,6 +611,131 @@ socket_rbuf_fill(mrb_state *mrb, mrb_value io)
   return mrb_int_value(mrb, (mrb_int)r);
 }
 
+/*
+ * Waits on a descriptor that hold only the waiting task, for
+ * IO#wait_readable and IO#wait_writable (mrblib/io_wait.rb). The task puts
+ * its descriptor and a Task::Queue in a table and pops the queue. A
+ * scheduler service polls the descriptors of the table without waiting
+ * each time the scheduler loops (at each task switch, and at each idle
+ * tick while every task waits), and pushes to the queue of each one that
+ * is ready. So a wait ends at most one tick after the descriptor is
+ * ready, and one poll(2) serves every waiting task.
+ *
+ * The table is a flat Array of (fd, events, queue) triples. It is rooted,
+ * so a queue stays alive while it is in the table.
+ */
+
+#define SOCKET_WAIT_STRIDE 3
+
+static mrb_value waiters_;          /* nil while no VM has the gem */
+static struct pollfd *pollfds_;     /* poll(2)'s array, grown as needed */
+static nfds_t pollfds_capa_;
+
+static void
+socket_wait_remove_at(mrb_state *mrb, mrb_int i)
+{
+  mrb_int len = RARRAY_LEN(waiters_);
+  mrb_int j = i * SOCKET_WAIT_STRIDE;
+  while (j + SOCKET_WAIT_STRIDE < len) {
+    mrb_ary_set(mrb, waiters_, j, RARRAY_PTR(waiters_)[j + SOCKET_WAIT_STRIDE]);
+    j++;
+  }
+  mrb_ary_resize(mrb, waiters_, len - SOCKET_WAIT_STRIDE);
+}
+
+/* The scheduler service. It does not wait: poll(2) with no timeout. */
+static void
+socket_wait_poll(mrb_state *mrb, void *ud)
+{
+  (void)ud;
+  if (!mrb_array_p(waiters_)) return;
+  nfds_t n = (nfds_t)(RARRAY_LEN(waiters_) / SOCKET_WAIT_STRIDE);
+  if (n == 0) return;
+  if (pollfds_capa_ < n) {
+    /* the libc allocator: no mruby exception can come out of a scheduler
+       service; with no memory, the next loop tries again */
+    struct pollfd *p = (struct pollfd *)realloc(pollfds_, sizeof(struct pollfd) * n);
+    if (p == NULL) return;
+    pollfds_ = p;
+    pollfds_capa_ = n;
+  }
+  nfds_t i = 0;
+  while (i < n) {
+    const mrb_value *w = RARRAY_PTR(waiters_) + i * SOCKET_WAIT_STRIDE;
+    pollfds_[i].fd = (int)mrb_integer(w[0]);
+    pollfds_[i].events = (short)mrb_integer(w[1]);
+    pollfds_[i].revents = 0;
+    i++;
+  }
+  int r;
+  do {   /* retried when a signal, such as the VM's tick, interrupts the call */
+    r = poll(pollfds_, n, 0);
+  } while (r < 0 && errno == EINTR);
+  if (r <= 0) return;
+
+  int ai = mrb_gc_arena_save(mrb);
+  /* from the end: a removal moves only the entries after it, which this
+     loop has seen already. Any revents counts, POLLERR, POLLHUP and
+     POLLNVAL too: the task then reads or writes and gets the error. */
+  i = n;
+  while (0 < i) {
+    i--;
+    if (pollfds_[i].revents == 0) continue;
+    mrb_value queue = RARRAY_PTR(waiters_)[i * SOCKET_WAIT_STRIDE + 2];
+    mrb_task_queue_push(mrb, queue, mrb_true_value());
+    socket_wait_remove_at(mrb, (mrb_int)i);
+  }
+  mrb_gc_arena_restore(mrb, ai);
+}
+
+/* BasicSocket.__wait_add(fd, writable, queue) -> queue: queue gets true
+ * once fd is readable (writable: false) or writable (true) */
+static mrb_value
+socket_wait_s_add(mrb_state *mrb, mrb_value self)
+{
+  mrb_int fd;
+  mrb_bool writable;
+  mrb_value queue;
+  mrb_get_args(mrb, "ibo", &fd, &writable, &queue);
+  if (fd < 0) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "negative file descriptor");
+  }
+  mrb_ary_push(mrb, waiters_, mrb_int_value(mrb, fd));
+  mrb_ary_push(mrb, waiters_, mrb_int_value(mrb, writable ? POLLOUT : POLLIN));
+  mrb_ary_push(mrb, waiters_, queue);
+  return queue;
+}
+
+/* BasicSocket.__wait_delete(queue) -> nil: takes the entries of queue out
+ * of the table, for a wait that timed out or that an exception ended. The
+ * service has taken them out already when it pushed. */
+static mrb_value
+socket_wait_s_delete(mrb_state *mrb, mrb_value self)
+{
+  mrb_value queue;
+  mrb_get_args(mrb, "o", &queue);
+  mrb_int i = RARRAY_LEN(waiters_) / SOCKET_WAIT_STRIDE;
+  while (0 < i) {
+    i--;
+    if (mrb_obj_eq(mrb, RARRAY_PTR(waiters_)[i * SOCKET_WAIT_STRIDE + 2], queue)) {
+      socket_wait_remove_at(mrb, i);
+    }
+  }
+  return mrb_nil_value();
+}
+
+/* BasicSocket.__wait_parkable? -> whether the caller can pop a Task::Queue:
+ * a task with no C function and no synchronous execution between it and
+ * the scheduler. The root context cannot. */
+static mrb_value
+socket_wait_s_parkable_p(mrb_state *mrb, mrb_value self)
+{
+  if (mrb_task_running(mrb) == NULL || mrb->c == mrb->root_c) {
+    return mrb_false_value();
+  }
+  return mrb_bool_value(mrb->task.scheduler_lock == 0 && !mrb_task_across_c_boundary(mrb));
+}
+
 static void
 io_fallbacks_init(mrb_state *mrb)
 {
@@ -651,6 +783,12 @@ socket_io_init(mrb_state *mrb, struct RClass *basic_socket_class)
   mrb_define_private_method_id(mrb, basic_socket_class, MRB_SYM(__rbuf_size), socket_rbuf_size, MRB_ARGS_NONE());
   mrb_define_private_method_id(mrb, basic_socket_class, MRB_SYM(__rbuf_index), socket_rbuf_index, MRB_ARGS_REQ(1));
   mrb_define_private_method_id(mrb, basic_socket_class, MRB_SYM(__rbuf_fill), socket_rbuf_fill, MRB_ARGS_NONE());
+  mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__wait_add), socket_wait_s_add, MRB_ARGS_REQ(3));
+  mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__wait_delete), socket_wait_s_delete, MRB_ARGS_REQ(1));
+  mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM_Q(__wait_parkable), socket_wait_s_parkable_p, MRB_ARGS_NONE());
+  waiters_ = mrb_ary_new(mrb);
+  mrb_gc_register(mrb, waiters_);
+  picorb_scheduler_service_add(mrb, socket_wait_poll, NULL);
 
   /* no instance type of their own: IO's (MRB_TT_CDATA) is inherited */
   tcp_socket_class = mrb_define_class_id(mrb, MRB_SYM(TCPSocket), basic_socket_class);
@@ -666,4 +804,17 @@ socket_io_init(mrb_state *mrb, struct RClass *basic_socket_class)
   mrb_define_class_method_id(mrb, udp_socket_class, MRB_SYM(__connect), socket_io_s_udp_connect, MRB_ARGS_REQ(3));
   mrb_define_class_method_id(mrb, udp_socket_class, MRB_SYM(__send), socket_io_s_udp_send, MRB_ARGS_REQ(5));
   mrb_define_class_method_id(mrb, udp_socket_class, MRB_SYM(__recvfrom), socket_io_s_udp_recvfrom, MRB_ARGS_REQ(3));
+}
+
+void
+socket_io_final(mrb_state *mrb)
+{
+  picorb_scheduler_service_remove(mrb, socket_wait_poll, NULL);
+  if (mrb_array_p(waiters_)) {
+    mrb_gc_unregister(mrb, waiters_);
+  }
+  waiters_ = mrb_nil_value();
+  free(pollfds_);
+  pollfds_ = NULL;
+  pollfds_capa_ = 0;
 }

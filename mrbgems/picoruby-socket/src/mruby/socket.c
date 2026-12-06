@@ -313,5 +313,9 @@ mrb_picoruby_socket_gem_init(mrb_state *mrb)
 void
 mrb_picoruby_socket_gem_final(mrb_state *mrb)
 {
-  /* Nothing to do */
+#ifdef PICORB_SOCKET_IO
+  socket_io_final(mrb);
+#else
+  (void)mrb;
+#endif
 }

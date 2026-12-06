@@ -41,6 +41,10 @@ class BasicSocket < IO
   def self.__sockname: (Integer fd) -> [String, Integer]
   def self.__shutdown: (Integer fd, Integer how) -> Integer
   def self.__ready?: (Integer fd) -> bool
+  # the table of waits on a descriptor (socket_io.c)
+  def self.__wait_add: (Integer fd, bool writable, Task::Queue queue) -> Task::Queue
+  def self.__wait_delete: (Task::Queue queue) -> nil
+  def self.__wait_parkable?: () -> bool
 
   def peeraddr: () -> Array[String | Integer]
   def remote_address: () -> String

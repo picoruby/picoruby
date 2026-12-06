@@ -204,6 +204,8 @@ On POSIX, a read or a write that must wait holds only the task that calls it. IO
 
 A read fills the read buffer of IO without a wait until IO's method can finish from the buffer. Between two fills, the read calls `wait_readable`. A write sends `write_nonblock` pieces and calls `wait_writable` between them. Thus a peer that stops halfway through a line, or that reads nothing, holds only its own task.
 
+In a task, `wait_readable` and `wait_writable` park the task on a `Task::Queue`. A scheduler service polls the descriptors of all parked tasks with one `poll(2)` call. The service runs at each task switch and at each idle tick. It wakes each task whose descriptor is ready. `accept` and `recvfrom` wait in the same way.
+
 ### Socket
 
 Subclass of BasicSocket that holds the constants, as in CRuby. Each is also in `Socket::Constants`.
@@ -366,7 +368,7 @@ This implementation aims for compatibility with CRuby's socket library, but with
 - ⚠️ A bare `accept_nonblock` or `read_nonblock` answers nil when nothing is pending (CRuby raises `IO::EAGAINWaitReadable`); `exception: false` answers `:wait_readable` as CRuby does
 - ⚠️ `local_address` is nil (no Addrinfo); `addr` has the address
 - ⚠️ A read or a write that must wait holds only its task (see BasicSocket), with these limits:
-  - The task checks the socket again every 10 ms.
+  - Outside a task (the top level of a script), the wait checks the socket again every 10 ms.
   - Inside a block that C calls (`each` of a C method, for example), the wait holds the other tasks too.
   - `IO.select` sees only the descriptor and not the read buffer. Use `wait_readable`, which returns at once when the buffer holds bytes.
 - ⚠️ Some socket options not supported

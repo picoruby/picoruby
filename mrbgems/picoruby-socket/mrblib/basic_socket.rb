@@ -61,6 +61,10 @@ class BasicSocket
         Signal.__dispatch_pending
         if event_queue = @event_queue
           event_queue.pop
+        elsif is_a?(IO)
+          # until readable, but 100 ms at most, so that a caught SIGINT
+          # still gets dispatched above
+          wait_readable(0.1)
         else
           sleep_ms 10
         end

@@ -261,6 +261,7 @@ bool resolve_address(const char *host, char *ip, size_t ip_len);
   void tcp_server_init(mrb_state *mrb, struct RClass *class_BasicSocket);
   /* PICORB_SOCKET_IO: the TCP classes over mruby-io (src/mruby/socket_io.c) */
   void socket_io_init(mrb_state *mrb, struct RClass *class_BasicSocket);
+  void socket_io_final(mrb_state *mrb);
 
   /* Forward declaration for mruby data type */
   struct mrb_data_type;
