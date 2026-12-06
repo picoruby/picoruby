@@ -409,6 +409,41 @@ mrb_regexp_light_options(mrb_state *mrb, mrb_value self)
 
 /* ---- MatchData instance methods ---- */
 
+/* MatchData#initialize_copy(other), for dup and clone: mruby makes the
+ * copy with no data; the copy gets the positions of its own and holds
+ * the subject and the Regexp of the original */
+static mrb_value
+mrb_match_data_init_copy(mrb_state *mrb, mrb_value copy)
+{
+  mrb_value src;
+  mrb_get_args(mrb, "o", &src);
+  if (mrb_obj_equal(mrb, copy, src)) return copy;
+  if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
+    mrb_raise(mrb, E_TYPE_ERROR, "initialize_copy should take same class object");
+  }
+  picorb_match_data_light *from =
+    (picorb_match_data_light *)mrb_data_get_ptr(mrb, src, &picorb_match_data_light_type);
+  if (!from) mrb_raise(mrb, E_RUNTIME_ERROR, "MatchData not initialized");
+
+  picorb_match_data_light *md =
+    (picorb_match_data_light *)mrb_malloc(mrb, sizeof(picorb_match_data_light));
+  md->pmatch = (regmatch_t *)mrb_malloc_simple(mrb, sizeof(regmatch_t) * from->nmatch);
+  if (!md->pmatch) {
+    mrb_free(mrb, md);
+    mrb_raise(mrb, E_RUNTIME_ERROR, "out of memory");
+  }
+  memcpy(md->pmatch, from->pmatch, sizeof(regmatch_t) * from->nmatch);
+  md->nmatch = from->nmatch;
+  mrb_gc_register(mrb, from->str);
+  md->str = from->str;
+  mrb_gc_register(mrb, from->regexp);
+  md->regexp = from->regexp;
+
+  match_data_light_free(mrb, DATA_PTR(copy));
+  mrb_data_init(copy, md, &picorb_match_data_light_type);
+  return copy;
+}
+
 /* MatchData#[](idx) -> String or nil */
 static mrb_value
 mrb_match_data_aref(mrb_state *mrb, mrb_value self)
@@ -681,6 +716,7 @@ mrb_picoruby_regexp_light_gem_init(mrb_state *mrb)
   class_MatchData = mrb_define_class_id(mrb, MRB_SYM(MatchData), mrb->object_class);
   MRB_SET_INSTANCE_TT(class_MatchData, MRB_TT_DATA);
 
+  mrb_define_private_method_id(mrb, class_MatchData, MRB_SYM(initialize_copy), mrb_match_data_init_copy, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MatchData, MRB_OPSYM(aref), mrb_match_data_aref, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(to_a), mrb_match_data_to_a, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(length), mrb_match_data_length, MRB_ARGS_NONE());

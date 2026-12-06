@@ -363,4 +363,29 @@ class RegexpLightTest < Picotest::Test
     assert_true copy.match?("pqrs")
   end
 
+  def test_match_data_dup
+    m = /(\w+)@(\w+)/.match("mail: me@host.")
+    copy = m.dup
+    assert_equal "me@host", copy[0]
+    assert_equal "me", copy[1]
+    assert_equal "host", copy[2]
+    assert_equal "mail: ", copy.pre_match
+    assert_equal ".", copy.post_match
+    assert_equal "mail: me@host.", copy.string
+    assert_equal "(\\w+)@(\\w+)", copy.regexp.source
+  end
+
+  def test_match_data_clone
+    return if RUBY_ENGINE == "mruby/c"   # mruby/c has no clone
+    copy = /x+/.match("axxb").clone
+    assert_equal "xx", copy[0]
+  end
+
+  def test_match_data_copy_after_the_original_is_gone
+    copy = Regexp.new("q(r)").match("pqrs").dup
+    GC.start if Object.const_defined?(:GC)
+    assert_equal "r", copy[1]
+    assert_equal "pqrs", copy.string
+  end
+
 end
