@@ -646,6 +646,30 @@ mrb_time_getutc(mrb_state *mrb, mrb_value self)
   return new_from_unixtime_us_like(mrb, self, data->unixtime_us - (int64_t)unixtime_offset * USEC, &proto);
 }
 
+/* Time#initialize_copy(other), for dup and clone: the copy comes without
+ * data (no initialize runs for it), so it takes a PICORB_TIME of its own */
+static mrb_value
+mrb_time_init_copy(mrb_state *mrb, mrb_value copy)
+{
+  mrb_value src;
+  mrb_get_args(mrb, "o", &src);
+  if (mrb_obj_equal(mrb, copy, src)) return copy;
+  if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
+    mrb_raise(mrb, E_TYPE_ERROR, "initialize_copy should take same class object");
+  }
+  PICORB_TIME *from = (PICORB_TIME *)mrb_data_get_ptr(mrb, src, &mrb_time_type);
+  if (from == NULL) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "uninitialized Time");
+  }
+  PICORB_TIME *to = (PICORB_TIME *)DATA_PTR(copy);
+  if (to == NULL) {
+    to = (PICORB_TIME *)mrb_malloc(mrb, sizeof(PICORB_TIME));
+    mrb_data_init(copy, to, &mrb_time_type);
+  }
+  *to = *from;
+  return copy;
+}
+
 /* Time#localtime(zone = nil): the local zone, or the given offset, in place */
 static mrb_value
 mrb_time_localtime(mrb_state *mrb, mrb_value self)
@@ -927,6 +951,7 @@ mrb_picoruby_time_gem_init(mrb_state *mrb)
   mrb_define_method_id(mrb, class_Time, MRB_SYM(gmtime), mrb_time_utc, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_Time, MRB_SYM(getutc), mrb_time_getutc, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_Time, MRB_SYM(getgm), mrb_time_getutc, MRB_ARGS_NONE());
+  mrb_define_private_method_id(mrb, class_Time, MRB_SYM(initialize_copy), mrb_time_init_copy, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_Time, MRB_SYM(localtime), mrb_time_localtime, MRB_ARGS_OPT(1));
   mrb_define_method_id(mrb, class_Time, MRB_SYM(getlocal), mrb_time_getlocal, MRB_ARGS_OPT(1));
   mrb_define_method_id(mrb, class_Time, MRB_SYM_Q(utc), mrb_time_utc_p, MRB_ARGS_NONE());

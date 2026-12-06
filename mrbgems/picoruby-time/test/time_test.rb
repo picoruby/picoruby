@@ -525,4 +525,22 @@ class TimeTest < Picotest::Test
     assert_equal(0, Time.at(1).subsec)
     assert_equal(250000000, Time.at(1, 250000).nsec)
   end
+
+  def test_dup_and_clone
+    t = Time.utc(2000, 1, 2, 3, 4, 5, 6)
+    copies = [t.dup]
+    copies << t.clone if t.respond_to?(:clone)   # mruby/c has no clone
+    copies.each do |c|
+      assert_equal(t, c)
+      assert_equal(2000, c.year)
+      assert_equal(6, c.usec)
+      assert_true(c.utc?)
+    end
+    # the copy has a state of its own
+    local = Time.at(0)
+    copy = local.dup
+    copy.utc
+    assert_true(copy.utc?)
+    assert_false(local.utc?)
+  end
 end

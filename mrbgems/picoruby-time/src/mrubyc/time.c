@@ -585,6 +585,18 @@ c_getutc(struct VM *vm, mrbc_value v[], int argc)
   SET_RETURN(new_from_unixtime_us_like(vm, v, data->unixtime_us - unixtime_offset * USEC, &proto));
 }
 
+/* Time#dup: Object#dup of mruby/c makes the copy with no data area (it
+ * copies the instance variables only), so the copy read past its object
+ * as a PICORB_TIME */
+static void
+c_dup(struct VM *vm, mrbc_value v[], int argc)
+{
+  mrbc_value value = mrbc_instance_new(vm, v->instance->cls, sizeof(PICORB_TIME));
+  memcpy(value.instance->data, v->instance->data, sizeof(PICORB_TIME));
+  mrbc_kv_dup(&v->instance->ivar, &value.instance->ivar);
+  SET_RETURN(value);
+}
+
 /* Time#localtime(zone = nil): the local zone, or the given offset, in place */
 static void
 c_localtime(struct VM *vm, mrbc_value v[], int argc)
@@ -851,6 +863,7 @@ mrbc_time_init(mrbc_vm *vm)
   mrbc_define_method(vm, class_Time, "gmtime", c_utc);
   mrbc_define_method(vm, class_Time, "getutc", c_getutc);
   mrbc_define_method(vm, class_Time, "getgm", c_getutc);
+  mrbc_define_method(vm, class_Time, "dup", c_dup);
   mrbc_define_method(vm, class_Time, "localtime", c_localtime);
   mrbc_define_method(vm, class_Time, "getlocal", c_getlocal);
   mrbc_define_method(vm, class_Time, "utc?", c_utc_p);
