@@ -184,6 +184,23 @@ c_members(mrbc_vm *vm, mrbc_value *v, int argc)
 }
 
 /*
+ * A definition: Object#dup makes the copy with no data area, and the
+ * destructor of the copy then releases what lies past it as the member
+ * keys. The copy is a definition with a copy of the member keys.
+ * The class Data itself stays as it is, as Object#dup leaves a class.
+ */
+static void
+c_dup(mrbc_vm *vm, mrbc_value *v, int argc)
+{
+  if (!is_definition(v)) return;
+  data_subclass_t *data = (data_subclass_t *)v->instance->data;
+  mrbc_value subclass = mrbc_instance_new(vm, class_Data, sizeof(data_subclass_t));
+  data_subclass_t *copy_data = (data_subclass_t *)subclass.instance->data;
+  copy_data->member_keys = mrbc_array_dup(vm, &data->member_keys);
+  SET_RETURN(subclass);
+}
+
+/*
  * Data class Class methods
  */
 
@@ -231,6 +248,7 @@ mrbc_data_init(mrbc_vm *vm)
   mrbc_define_method(vm, class_Data, "define", c_define);
   mrbc_define_method(vm, class_Data, "new", c_new);
   mrbc_define_method(vm, class_Data, "members", c_members);
+  mrbc_define_method(vm, class_Data, "dup", c_dup);
 
   class_Data_Instance = mrbc_define_class_under(vm, class_Data, "Instance", class_Data);
   mrbc_define_destructor(class_Data_Instance, data_instance_destructor);
