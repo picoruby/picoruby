@@ -20,6 +20,7 @@ target :mrbgems do
   check "mrblib"
   Dir.glob([
     "**/mrblib/",
+    "mrbgems/picoruby-socket/mrblib_io/",
     "mrbgems/picoruby-shell/shell_executables/",
     "**/task/"
   ]).each { |dir| check dir }

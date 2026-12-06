@@ -9,7 +9,8 @@
  * descriptor over or look one up (connect, listen, accept, the two names,
  * the data-ready probe), through the POSIX port (ports/posix) as the other
  * bindings use it, with the socket struct on the stack around the descriptor. The
- * Ruby side (mrblib) builds the classes on these.
+ * Ruby side (mrblib, and mrblib_io for this build only) builds the classes
+ * on these.
  */
 #include <string.h>
 #include <errno.h>
@@ -539,11 +540,11 @@ io_to_io(mrb_state *mrb, mrb_value io)
 }
 
 /*
- * The read buffer of a socket's stream, for the reads of mrblib that wait
+ * The read buffer of a socket's stream, for the reads of mrblib_io that wait
  * on the socket's task. mruby-io's read, gets and friends wait in read(2)
  * when the buffer runs out, which holds every task, and cannot be made to
  * give up halfway: gets moves the bytes it has to its result before it
- * reads again. So mrblib fills the buffer without waiting until the C
+ * reads again. So mrblib_io fills the buffer without waiting until the C
  * method can finish from what is there, and waits on the task in between.
  */
 
@@ -613,7 +614,7 @@ socket_rbuf_fill(mrb_state *mrb, mrb_value io)
 
 /*
  * Waits on a descriptor that hold only the waiting task, for
- * IO#wait_readable and IO#wait_writable (mrblib/io_wait.rb). The task puts
+ * IO#wait_readable and IO#wait_writable (mrblib_io/io_wait.rb). The task puts
  * its descriptor and a Task::Queue in a table and pops the queue. A
  * scheduler service polls the descriptors of the table without waiting
  * each time the scheduler loops (at each task switch, and at each idle

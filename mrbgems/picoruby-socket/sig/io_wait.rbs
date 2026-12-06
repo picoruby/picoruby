@@ -1,4 +1,4 @@
-# IO#wait_readable and wait_writable (mrblib/io_wait.rb) are declared by the
+# IO#wait_readable and wait_writable (mrblib_io/io_wait.rb) are declared by the
 # core RBS (io/wait.rbs); declaring them again here would make steep drop
 # its checks of IO. Only the helpers are ours.
 class IO

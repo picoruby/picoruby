@@ -24,6 +24,10 @@ MRuby::Gem::Specification.new('picoruby-socket') do |spec|
     mruby_gems = "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems"
     spec.add_dependency 'mruby-io', gemdir: "#{mruby_gems}/mruby-io"
     spec.add_dependency 'mruby-errno', gemdir: "#{mruby_gems}/mruby-errno"
+    # The Ruby side of the IO build. It is kept out of mrblib/ so that the
+    # other builds leave it out: the device builds would carry it in flash,
+    # and mruby/c would allocate its ireps in RAM at require.
+    spec.rbfiles += Dir.glob("#{dir}/mrblib_io/*.rb").sort
   end
 
   # Add include directory
