@@ -18,7 +18,12 @@ MRuby::Build.new do |conf|
   # the uri gem's RFC 3986 patterns have 21 named groups; the default is 16
   conf.cc.defines << "REGEX_MAX_GROUPS=64"
 
-  conf.picoruby
+  # the libc allocator instead of estalloc: estalloc's heap is a fixed block
+  # of 6,400 KB unless PICORUBY_HEAP_SIZE says otherwise, and a large library
+  # (a Rails application) needs more; libc's grows as it is used, and the
+  # host has the memory. PicoRubyVM.memory_statistics then answers only
+  # {allocator: :LIBC}
+  conf.picoruby(alloc_estalloc: false)
 
   # Link OpenSSL libraries for socket SSL support
   conf.linker.libraries << 'ssl'

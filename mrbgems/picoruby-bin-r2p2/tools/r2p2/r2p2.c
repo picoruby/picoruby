@@ -22,7 +22,10 @@
 #define HEAP_SIZE (1024 * 2000)
 #endif
 
+/* mruby on the libc allocator (no estalloc) has no use for it */
+#if defined(PICORB_VM_MRUBYC) || defined(PICORB_ALLOC_ESTALLOC)
 static uint8_t heap_pool[HEAP_SIZE] __attribute__((aligned(16)));;
+#endif
 
 // from machine.h
 volatile sig_atomic_t sigint_status = MACHINE_SIG_NONE;
