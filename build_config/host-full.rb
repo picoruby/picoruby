@@ -67,6 +67,8 @@ MRuby::Build.new do |conf|
     mruby-io-ftype
     mruby-objectspace-weakmap
     mruby-objectspace-finalizer
+    mruby-task-thread
+    mruby-task-monitor
   ].each { |g| conf.gem gemdir: "#{mruby_gems}/#{g}" }
   # Databases in the files of the host, with the unix VFS of SQLite. There is
   # no picoruby-vfs: it would take over File and Dir.
