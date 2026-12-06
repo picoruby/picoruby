@@ -206,6 +206,8 @@ A read fills the read buffer of IO without a wait until IO's method can finish f
 
 In a task, `wait_readable` and `wait_writable` park the task on a `Task::Queue`. A scheduler service polls the descriptors of all parked tasks with one `poll(2)` call. The service runs at each task switch and at each idle tick. It wakes each task whose descriptor is ready. `accept` and `recvfrom` wait in the same way.
 
+The gem also replaces `IO.select` for every IO, not only for sockets. mruby-io's `IO.select` waits in `select(2)`, and that wait holds every task. Also, the tick signal of the VM interrupts a timed `select(2)`, and `IO.select` then returns empty arrays. The replacement keeps a timeout of 0 as mruby-io's. With any other timeout, it parks the task on the descriptors in the same way, and then asks mruby-io's `IO.select` with a timeout of 0. It checks again at least every 100 ms, for a descriptor that the table cannot watch.
+
 ### Socket
 
 Subclass of BasicSocket that holds the constants, as in CRuby. Each is also in `Socket::Constants`.
@@ -367,10 +369,9 @@ This implementation aims for compatibility with CRuby's socket library, but with
 - ✅ `is_a?(IO)` on POSIX builds of the mruby VM; false on the lwIP ports and on mruby/c (duck typing there)
 - ⚠️ A bare `accept_nonblock` or `read_nonblock` answers nil when nothing is pending (CRuby raises `IO::EAGAINWaitReadable`); `exception: false` answers `:wait_readable` as CRuby does
 - ⚠️ `local_address` is nil (no Addrinfo); `addr` has the address
-- ⚠️ A read or a write that must wait holds only its task (see BasicSocket), with these limits:
-  - Outside a task (the top level of a script), the wait checks the socket again every 10 ms.
+- ⚠️ A read, a write or an `IO.select` that must wait holds only its task (see BasicSocket), with these limits:
+  - Outside a task (the top level of a script), the wait checks the descriptors again every 10 ms.
   - Inside a block that C calls (`each` of a C method, for example), the wait holds the other tasks too.
-  - `IO.select` sees only the descriptor and not the read buffer. Use `wait_readable`, which returns at once when the buffer holds bytes.
 - ⚠️ Some socket options not supported
 - ❌ Unix domain sockets not supported
 - ❌ Raw sockets not supported

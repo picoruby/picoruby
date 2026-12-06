@@ -442,4 +442,72 @@ class SocketIOTest < Picotest::Test
     assert_equal sock, result
     client.close; server.close
   end
+
+  # IO.select (mrblib_io/io_select.rb)
+
+  def test_select_in_a_task_parks_until_data_and_others_run
+    server, client, sock = pair(18132)
+    result = :none
+    selector = Task.new { result = IO.select([sock], nil, nil, 2) }
+    ticks = 0
+    ticker = Task.new { i = 0; while i < 10; ticks += 1; sleep_ms 5; i += 1; end }
+    sleep_ms 60
+    assert_equal :none, result
+    assert_true ticks >= 5
+    client.write("x")
+    selector.join
+    ticker.join
+    assert_equal [[sock], [], []], result
+    sock.close; client.close; server.close
+  end
+
+  def test_select_times_out_with_nil
+    server, client, sock = pair(18133)
+    result = :none
+    elapsed = 0
+    selector = Task.new do
+      start = Task.tick
+      result = IO.select([sock], nil, nil, 0.05)
+      elapsed = Task.tick - start
+    end
+    selector.join
+    assert_nil result
+    assert_true elapsed >= 40
+    start = Task.tick
+    assert_nil IO.select([sock], nil, nil, 0.05)   # the root context too
+    assert_true Task.tick - start >= 40
+    assert_nil IO.select(nil, nil, nil, 0.02)        # no descriptor: a sleep
+    sock.close; client.close; server.close
+  end
+
+  def test_select_on_a_pipe_and_for_writing
+    r, w = IO.pipe
+    result = :none
+    selector = Task.new { result = IO.select([r], nil, nil, 2) }
+    sleep_ms 30
+    assert_equal :none, result
+    w.write("p")
+    selector.join
+    assert_equal [[r], [], []], result
+    assert_equal [[], [w], []], IO.select(nil, [w], nil, 1)
+    r.close; w.close
+  end
+
+  def test_select_answers_buffered_bytes_at_once
+    server, client, sock = pair(18134)
+    client.write("one\ntwo\n")
+    assert_equal "one\n", sock.gets   # "two\n" stays in the read buffer
+    result = nil
+    elapsed = 0
+    selector = Task.new do
+      start = Task.tick
+      result = IO.select([sock], nil, nil, 2)
+      elapsed = Task.tick - start
+    end
+    selector.join
+    assert_equal [[sock], [], []], result
+    assert_true elapsed < 100
+    assert_equal "two\n", sock.gets
+    sock.close; client.close; server.close
+  end
 end

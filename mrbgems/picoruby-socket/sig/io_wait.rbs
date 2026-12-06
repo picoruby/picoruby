@@ -4,4 +4,11 @@
 class IO
   private def __wait_ready: (untyped timeout, bool readable) -> IO?
   private def __wait_probe: (bool readable) -> bool
+
+  # IO.select's replacement (mrblib_io/io_select.rb). The helpers pass the
+  # arguments and the answer of IO.select through, whose element types the
+  # core RBS gives as type parameters.
+  def self.__select_now: (untyped readers, ?untyped writers, ?untyped errors, ?Numeric? timeout) -> untyped
+  def self.__select_probe: (untyped readers, untyped writers, untyped errors) -> untyped
+  def self.__select_wait: (untyped readers, untyped writers, Integer? left) -> void
 end

@@ -79,9 +79,8 @@ class BasicSocket
   # give the CPU away (a block called from C) the waits are sleeps that
   # hold the other tasks, as a read in C did.
 
-  # self at once when the buffer holds bytes: IO.select sees only the
-  # descriptor, and a peer that sent two requests together has the second
-  # in the buffer already
+  # self at once when the buffer holds bytes, without a select: a peer that
+  # sent two requests together has the second in the buffer already
   def wait_readable(timeout = nil)
     return self if 0 < __rbuf_size
     super ? self : nil
