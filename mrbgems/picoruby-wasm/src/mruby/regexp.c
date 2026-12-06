@@ -337,6 +337,28 @@ mrb_regexp_compile(mrb_state *mrb, mrb_value self)
   return regexp_create_obj(mrb, ref_id);
 }
 
+/* Regexp#initialize_copy(other), for dup and clone: mruby makes the copy
+ * with no data. The copy refers to the JS RegExp of the original: every
+ * search sets lastIndex to 0 first, and nothing releases the reference,
+ * so the two can share it. */
+static mrb_value
+mrb_regexp_init_copy(mrb_state *mrb, mrb_value copy)
+{
+  mrb_value src;
+  mrb_get_args(mrb, "o", &src);
+  if (mrb_obj_equal(mrb, copy, src)) return copy;
+  if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
+    mrb_raise(mrb, E_TYPE_ERROR, "initialize_copy should take same class object");
+  }
+  picorb_regexp *from = (picorb_regexp *)mrb_data_get_ptr(mrb, src, &picorb_regexp_type);
+  if (!from) mrb_raise(mrb, E_RUNTIME_ERROR, "Regexp not initialized");
+  picorb_regexp *data = (picorb_regexp *)mrb_malloc(mrb, sizeof(picorb_regexp));
+  data->ref_id = from->ref_id;
+  picorb_regexp_free(mrb, DATA_PTR(copy));
+  mrb_data_init(copy, data, &picorb_regexp_type);
+  return copy;
+}
+
 /* Regexp#match(str, pos=0) -> MatchData or nil */
 static mrb_value
 mrb_regexp_match(mrb_state *mrb, mrb_value self)
@@ -1274,6 +1296,7 @@ mrb_regexp_init(mrb_state *mrb)
   mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(compile), mrb_regexp_compile, MRB_ARGS_ARG(1, 2));
   mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(new), mrb_regexp_compile, MRB_ARGS_ARG(1, 2));
 
+  mrb_define_private_method_id(mrb, class_Regexp, MRB_SYM(initialize_copy), mrb_regexp_init_copy, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM(match), mrb_regexp_match, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM_Q(match), mrb_regexp_match_p, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, class_Regexp, mrb_intern_lit(mrb, "==="), mrb_regexp_case_eq, MRB_ARGS_REQ(1));

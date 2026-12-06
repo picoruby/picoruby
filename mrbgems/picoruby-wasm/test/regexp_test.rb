@@ -109,4 +109,15 @@ class RegexpExtTest < Picotest::Test
     end
     assert_equal(0, wrong)
   end
+
+  # A copy refers to the same JS RegExp (issue #614).
+  def test_regexp_dup_and_clone
+    re = Regexp.new("a(b+)", "i")
+    [re.dup, re.clone].each do |copy|
+      assert_equal(1, copy =~ "xABB")
+      assert_equal("ABB", copy.match("xABB")[0])
+      assert_equal("a(b+)", copy.source)
+      assert_equal(re.options, copy.options)
+    end
+  end
 end
