@@ -31,9 +31,12 @@ module MRuby
       end
 
       # The Ruby left for mrbc once the compiled defs are blanked out; one
-      # file per mrblib file, same relative name.
+      # file per mrblib file, same relative name. aot-gen reads mrblib/
+      # only, so a file from elsewhere (mrblib_io/ of picoruby-socket)
+      # goes to mrbc as it is, in its place in the order.
       def aot_rbfiles
-        rbfiles.map { |f| "#{aot_dir}/rb/#{f.sub("#{dir}/mrblib/", '')}" }
+        mrblib = "#{dir}/mrblib/"
+        rbfiles.map { |f| f.start_with?(mrblib) ? "#{aot_dir}/rb/#{f.delete_prefix(mrblib)}" : f }
       end
 
       def setup_aot
@@ -73,7 +76,7 @@ module MRuby
           mkdir_p aot_dir
           sh %Q[SPINEL="#{build.aot_spinel}" ruby "#{tool}" --gem #{name} --workspace "#{workspace}" --out-c "#{aot_c}" --out-rb "#{aot_dir}/rb" --manifest "#{manifest}"#{exclude} --deps-file "#{deps_file}"]
         end
-        aot_rbfiles.each { |f| file f => aot_c }
+        aot_rbfiles.each { |f| file f => aot_c if f.start_with?("#{aot_dir}/rb/") }
         cc.include_paths << "#{MRUBY_ROOT}/mrbgems/picoruby-aot/include"
         obj = objfile("#{aot_dir}/aot_#{funcname}")
         file obj => aot_c do |f|

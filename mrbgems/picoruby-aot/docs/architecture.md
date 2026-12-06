@@ -38,6 +38,9 @@ For one gem the build does these steps:
 4. mrbc compiles the stripped Ruby. The gem's `gem_init.c` loads that
    irep and then calls `mrb_aot_<gem>_register`, so the classes the
    Ruby opens exist when the cfuncs are added.
+   A gem can add Ruby files from outside `mrblib/` to `spec.rbfiles`
+   (`mrblib_io/` of picoruby-socket). The generator does not read them.
+   mrbc takes them as they are, in their place in the order.
 
 The generated C depends on the mrblib files, the gem's RBS, the
 generator sources, the gem's `mrbgem.rake` (the flags live there) and
