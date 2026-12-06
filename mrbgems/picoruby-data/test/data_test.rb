@@ -132,6 +132,26 @@ class DataTest < Picotest::Test
     assert_equal 1, obj.to_h[:val]
   end
 
+  # ---- #dup (issue #614) ----
+
+  def test_instance_dup
+    klass = Data.define(:x, :y)
+    obj = klass.new(1, "two")
+    copy = obj.dup
+    assert_equal 1, copy.x
+    assert_equal "two", copy.y
+    assert_equal [:x, :y], copy.members
+    assert_true copy.is_a?(klass)
+  end
+
+  def test_instance_dup_outlives_the_original
+    copy = Data.define(:val).new("v" + "1").dup
+    garbage = []
+    8.times { |i| garbage << Data.define("member_#{i}").new(i) }
+    assert_equal "v1", copy.val
+    assert_equal({val: "v1"}, copy.to_h)
+  end
+
   # ---- methods of the wrong receiver ----
 
   def test_new_on_instance_raises
