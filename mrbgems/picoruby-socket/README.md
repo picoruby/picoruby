@@ -193,9 +193,16 @@ ctx.verify_mode = SSLContext::VERIFY_NONE  # Disable verification
 
 ### BasicSocket
 
-Base class of the socket types. On POSIX builds of the mruby VM (the host, where mruby-io is in the build) it is a subclass of `IO`, and a socket is an IO stream over its descriptor: `read`, `gets`, `write`, `eof?`, `close`, `fileno`, `IO.select` and the rest are IO's. On the lwIP ports (RP2040, ESP32) and on mruby/c it is a subclass of `Object`, with the IO-like methods written in Ruby (`BasicSocket::IOCompat`).
+Base class of the socket types. On POSIX builds of the mruby VM (the host, where mruby-io is in the build) it is a subclass of `IO`, and a socket is an IO stream over its descriptor: `close`, `fileno`, `IO.select` and the rest are IO's, and the reads and writes wait on their task (see below). On the lwIP ports (RP2040, ESP32) and on mruby/c it is a subclass of `Object`, with the IO-like methods written in Ruby (`BasicSocket::IOCompat`).
 
 Where mruby-io lacks a method of CRuby's IO (`readpartial`, `read_nonblock`, `write_nonblock`, `to_io`, `wait_readable`, `wait_writable`, `IO::WaitReadable`), the gem defines it on `IO`, each only when IO has none; they go once mruby-io has them.
+
+On POSIX, a read or a write that must wait holds only the task that calls it. IO's own methods wait in `read(2)` and `write(2)`, and that wait holds every task. So `BasicSocket` gives its own versions of these methods:
+
+- Reads: `gets`, `read`, `readpartial`, `readline`, `readlines`, `getc`, `getbyte`, `readchar`, `readbyte`, `eof?`
+- Writes: `write`, `<<`, `print`, `puts`, `putc`
+
+A read fills the read buffer of IO without a wait until IO's method can finish from the buffer. Between two fills, the read calls `wait_readable`. A write sends `write_nonblock` pieces and calls `wait_writable` between them. Thus a peer that stops halfway through a line, or that reads nothing, holds only its own task.
 
 ### Socket
 
@@ -358,7 +365,10 @@ This implementation aims for compatibility with CRuby's socket library, but with
 - ✅ `is_a?(IO)` on POSIX builds of the mruby VM; false on the lwIP ports and on mruby/c (duck typing there)
 - ⚠️ A bare `accept_nonblock` or `read_nonblock` answers nil when nothing is pending (CRuby raises `IO::EAGAINWaitReadable`); `exception: false` answers `:wait_readable` as CRuby does
 - ⚠️ `local_address` is nil (no Addrinfo); `addr` has the address
-- ⚠️ A blocking read (`gets`, `read`, `readpartial`) holds the VM until data arrives; `wait_readable` and `accept` let the other tasks run meanwhile
+- ⚠️ A read or a write that must wait holds only its task (see BasicSocket), with these limits:
+  - The task checks the socket again every 10 ms.
+  - Inside a block that C calls (`each` of a C method, for example), the wait holds the other tasks too.
+  - `IO.select` sees only the descriptor and not the read buffer. Use `wait_readable`, which returns at once when the buffer holds bytes.
 - ⚠️ Some socket options not supported
 - ❌ Unix domain sockets not supported
 - ❌ Raw sockets not supported

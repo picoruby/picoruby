@@ -231,4 +231,145 @@ class SocketIOTest < Picotest::Test
     assert_true ran_meanwhile >= 5
     sock.close; client.close; server.close
   end
+
+  # A connected pair: [server, client, accepted]
+  def pair(port)
+    server = TCPServer.new("127.0.0.1", port)
+    client = TCPSocket.new("127.0.0.1", port)
+    [server, client, server.accept]
+  end
+
+  # A peer that stops halfway through a line holds only the task reading
+  # it: the reads in C waited in read(2), which held every task
+  def test_gets_from_a_slow_peer_waits_on_its_task_only
+    server, client, sock = pair(18119)
+    lines = []
+    reader = Task.new { lines << sock.gets; lines << sock.gets }
+    ticks = 0
+    ticker = Task.new { i = 0; while i < 20; ticks += 1; sleep_ms 5; i += 1; end }
+    client.write("GET / HTTP/1.1\r\nHo")
+    sleep_ms 60
+    assert_equal ["GET / HTTP/1.1\r\n"], lines   # the second line is not complete
+    assert_true ticks >= 5                         # and the others ran meanwhile
+    client.write("st: x\r\n")
+    reader.join
+    ticker.join
+    assert_equal ["GET / HTTP/1.1\r\n", "Host: x\r\n"], lines
+    sock.close; client.close; server.close
+  end
+
+  def test_read_and_readpartial_wait_on_their_task_only
+    server, client, sock = pair(18120)
+    got = []
+    reader = Task.new { got << sock.readpartial(100); got << sock.read(6) }
+    ticks = 0
+    ticker = Task.new { i = 0; while i < 20; ticks += 1; sleep_ms 5; i += 1; end }
+    sleep_ms 30
+    assert_equal [], got
+    client.write("ab")
+    sleep_ms 30
+    assert_equal ["ab"], got
+    client.write("cde")
+    sleep_ms 30
+    assert_equal ["ab"], got   # read(6) still waits for a sixth byte
+    client.write("fgh")
+    reader.join
+    ticker.join
+    assert_equal ["ab", "cdefgh"], got
+    assert_true ticks >= 10
+    assert_equal "", sock.read(0)
+    client.close
+    assert_nil sock.read(1)      # the end
+    sock.close; server.close
+  end
+
+  # A peer that reads nothing holds only the task writing to it
+  def test_write_to_a_peer_that_does_not_read_waits_on_its_task_only
+    server, client, sock = pair(18121)
+    chunk = "x" * (256 * 1024)
+    written = 0
+    writer = Task.new { i = 0; while i < 64; written += sock.write(chunk); i += 1; end; sock.close }
+    ticks = 0
+    ticker = Task.new { i = 0; while i < 20; ticks += 1; sleep_ms 5; i += 1; end }
+    sleep_ms 100
+    assert_true written < 64 * chunk.bytesize   # the socket buffers are full
+    assert_true ticks >= 10
+    total = 0
+    begin
+      while true
+        total += client.readpartial(65536).bytesize
+      end
+    rescue EOFError
+    end
+    writer.join
+    ticker.join
+    assert_equal 64 * chunk.bytesize, total
+    assert_equal total, written
+    client.close; server.close
+  end
+
+  def test_gets_of_a_line_longer_than_the_buffer
+    server, client, sock = pair(18122)
+    long = "a" * 5000
+    reader = Task.new { sock.gets("\r\n") }
+    client.write(long + "\r")
+    sleep_ms 20
+    client.write("\nnext\r\n")
+    reader.join   # Task#value does not wait for the task
+    assert_equal long + "\r\n", reader.value
+    assert_equal "next\r\n", sock.gets("\r\n")
+    sock.close; client.close; server.close
+  end
+
+  def test_gets_with_a_limit_and_to_the_end
+    server, client, sock = pair(18123)
+    client.write("abcdefgh\nrest")
+    assert_equal "abc", sock.gets("\n", 3)
+    assert_equal "defgh\n", sock.gets
+    client.close
+    assert_equal "rest", sock.gets
+    assert_nil sock.gets
+    assert_true sock.eof?
+    sock.close; server.close
+  end
+
+  def test_buffered_bytes_answer_wait_readable_at_once
+    server, client, sock = pair(18124)
+    client.write("a\nb\n")
+    assert_equal "a\n", sock.gets
+    # the descriptor has nothing more; the buffer holds "b\n"
+    assert_equal sock, sock.wait_readable(0)
+    assert_true sock.ready?
+    assert_equal "b", sock.getc
+    assert_equal "\n".getbyte(0), sock.getbyte
+    sock.close; client.close; server.close
+  end
+
+  def test_each_line_and_readlines
+    server, client, sock = pair(18125)
+    client.write("1\n2\n")
+    client.close
+    lines = []
+    sock.each_line { |l| lines << l }
+    assert_equal ["1\n", "2\n"], lines
+    sock.close
+    server2, client2, sock2 = pair(18126)
+    client2.write("x\ny")
+    client2.close
+    assert_equal ["x\n", "y"], sock2.readlines
+    assert_raise(EOFError) { sock2.readline }
+    sock2.close; server2.close; server.close
+  end
+
+  def test_puts_print_and_shovel
+    server, client, sock = pair(18127)
+    sock.puts("a", ["b", ["c"]], nil)
+    sock.print("d", 1)
+    sock << "e" << 2
+    sock.putc("f")
+    sock.putc(0x67)
+    sock.puts
+    assert_equal "a\nb\nc\n\nd1e2fg\n", client.read(14)
+    sock.close; client.close; server.close
+  end
 end

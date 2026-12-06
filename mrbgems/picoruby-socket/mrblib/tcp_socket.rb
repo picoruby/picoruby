@@ -49,8 +49,9 @@ class TCPSocket
   end
 
   if Object.const_defined?(:SocketDNSResolver)
-    def readpartial(maxlen)
-      __readpartial_event_queue(maxlen, "read timeout")
+    def readpartial(maxlen, outbuf = nil)
+      data = __readpartial_event_queue(maxlen, "read timeout")
+      outbuf ? outbuf.replace(data) : data
     end
   end
 end
