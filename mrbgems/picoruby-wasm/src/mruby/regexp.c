@@ -607,6 +607,28 @@ mrb_regexp_options(mrb_state *mrb, mrb_value self)
 
 /* ---- MatchData class methods ---- */
 
+/* MatchData#initialize_copy(other), for dup and clone: mruby makes the
+ * copy with no data. The copy refers to the JS match info of the
+ * original, which no search changes, and to its subject and Regexp. */
+static mrb_value
+mrb_match_data_init_copy(mrb_state *mrb, mrb_value copy)
+{
+  mrb_value src;
+  mrb_get_args(mrb, "o", &src);
+  if (mrb_obj_equal(mrb, copy, src)) return copy;
+  if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
+    mrb_raise(mrb, E_TYPE_ERROR, "initialize_copy should take same class object");
+  }
+  picorb_match_data *from =
+    (picorb_match_data *)mrb_data_get_ptr(mrb, src, &picorb_match_data_type);
+  if (!from) mrb_raise(mrb, E_RUNTIME_ERROR, "MatchData not initialized");
+  picorb_match_data *data = (picorb_match_data *)mrb_malloc(mrb, sizeof(picorb_match_data));
+  *data = *from;
+  picorb_match_data_free(mrb, DATA_PTR(copy));
+  mrb_data_init(copy, data, &picorb_match_data_type);
+  return copy;
+}
+
 /* MatchData#[](idx) -> String or nil */
 static mrb_value
 mrb_match_data_aref(mrb_state *mrb, mrb_value self)
@@ -1315,6 +1337,7 @@ mrb_regexp_init(mrb_state *mrb)
   class_MatchData = mrb_define_class_id(mrb, MRB_SYM(MatchData), mrb->object_class);
   MRB_SET_INSTANCE_TT(class_MatchData, MRB_TT_DATA);
 
+  mrb_define_private_method_id(mrb, class_MatchData, MRB_SYM(initialize_copy), mrb_match_data_init_copy, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MatchData, MRB_OPSYM(aref), mrb_match_data_aref, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(to_a), mrb_match_data_to_a, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(length), mrb_match_data_length, MRB_ARGS_NONE());
