@@ -48,5 +48,5 @@ All of them are subclasses of `Digest::Base`, which is a `Digest::Class`. As in 
 
 ## Limits
 
-- The gem is not for mruby/c. A class of mruby/c cannot have a class method and an instance method with one name (`digest`). `dup` of `MbedTLS::Digest` is also on the mruby VM only.
+- The gem is not for mruby/c. A class of mruby/c cannot have a class method and an instance method with one name (`digest`).
 - `Digest::SHA2` takes 256, 384 and 512. SHA-224 is not there.
