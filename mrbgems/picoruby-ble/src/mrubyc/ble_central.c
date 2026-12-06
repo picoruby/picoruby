@@ -172,6 +172,10 @@ c_gap_connect(mrbc_vm *vm, mrbc_value *v, int argc)
     mrbc_raise(vm, MRBC_CLASS(TypeError), "wrong type of arguments");
     return;
   }
+  if (v[1].string->size != 6) {
+    mrbc_raise(vm, MRBC_CLASS(ArgumentError), "address must be 6 bytes");
+    return;
+  }
   uint8_t res = BLE_central_gap_connect(GET_STRING_ARG(1), GET_INT_ARG(2));
   SET_INT_RETURN(res);
 }
