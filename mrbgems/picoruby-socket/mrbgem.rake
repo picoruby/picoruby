@@ -15,6 +15,16 @@ MRuby::Gem::Specification.new('picoruby-socket') do |spec|
   if build.picoruby? && !build.posix? && !build.platform?(:esp32)
     spec.add_dependency 'mruby-task'
   end
+  # With mruby-io in the build the sockets are IO objects: BasicSocket sits
+  # under IO and a socket is a stream made from its descriptor (src/mruby/
+  # socket_io.c). mruby-errno gives shutdown and the non-blocking reads
+  # their Errno classes.
+  if build.posix? && build.picoruby?
+    spec.cc.defines << "PICORB_SOCKET_IO"
+    mruby_gems = "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems"
+    spec.add_dependency 'mruby-io', gemdir: "#{mruby_gems}/mruby-io"
+    spec.add_dependency 'mruby-errno', gemdir: "#{mruby_gems}/mruby-errno"
+  end
 
   # Add include directory
   spec.cc.include_paths << "#{dir}/include"

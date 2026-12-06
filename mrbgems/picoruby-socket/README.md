@@ -14,7 +14,7 @@ CRuby-compatible Socket implementation for PicoRuby.
 - ✅ **TCPServer**: TCP server with accept and backlog support
 - ✅ **SSLSocket**: Secure TLS/SSL connections
 - ✅ **Certificate Verification**: VERIFY_PEER support on all platforms
-- ✅ **IO-compatible**: Works with code expecting IO-like objects
+- ✅ **IO objects**: on POSIX (mruby) the sockets are IO subclasses, so `IO.select`, `fileno`, `to_io` and the rest of IO work on them; elsewhere they are IO-like
 - ✅ **POSIX support**: Native sockets on Linux/macOS/Unix with OpenSSL
 - ✅ **RP2040 support**: LwIP stack with MbedTLS for microcontrollers
 - ✅ **ROM Certificates**: Efficient certificate loading from flash memory
@@ -173,12 +173,29 @@ ctx.verify_mode = SSLContext::VERIFY_NONE  # Disable verification
 - `remote_host` - Get remote hostname
 - `remote_port` - Get remote port
 - `peeraddr` - Get peer address info
+- `addr` - This end's address info (`["AF_INET", port, host, host]`; a placeholder on the embedded ports)
 - `send(data, flags = 0)` - Send with flags (flags ignored for now)
 - `recv(maxlen, flags = 0)` - Receive with flags (flags ignored for now)
+- `readpartial(maxlen)` - What is there, up to maxlen, waiting for the first byte
+- `read_nonblock(maxlen, buf = nil, exception: true)` - What is there without waiting; nil when nothing is pending, `:wait_readable` with `exception: false`
+- `ready?` - Bytes are waiting to be read
+- `shutdown(how = Socket::SHUT_RDWR)` - End one or both directions (POSIX)
+- `do_not_reverse_lookup=` - Taken and kept; `peeraddr` never looks a name up
+- `fileno`, `to_io`, `wait_readable(timeout = nil)`, `wait_writable(timeout = nil)`, `sync=`, `autoclose=` - IO's, on POSIX
+
+### TCPServer
+
+- `TCPServer.new(host, service, backlog = 5)` - Listen; `host` nil or "" is every interface
+- `TCPServer.for_fd(fd)` - A server on a listening descriptor (POSIX; IO's)
+- `accept` - The next connection, waiting for it; Ctrl-C raises Interrupt, a close from another task IOError
+- `accept_nonblock(exception: true)` - The next connection or, with none pending, nil; `:wait_readable` with `exception: false`
+- `accept_loop { |client| }` - `accept` forever
 
 ### BasicSocket
 
-Base class for all socket types. Provides common socket and IO-compatible methods.
+Base class of the socket types. On POSIX builds of the mruby VM (the host, where mruby-io is in the build) it is a subclass of `IO`, and a socket is an IO stream over its descriptor: `read`, `gets`, `write`, `eof?`, `close`, `fileno`, `IO.select` and the rest are IO's. On the lwIP ports (RP2040, ESP32) and on mruby/c it is a subclass of `Object`, with the IO-like methods written in Ruby (`BasicSocket::IOCompat`).
+
+Where mruby-io lacks a method of CRuby's IO (`readpartial`, `read_nonblock`, `write_nonblock`, `to_io`, `wait_readable`, `wait_writable`, `IO::WaitReadable`), the gem defines it on `IO`, each only when IO has none; they go once mruby-io has them.
 
 ### Socket
 
@@ -187,8 +204,12 @@ Subclass of BasicSocket that holds the constants, as in CRuby. Each is also in `
 - `Socket::AF_UNSPEC`, `Socket::AF_INET`, `Socket::AF_INET6` - Address families (`PF_*` aliases too)
 - `Socket::SOCK_STREAM`, `Socket::SOCK_DGRAM`, `Socket::SOCK_RAW` - Socket types
 - `Socket::IPPROTO_IP`, `Socket::IPPROTO_TCP`, `Socket::IPPROTO_UDP` - Protocols
+- `Socket::SHUT_RD`, `Socket::SHUT_WR`, `Socket::SHUT_RDWR` - `shutdown` directions
 
 The values are the platform's on POSIX and lwIP's elsewhere.
+
+- `Socket.tcp_server_sockets(host, port) { |sockets| }` - Listening sockets for the address (one, IPv4), closed after the block (POSIX)
+- `Socket.gethostname` - The host's name (POSIX)
 
 ### SSLContext
 
@@ -225,7 +246,7 @@ The values are the platform's on POSIX and lwIP's elsewhere.
 - `remote_host` - Get remote hostname
 - `remote_port` - Get remote port
 
-All IO-compatible methods from BasicSocket are also available.
+The IO-like methods (`gets`, `puts`, `print`, `read`, `write`, `eof?`, `peeraddr`) come from `BasicSocket::IOCompat`. An SSLSocket is not an `IO` (as OpenSSL's is not in CRuby): where the sockets are IO objects it is a subclass of `Object`, elsewhere of `BasicSocket`.
 
 ## Implementation Status
 
@@ -295,6 +316,10 @@ All IO-compatible methods from BasicSocket are also available.
               ↓
 ┌─────────────────────────────────────┐
 │   mruby VM Bindings (src/mruby/)    │
+│   POSIX: BasicSocket < IO, the      │
+│   stream is mruby-io's; the gem's   │
+│   C hands descriptors over          │
+│   (socket_io.c)                     │
 └─────────────────────────────────────┘
               ↓
 ┌─────────────────────────────────────┐
@@ -330,7 +355,10 @@ This implementation aims for compatibility with CRuby's socket library, but with
 
 - ✅ Most common TCPSocket methods
 - ✅ IO-compatible methods (read, write, gets, puts)
-- ⚠️ `is_a?(IO)` returns false (duck typing approach)
+- ✅ `is_a?(IO)` on POSIX builds of the mruby VM; false on the lwIP ports and on mruby/c (duck typing there)
+- ⚠️ A bare `accept_nonblock` or `read_nonblock` answers nil when nothing is pending (CRuby raises `IO::EAGAINWaitReadable`); `exception: false` answers `:wait_readable` as CRuby does
+- ⚠️ `local_address` is nil (no Addrinfo); `addr` has the address
+- ⚠️ A blocking read (`gets`, `read`, `readpartial`) holds the VM until data arrives; `wait_readable` and `accept` let the other tasks run meanwhile
 - ⚠️ Some socket options not supported
 - ❌ Unix domain sockets not supported
 - ❌ Raw sockets not supported
@@ -347,7 +375,3 @@ MIT License - see LICENSE file for details
 
 - `picoruby-net-http` - Net::HTTP implementation (Phase 4)
 - `picoruby-mbedtls` - TLS/SSL support (Phase 5)
-
-## Design Documents
-
-See [docs/socket-design-plan.md](../../docs/socket-design-plan.md) for detailed design information.

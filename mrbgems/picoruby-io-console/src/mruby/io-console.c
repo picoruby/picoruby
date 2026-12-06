@@ -119,7 +119,16 @@ mrb_picoruby_io_console_gem_init(mrb_state* mrb)
 #if !defined(PICORB_PLATFORM_POSIX)
   mrb_define_class_method_id(mrb, class_IO, MRB_SYM(open), mrb_io_s_open, MRB_ARGS_ARG(1, 1));
 #endif
+  /* The console's non-blocking read: raw mode for the call, Ctrl-C and
+   * Ctrl-Z as signals. Where IO is the minimal class of the embedded builds
+   * every IO is the console and IO#read_nonblock is this. On POSIX IO is a
+   * stream class (mruby-io) whose read_nonblock reads the stream, so only
+   * STDIN takes this one, through IO::ConsoleRead (mrblib), which
+   * picoruby-machine extends STDIN with. */
+  mrb_define_private_method_id(mrb, class_IO, MRB_SYM(__console_read_nonblock), mrb_io_read_nonblock, MRB_ARGS_ARG(1, 1));
+#if !defined(PICORB_PLATFORM_POSIX)
   mrb_define_method_id(mrb, class_IO, MRB_SYM(read_nonblock), mrb_io_read_nonblock, MRB_ARGS_ARG(1, 1));
+#endif
   mrb_define_method_id(mrb, class_IO, MRB_SYM_B(raw), mrb_io_raw_b, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_IO, MRB_SYM_B(cooked), mrb_io_cooked_b, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_IO, MRB_SYM_E(echo), mrb_io_echo_e, MRB_ARGS_REQ(1));
