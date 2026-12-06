@@ -81,7 +81,13 @@ pkey = MbedTLS::PKey.new
 ## Common Algorithms
 
 ### Digest
+- `:md5` - MD5 hash
+- `:sha1` - SHA-1 hash
 - `:sha256` - SHA-256 hash
+- `:sha384` - SHA-384 hash
+- `:sha512` - SHA-512 hash
+
+On the mruby VM, `dup` of a `MbedTLS::Digest` gives a digest with the same input so far. The copy and the original go on independently. picoruby-digest uses this for the `Digest` classes of CRuby.
 
 ### Cipher
 - `:aes_128_cbc` - AES-128 in CBC mode

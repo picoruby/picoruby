@@ -1,0 +1,55 @@
+module Digest
+  HEX: String
+
+  def self.hexencode: (String str) -> String
+
+  class Base
+    @md: MbedTLS::Digest
+
+    def self.digest: (String str) -> String
+    def self.hexdigest: (String str) -> String
+    def self.base64digest: (String str) -> String
+
+    def initialize: () -> void
+    def reset: () -> self
+    def update: (String str) -> self
+    def <<: (String str) -> self
+    def digest: (?String? str) -> String
+    def digest!: () -> String
+    def hexdigest: (?String? str) -> String
+    def hexdigest!: () -> String
+    def base64digest: (?String? str) -> String
+    def base64digest!: () -> String
+    def to_s: () -> String
+    def inspect: () -> String
+    def ==: (untyped other) -> bool
+    def digest_length: () -> Integer
+    def length: () -> Integer
+    def size: () -> Integer
+    def block_length: () -> Integer
+
+    private def __algorithm: () -> MbedTLS::Digest::algorithm_t
+    private def __lengths: () -> [Integer, Integer]
+  end
+
+  class MD5 < Base
+  end
+
+  class SHA1 < Base
+  end
+
+  class SHA256 < Base
+  end
+
+  class SHA384 < Base
+  end
+
+  class SHA512 < Base
+  end
+
+  class SHA2 < Base
+    @bitlen: Integer
+
+    def initialize: (?Integer bitlen) -> void
+  end
+end

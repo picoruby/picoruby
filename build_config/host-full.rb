@@ -73,4 +73,6 @@ MRuby::Build.new do |conf|
   # Databases in the files of the host, with the unix VFS of SQLite. There is
   # no picoruby-vfs: it would take over File and Dir.
   conf.gem core: "picoruby-sqlite3"
+  # CRuby's Digest (MD5, SHA1, SHA2) over picoruby-mbedtls
+  conf.gem core: "picoruby-digest"
 end
