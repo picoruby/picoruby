@@ -301,6 +301,17 @@ match_data_new(mrbc_vm *vm, mrbc_value *re_obj, const mrbc_value *str, const int
   return obj;
 }
 
+/* MatchData#dup: Object#dup of mruby/c makes the copy with no data
+ * area. The copy gets the positions, the subject and the Regexp of the
+ * original, as match_data_new gives them. */
+static void
+c_match_data_dup(mrbc_vm *vm, mrbc_value v[], int argc)
+{
+  picorb_match_data *md = get_match_data(&v[0]);
+  mrbc_value obj = match_data_new(vm, &md->regexp, &md->str, md->caps, md->nsave, md->bytes);
+  SET_RETURN(obj);
+}
+
 /* $~: one global, not per frame as in CRuby. The compiler reads $&,
  * $1, $` and $' through it (MatchData#__group and friends below).
  * The global takes over the reference passed in. */
@@ -1378,6 +1389,7 @@ mrbc_regexp_init(mrbc_vm *vm)
 
   class_MatchData = mrbc_define_class(vm, "MatchData", mrbc_class_object);
   mrbc_define_destructor(class_MatchData, match_data_destructor);
+  mrbc_define_method(vm, class_MatchData, "dup",        c_match_data_dup);
   mrbc_define_method(vm, class_MatchData, "[]",         c_match_data_aref);
   mrbc_define_method(vm, class_MatchData, "to_a",       c_match_data_to_a);
   mrbc_define_method(vm, class_MatchData, "captures",   c_match_data_captures);

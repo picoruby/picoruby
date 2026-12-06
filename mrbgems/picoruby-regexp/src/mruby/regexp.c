@@ -350,6 +350,38 @@ match_data_new(mrb_state *mrb, mrb_value re_obj, mrb_value str, const int32_t *c
   return obj;
 }
 
+/* MatchData#initialize_copy(other), for dup and clone: mruby makes the
+ * copy with no data and copies @string and @regexp; the copy gets the
+ * capture positions of its own */
+static mrb_value
+mrb_match_data_init_copy(mrb_state *mrb, mrb_value copy)
+{
+  mrb_value src;
+  mrb_get_args(mrb, "o", &src);
+  if (mrb_obj_equal(mrb, copy, src)) return copy;
+  if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
+    mrb_raise(mrb, E_TYPE_ERROR, "initialize_copy should take same class object");
+  }
+  picorb_match_data *from = get_match_data(mrb, src);
+  if (from == NULL) {
+    mrb_raise(mrb, E_TYPE_ERROR, "uninitialized MatchData");
+  }
+  int32_t *caps = (int32_t *)mrb_malloc_simple(mrb, sizeof(int32_t) * (size_t)from->nsave);
+  picorb_match_data *md = (picorb_match_data *)mrb_malloc_simple(mrb, sizeof(picorb_match_data));
+  if (!caps || !md) {
+    mrb_free(mrb, caps);
+    mrb_free(mrb, md);
+    raise_nomem(mrb);
+  }
+  memcpy(caps, from->caps, sizeof(int32_t) * (size_t)from->nsave);
+  md->caps = caps;
+  md->nsave = from->nsave;
+  md->bytes = from->bytes;
+  match_data_free(mrb, DATA_PTR(copy));
+  mrb_data_init(copy, md, &match_data_type);
+  return copy;
+}
+
 /* $~ belongs to the method scope, as in CRuby. mruby keeps one slot of
  * special variables per Ruby scope (MRB_SVAR_BACKREF); a C method writing
  * it reaches the Ruby frame that called it, and a block reaches the scope
@@ -1534,6 +1566,7 @@ mrb_picoruby_regexp_gem_init(mrb_state *mrb)
   MRB_SET_INSTANCE_TT(class_MatchData, MRB_TT_DATA);
   mrb_undef_class_method_id(mrb, class_MatchData, MRB_SYM(new));
 
+  mrb_define_private_method_id(mrb, class_MatchData, MRB_SYM(initialize_copy), mrb_match_data_init_copy, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MatchData, MRB_OPSYM(aref), mrb_match_data_aref, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(to_a), mrb_match_data_to_a, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(captures), mrb_match_data_captures, MRB_ARGS_NONE());
