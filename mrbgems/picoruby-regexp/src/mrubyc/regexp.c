@@ -187,6 +187,18 @@ c_regexp_compile(mrbc_vm *vm, mrbc_value v[], int argc)
   SET_RETURN(obj);
 }
 
+/* Regexp#dup: Object#dup of mruby/c makes the copy with no data area,
+ * and then the destructor frees what lies past it. The copy compiles
+ * the source again, as Regexp.new(regexp) does. */
+static void
+c_regexp_dup(mrbc_vm *vm, mrbc_value v[], int argc)
+{
+  picorb_regexp *re = get_regexp(&v[0]);
+  mrbc_value obj = regexp_new(vm, mrbc_string_cstr(&re->source), mrbc_string_size(&re->source), re->options,
+                              (regex_prog_flags(re->prog) & (int)REGEX_BYTES) != 0);
+  SET_RETURN(obj);
+}
+
 /* A search that could not give the right answer is an error, not a
  * miss (regex_exec_error): raised, and true, so that the caller
  * returns at once */
@@ -1351,6 +1363,7 @@ mrbc_regexp_init(mrbc_vm *vm)
   mrbc_define_destructor(class_Regexp, regexp_destructor);
   mrbc_define_method(vm, class_Regexp, "compile",   c_regexp_compile);
   mrbc_define_method(vm, class_Regexp, "new",       c_regexp_compile);
+  mrbc_define_method(vm, class_Regexp, "dup",       c_regexp_dup);
   mrbc_define_method(vm, class_Regexp, "match",     c_regexp_match);
   mrbc_define_method(vm, class_Regexp, "match?",    c_regexp_match_p);
   mrbc_define_method(vm, class_Regexp, "===",       c_regexp_eqq);

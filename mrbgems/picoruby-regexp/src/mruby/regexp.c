@@ -115,10 +115,11 @@ regexp_p(mrb_state *mrb, mrb_value obj)
 
 /* ---- Regexp ---- */
 
-/* bytes compiles the pattern by byte besides what options say: a binary
- * (String#b) pattern String is read that way, as in CRuby */
-static mrb_value
-regexp_new(mrb_state *mrb, const char *src, mrb_int slen, int options, mrb_bool bytes)
+/* The compiled pattern. bytes compiles the pattern by byte besides what
+ * options say: a binary (String#b) pattern String is read that way, as
+ * in CRuby */
+static picorb_regexp *
+regexp_compile(mrb_state *mrb, const char *src, mrb_int slen, int options, mrb_bool bytes)
 {
   size_t nwords;
   const char *err;
@@ -145,7 +146,13 @@ regexp_new(mrb_state *mrb, const char *src, mrb_int slen, int options, mrb_bool 
   re->prog = prog;
   re->scratch = scratch;
   re->options = options;
+  return re;
+}
 
+static mrb_value
+regexp_new(mrb_state *mrb, const char *src, mrb_int slen, int options, mrb_bool bytes)
+{
+  picorb_regexp *re = regexp_compile(mrb, src, slen, options, bytes);
   struct RData *data = mrb_data_object_alloc(mrb, class_Regexp, re, &regexp_type);
   mrb_value obj = mrb_obj_value(data);
   mrb_value source = mrb_str_new(mrb, src, slen);
@@ -195,6 +202,30 @@ mrb_regexp_compile(mrb_state *mrb, mrb_value self)
   mrb_bool binary = RSTR_BINARY_P(mrb_str_ptr(pattern));
   if (binary) options |= PICORB_RX_FIXEDENCODING;
   return regexp_new(mrb, RSTRING_PTR(pattern), RSTRING_LEN(pattern), options, binary);
+}
+
+/* Regexp#initialize_copy(other), for dup and clone: mruby makes the copy
+ * with no data and copies @source; the copy compiles the source again,
+ * as Regexp.new(regexp) does, for a program and a scratch of its own */
+static mrb_value
+mrb_regexp_init_copy(mrb_state *mrb, mrb_value copy)
+{
+  mrb_value src;
+  mrb_get_args(mrb, "o", &src);
+  if (mrb_obj_equal(mrb, copy, src)) return copy;
+  if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
+    mrb_raise(mrb, E_TYPE_ERROR, "initialize_copy should take same class object");
+  }
+  picorb_regexp *from = get_regexp(mrb, src);
+  if (from == NULL) {
+    mrb_raise(mrb, E_TYPE_ERROR, "uninitialized Regexp");
+  }
+  mrb_value source = mrb_iv_get(mrb, src, MRB_IVSYM(source));
+  picorb_regexp *re = regexp_compile(mrb, RSTRING_PTR(source), RSTRING_LEN(source), from->options,
+                                     (regex_prog_flags(from->prog) & (int)REGEX_BYTES) != 0);
+  regexp_free(mrb, DATA_PTR(copy));
+  mrb_data_init(copy, re, &regexp_type);
+  return copy;
 }
 
 /* A search that could not give the right answer is an error, not a
@@ -1486,6 +1517,7 @@ mrb_picoruby_regexp_gem_init(mrb_state *mrb)
    * engine publishes into the scope's slot, and the name reads it */
   mrb_gv_define_virtual(mrb, mrb_intern_lit(mrb, "$~"), backref_gv_get, backref_gv_set);
 
+  mrb_define_private_method_id(mrb, class_Regexp, MRB_SYM(initialize_copy), mrb_regexp_init_copy, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM(match), mrb_regexp_match, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM_Q(match), mrb_regexp_match_p, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, class_Regexp, mrb_intern_lit(mrb, "==="), mrb_regexp_eqq, MRB_ARGS_REQ(1));
