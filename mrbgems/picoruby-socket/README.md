@@ -195,7 +195,9 @@ ctx.verify_mode = SSLContext::VERIFY_NONE  # Disable verification
 
 Base class of the socket types. On POSIX builds of the mruby VM (the host, where mruby-io is in the build) it is a subclass of `IO`, and a socket is an IO stream over its descriptor: `close`, `fileno`, `IO.select` and the rest are IO's, and the reads and writes wait on their task (see below). On the lwIP ports (RP2040, ESP32) and on mruby/c it is a subclass of `Object`, with the IO-like methods written in Ruby (`BasicSocket::IOCompat`).
 
-Where mruby-io lacks a method of CRuby's IO (`readpartial`, `read_nonblock`, `write_nonblock`, `to_io`, `wait_readable`, `wait_writable`, `IO::WaitReadable`), the gem defines it on `IO`, each only when IO has none; they go once mruby-io has them.
+Where mruby-io lacks a method of CRuby's IO (`readpartial`, `read_nonblock`, `write_nonblock`, `to_io`, `wait_readable`, `wait_writable`, `nonblock?`, `nonblock=`, `nonblock`, `IO::WaitReadable`), the gem defines it on `IO`, each only when IO has none; they go once mruby-io has them.
+
+These methods are what CRuby's `io/wait` and `io/nonblock` add to IO. So `require "io/wait"` and `require "io/nonblock"` succeed in this build and load nothing more. The reads and writes of a socket wait on their task whether or not `nonblock=` set the flag.
 
 On POSIX, a read or a write that must wait holds only the task that calls it. IO's own methods wait in `read(2)` and `write(2)`, and that wait holds every task. So `BasicSocket` gives its own versions of these methods:
 

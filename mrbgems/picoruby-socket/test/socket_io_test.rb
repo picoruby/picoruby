@@ -510,4 +510,48 @@ class SocketIOTest < Picotest::Test
     assert_equal "two\n", sock.gets
     sock.close; client.close; server.close
   end
+
+  def test_io_wait_and_io_nonblock_are_built_in
+    assert_false require("io/wait")
+    assert_false require("io/nonblock")
+  end
+
+  def test_nonblock_sets_and_clears_the_flag
+    r, w = IO.pipe
+    assert_false r.nonblock?
+    r.nonblock = true
+    assert_true r.nonblock?
+    # the descriptor has the flag: read(2) answers EAGAIN instead of waiting
+    assert_raise(Errno::EAGAIN) { r.sysread(1) }
+    r.nonblock = false
+    assert_false r.nonblock?
+    r.close; w.close
+  end
+
+  def test_nonblock_block_restores_the_flag
+    r, w = IO.pipe
+    seen = nil
+    r.nonblock { |io| seen = io.nonblock? }
+    assert_true seen
+    assert_false r.nonblock?
+    r.nonblock = true
+    assert_raise(RuntimeError) { r.nonblock(false) { raise "in the block" } }
+    assert_true r.nonblock?
+    r.close; w.close
+  end
+
+  # the socket's reads and writes wait on the task whatever the flag says
+  def test_a_nonblock_socket_still_reads_and_writes
+    server, client, sock = pair(18135)
+    sock.nonblock = true
+    client.nonblock = true
+    reader = Task.new { sock.gets }
+    sleep_ms 30
+    client.write("line\n")
+    reader.join
+    assert_equal "line\n", reader.value
+    sock.write("back\n")
+    assert_equal "back\n", client.gets
+    sock.close; client.close; server.close
+  end
 end

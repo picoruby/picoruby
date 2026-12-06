@@ -28,6 +28,8 @@ MRuby::Gem::Specification.new('picoruby-socket') do |spec|
     # other builds leave it out: the device builds would carry it in flash,
     # and mruby/c would allocate its ireps in RAM at require.
     spec.rbfiles += Dir.glob("#{dir}/mrblib_io/*.rb").sort
+    # mrblib_io gives what CRuby's io/wait and io/nonblock add to IO
+    spec.require_features = ["io/wait", "io/nonblock"]
   end
 
   # Add include directory

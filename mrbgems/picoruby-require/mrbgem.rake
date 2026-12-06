@@ -43,6 +43,8 @@ MRuby::Gem::Specification.new('picoruby-require') do |spec|
           mrbfile: mrbfile,
           initializer: initializer
         }
+        # built in, as the mruby gems are: require only says so
+        mgems.concat(gem.require_features)
         rbfiles = Dir.glob("#{gem.dir}/mrblib/**/*.rb").sort
         unless rbfiles.empty?
           # The mrbc binary is a prerequisite, as it is for every gem's

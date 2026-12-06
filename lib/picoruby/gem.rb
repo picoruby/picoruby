@@ -5,6 +5,15 @@ module MRuby
     class Specification
       attr_accessor :require_name
 
+      # More names that require takes as this gem, for the CRuby features
+      # that the gem gives (picoruby-socket: "io/wait" in the IO build).
+      # picoruby-require lists them on the mruby VM only.
+      attr_writer :require_features
+
+      def require_features
+        @require_features ||= []
+      end
+
       # picoruby-aot: a gem declares in its mrbgem.rake that its typed
       # mrblib methods are to be compiled to cfuncs (`spec.aot = true`); the
       # author knows the gem's hot path and keeps the tests the twin runs.

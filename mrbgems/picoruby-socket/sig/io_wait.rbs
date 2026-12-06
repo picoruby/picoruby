@@ -2,6 +2,12 @@
 # core RBS (io/wait.rbs); declaring them again here would make steep drop
 # its checks of IO. Only the helpers are ours.
 class IO
+  # CRuby's io/nonblock (socket_io.c, mrblib_io/io_nonblock.rb): the core
+  # RBS steep loads here has none of these
+  def nonblock?: () -> bool
+  def nonblock=: (bool nonblock) -> bool
+  def nonblock: [T] (?bool nonblock) { (IO io) -> T } -> T
+
   private def __wait_ready: (untyped timeout, bool readable) -> IO?
   private def __wait_probe: (bool readable) -> bool
 

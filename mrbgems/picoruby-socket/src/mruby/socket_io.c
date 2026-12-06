@@ -532,6 +532,49 @@ io_write_nonblock(mrb_state *mrb, mrb_value io)
   return mrb_int_value(mrb, (mrb_int)r);
 }
 
+/* io.nonblock? -> whether the descriptor has O_NONBLOCK (CRuby's
+ * io/nonblock) */
+static mrb_value
+io_nonblock_p(mrb_state *mrb, mrb_value io)
+{
+  struct mrb_io *fptr = io_open_fptr(mrb, io);
+  int flags = fcntl(fptr->fd, F_GETFL, 0);
+  if (flags < 0) {
+    mrb_sys_fail(mrb, "nonblock?");
+  }
+  return mrb_bool_value((flags & O_NONBLOCK) != 0);
+}
+
+static void
+io_set_nonblock(mrb_state *mrb, int fd, mrb_bool nonblock)
+{
+  int flags = fcntl(fd, F_GETFL, 0);
+  if (flags < 0) {
+    mrb_sys_fail(mrb, "nonblock=");
+  }
+  int to = nonblock ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
+  if (to != flags && fcntl(fd, F_SETFL, to) < 0) {
+    mrb_sys_fail(mrb, "nonblock=");
+  }
+}
+
+/* io.nonblock = bool: sets or clears O_NONBLOCK, on the write descriptor
+ * of a duplex stream too. The reads and writes of mrblib_io and the
+ * *_nonblock methods do not depend on it; a read in mruby-io's C on an
+ * empty buffer then raises Errno::EAGAIN instead of waiting. */
+static mrb_value
+io_set_nonblock_m(mrb_state *mrb, mrb_value io)
+{
+  mrb_bool nonblock;
+  mrb_get_args(mrb, "b", &nonblock);
+  struct mrb_io *fptr = io_open_fptr(mrb, io);
+  io_set_nonblock(mrb, fptr->fd, nonblock);
+  if (fptr->fd2 >= 0) {
+    io_set_nonblock(mrb, fptr->fd2, nonblock);
+  }
+  return mrb_bool_value(nonblock);
+}
+
 /* io.to_io -> io */
 static mrb_value
 io_to_io(mrb_state *mrb, mrb_value io)
@@ -762,6 +805,10 @@ io_fallbacks_init(mrb_state *mrb)
   }
   if (!mrb_obj_respond_to(mrb, io_class, MRB_SYM(write_nonblock))) {
     mrb_define_method_id(mrb, io_class, MRB_SYM(write_nonblock), io_write_nonblock, MRB_ARGS_REQ(1) | MRB_ARGS_KEY(1, 0));
+  }
+  if (!mrb_obj_respond_to(mrb, io_class, MRB_SYM_Q(nonblock))) {
+    mrb_define_method_id(mrb, io_class, MRB_SYM_Q(nonblock), io_nonblock_p, MRB_ARGS_NONE());
+    mrb_define_method_id(mrb, io_class, MRB_SYM_E(nonblock), io_set_nonblock_m, MRB_ARGS_REQ(1));
   }
   if (!mrb_obj_respond_to(mrb, io_class, MRB_SYM(to_io))) {
     mrb_define_method_id(mrb, io_class, MRB_SYM(to_io), io_to_io, MRB_ARGS_NONE());
