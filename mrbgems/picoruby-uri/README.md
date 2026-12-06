@@ -19,12 +19,28 @@ uri.query       # => "q=ruby"
 uri.fragment    # => "top"
 uri.request_uri # => "/search?q=ruby"
 
+ref = URI.parse("/search?q=ruby")   # a relative reference
+ref.class       # => URI::Generic
+ref.scheme      # => nil
+ref.host        # => nil
+ref.path        # => "/search"
+ref.relative?   # => true
+
 URI.encode_www_form_component("hello world") # => "hello+world"
 URI.encode_www_form(page: 2, q: "hello world")
 # => "page=2&q=hello+world"
 ```
 
-- Only `http` / `https` URIs are supported by `URI.parse`.
+- `URI.parse` takes an `http` or `https` URI, or a relative reference.
+  Another scheme raises `ArgumentError`.
+- The classes are the ones of CRuby:
+  - `URI::HTTP` for `http`, with `request_uri`.
+  - `URI::HTTPS` for `https`, a subclass of `URI::HTTP`.
+  - `URI::Generic` for a relative reference. The parts that are not
+    there are `nil`, and the path is `""` then.
+- `URI::URIClass` is the old name of `URI::HTTP`.
+- The path of an `http` or `https` URI with no path is `"/"`. CRuby gives
+  `""`.
 - `encode_www_form_component` follows CRuby: bytes outside `[A-Za-z0-9*-._]`
   are percent-encoded byte-wise (multibyte UTF-8 works), a space becomes
   `+`, and the tilde is encoded (`%7E`).

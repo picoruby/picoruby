@@ -8,7 +8,10 @@
 # "+".
 # ============================================================================
 module URI
-  class URIClass
+  # A URI reference, as CRuby's URI::Generic: an absolute URI, or a
+  # relative reference ("/search?q=ruby", "page.html", "//host/x") with no
+  # scheme. A part that is not there is nil; the path is "" then.
+  class Generic
     attr_reader :scheme, :host, :port, :path, :query, :fragment
 
     def initialize(scheme, host, port, path, query = nil, fragment = nil)
@@ -21,106 +24,148 @@ module URI
     end
 
     def to_s
-      url = "#{@scheme}://#{@host}"
-      url += ":#{@port}" if @port && @port != default_port
-      url += @path if @path && !@path.empty?
-      url += "?#{@query}" if @query
-      url += "##{@fragment}" if @fragment
+      url = ''
+      scheme = @scheme
+      url << scheme << ':' if scheme
+      host = @host
+      if host
+        url << '//' << host
+        port = @port
+        url << ':' << port.to_s if port && port != default_port
+      end
+      url << @path
+      query = @query
+      url << '?' << query if query
+      fragment = @fragment
+      url << '#' << fragment if fragment
       url
     end
 
     def default_port
-      case @scheme
-      when 'http'
-        80
-      when 'https'
-        443
-      else
-        nil
-      end
+      nil
+    end
+
+    def relative?
+      @scheme.nil?
+    end
+
+    def absolute?
+      !relative?
+    end
+  end
+
+  class HTTP < Generic
+    def default_port
+      80
     end
 
     def request_uri
-      uri = @path && !@path.empty? ? @path : '/'
+      uri = @path.empty? ? '/' : @path
       uri += "?#{@query}" if @query
       uri
     end
   end
 
-  # Parse a URI string
+  class HTTPS < HTTP
+    def default_port
+      443
+    end
+  end
+
+  # The name of the class of an http URI before URI::HTTP
+  URIClass = HTTP
+
+  # Parse a URI reference: an http or https URI, or a relative reference.
+  # Another scheme raises ArgumentError.
   def self.parse(uri_string)
     unless uri_string
       raise ArgumentError, "URI string cannot be nil"
     end
-
-    # Extract scheme
-    scheme = nil
     rest = uri_string
-
-    if uri_string.start_with?('http://')
-      scheme = 'http'
-      rest = uri_string.byteslice(7..-1)  # Remove 'http://'
-    elsif uri_string.start_with?('https://')
-      scheme = 'https'
-      rest = uri_string.byteslice(8..-1)  # Remove 'https://'
-    else
-      raise ArgumentError, "URI scheme must be http or https"
-    end
 
     # Extract fragment
     fragment = nil
-    fragment_idx = rest&.index('#')
-    if fragment_idx && rest
+    fragment_idx = rest.index('#')
+    if fragment_idx
       fragment = rest.byteslice((fragment_idx + 1)..-1)
-      rest = rest.byteslice(0..(fragment_idx - 1))
+      rest = rest.byteslice(0, fragment_idx).to_s
     end
 
     # Extract query
     query = nil
-    query_idx = rest&.index('?')
-    if query_idx && rest
+    query_idx = rest.index('?')
+    if query_idx
       query = rest.byteslice((query_idx + 1)..-1)
-      rest = rest.byteslice(0..(query_idx - 1))
+      rest = rest.byteslice(0, query_idx).to_s
     end
 
-    # Extract path
-    path = '/'
-    slash_idx = rest&.index('/')
-    if slash_idx && rest
-      host_port = rest.byteslice(0..(slash_idx - 1))
-      path = rest.byteslice(slash_idx..-1)
-    else
-      host_port = rest
-    end
-
-    # Extract host and port
-    colon_idx = host_port&.index(':')
-    if colon_idx && host_port
-      host = host_port.byteslice(0..(colon_idx - 1))
-      port_str = host_port.byteslice((colon_idx + 1)..-1)
-      if port_str && !port_str.empty?
-        port = 0
-        port_bytes = port_str.bytes
-        port_size = port_bytes.size
-        i = 0
-        while i < port_size
-          b = port_bytes[i]
-          if 48 <= b && b <= 57
-            port = port * 10 + (b - 48)
-          else
-            raise ArgumentError, "URI port must be numeric"
-          end
-          i += 1
-        end
-      else
-        port = scheme == 'https' ? 443 : 80
+    # Extract scheme: a colon before the first slash ends it. A relative
+    # path with a colon in its first segment must start with "./"
+    # (RFC 3986 4.2), so "a:b" is a scheme too.
+    scheme = nil
+    colon_idx = rest.index(':')
+    slash_idx = rest.index('/')
+    if colon_idx && (slash_idx.nil? || colon_idx < slash_idx)
+      scheme = rest.byteslice(0, colon_idx).to_s.downcase
+      if scheme != 'http' && scheme != 'https'
+        raise ArgumentError, "URI scheme must be http or https"
       end
-    else
-      host = host_port
-      port = scheme == 'https' ? 443 : 80
+      rest = rest.byteslice((colon_idx + 1)..-1).to_s
+      unless rest.start_with?('//')
+        raise ArgumentError, "URI must have a host after #{scheme}:"
+      end
     end
 
-    URIClass.new(scheme, host || '', port, path || '', query, fragment)
+    # Extract authority (host and port) after "//"
+    host = nil
+    port = nil
+    if rest.start_with?('//')
+      rest = rest.byteslice(2..-1).to_s
+      slash_idx = rest.index('/')
+      if slash_idx
+        host_port = rest.byteslice(0, slash_idx).to_s
+        rest = rest.byteslice(slash_idx..-1).to_s
+      else
+        host_port = rest
+        rest = ''
+      end
+      colon_idx = host_port.index(':')
+      if colon_idx
+        host = host_port.byteslice(0, colon_idx).to_s
+        port = parse_port(host_port.byteslice((colon_idx + 1)..-1).to_s)
+      else
+        host = host_port
+      end
+    end
+
+    case scheme
+    when 'http'
+      HTTP.new(scheme, host.to_s, port || 80, rest.empty? ? '/' : rest, query, fragment)
+    when 'https'
+      HTTPS.new(scheme, host.to_s, port || 443, rest.empty? ? '/' : rest, query, fragment)
+    else
+      Generic.new(nil, host, port, rest, query, fragment)
+    end
+  end
+
+  # The port after the colon of the authority; nil when it is empty (the
+  # default port of the scheme)
+  def self.parse_port(port_str)
+    return nil if port_str.empty?
+    port = 0
+    port_bytes = port_str.bytes
+    port_size = port_bytes.size
+    i = 0
+    while i < port_size
+      b = port_bytes[i]
+      if 48 <= b && b <= 57
+        port = port * 10 + (b - 48)
+      else
+        raise ArgumentError, "URI port must be numeric"
+      end
+      i += 1
+    end
+    port
   end
 
   # Characters CRuby's encode_www_form_component leaves untouched. Note the

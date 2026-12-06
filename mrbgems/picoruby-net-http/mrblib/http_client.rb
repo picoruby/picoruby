@@ -162,6 +162,7 @@ module Net
       if host.start_with?('http')
         # Parse URI
         uri = URI.parse(host)
+        raise ArgumentError, "not an http or https URI: #{host}" unless uri.is_a?(URI::HTTP)
         host = uri.host
         port ||= uri.port
         use_ssl = uri.scheme == 'https'
@@ -192,6 +193,7 @@ module Net
       if uri_or_host.is_a?(String) && uri_or_host.start_with?('http')
         # Parse URI
         uri = URI.parse(uri_or_host)
+        raise ArgumentError, "not an http or https URI: #{uri_or_host}" unless uri.is_a?(URI::HTTP)
         host = uri.host
         path = uri.request_uri
         port = uri.port
@@ -214,6 +216,7 @@ module Net
     # Note: Safe from mruby/c limitation as no instance method with same name exists
     def self.post_form(url, params)
       uri = URI.parse(url)
+      raise ArgumentError, "not an http or https URI: #{url}" unless uri.is_a?(URI::HTTP)
       req = Post.new(uri.request_uri)
       req['content-type'] = 'application/x-www-form-urlencoded'
       req.body = URI.encode_www_form(params)

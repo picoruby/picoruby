@@ -56,6 +56,68 @@ class URITest < Picotest::Test
     assert_equal(443, URI.parse("https://example.com:/").port)
   end
 
+  def test_parse_gives_the_class_of_the_scheme
+    assert_true(URI.parse("http://example.com/").is_a?(URI::HTTP))
+    assert_true(URI.parse("https://example.com/").is_a?(URI::HTTPS))
+    assert_true(URI.parse("https://example.com/").is_a?(URI::HTTP))
+    assert_true(URI.parse("/x").is_a?(URI::Generic))
+    assert_false(URI.parse("/x").is_a?(URI::HTTP))
+    assert_equal(URI::HTTP, URI::URIClass)
+  end
+
+  def test_parse_scheme_in_capitals
+    uri = URI.parse("HTTP://Example.com/a")
+    assert_equal("http", uri.scheme)
+    assert_equal("Example.com", uri.host)
+    assert_equal("http://Example.com/a", uri.to_s)
+  end
+
+  def test_parse_rejects_http_without_host
+    assert_raise(ArgumentError) { URI.parse("http:foo") }
+  end
+
+  # ---- relative references (the request target of an HTTP request) ----
+  # The expected values are CRuby's
+
+  def test_parse_absolute_path_reference
+    uri = URI.parse("/search?q=ruby#top")
+    assert_nil(uri.scheme)
+    assert_nil(uri.host)
+    assert_nil(uri.port)
+    assert_equal("/search", uri.path)
+    assert_equal("q=ruby", uri.query)
+    assert_equal("top", uri.fragment)
+    assert_equal("/search?q=ruby#top", uri.to_s)
+    assert_true(uri.relative?)
+    assert_false(uri.absolute?)
+    assert_false(URI.parse("http://example.com/").relative?)
+  end
+
+  def test_parse_relative_path_query_and_fragment_only
+    assert_equal("page.html", URI.parse("page.html").path)
+    uri = URI.parse("?q=1")
+    assert_equal("", uri.path)
+    assert_equal("q=1", uri.query)
+    assert_equal("?q=1", uri.to_s)
+    uri = URI.parse("#f")
+    assert_equal("", uri.path)
+    assert_equal("f", uri.fragment)
+    assert_equal("#f", uri.to_s)
+  end
+
+  def test_parse_network_path_reference
+    uri = URI.parse("//example.com:8080/x")
+    assert_nil(uri.scheme)
+    assert_equal("example.com", uri.host)
+    assert_equal(8080, uri.port)
+    assert_equal("/x", uri.path)
+    assert_equal("//example.com:8080/x", uri.to_s)
+    uri = URI.parse("//example.com")
+    assert_nil(uri.port)
+    assert_equal("", uri.path)
+    assert_equal("//example.com", uri.to_s)
+  end
+
   # ---- URI.encode_www_form_component (CRuby-compatible) ----
 
   def test_encode_component_passes_safe_characters
