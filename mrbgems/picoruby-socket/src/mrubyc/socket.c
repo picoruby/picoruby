@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "picoruby.h"
 #ifdef PICO_CYW43_ARCH_POLL
+#include "picoruby/nocopy.h"
 #include "c_task_queue.h"
 
 mrbc_value
@@ -164,6 +165,8 @@ mrbc_dns_resolver_init(mrbc_vm *vm)
 {
   mrbc_class *resolver = mrbc_define_class(vm, "SocketDNSResolver", mrbc_class_object);
   mrbc_define_destructor(resolver, mrbc_dns_resolver_free);
+  /* a copy would share the DNS request */
+  picorb_define_nocopy(vm, resolver);
   mrbc_define_method(vm, resolver, "new", c_dns_resolver_new);
   mrbc_define_method(vm, resolver, "__status", c_dns_resolver_status);
   mrbc_define_method(vm, resolver, "__address", c_dns_resolver_address);
