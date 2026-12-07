@@ -8,6 +8,7 @@
 #include <mruby/variable.h>
 #include <mruby/proc.h>
 #include <mruby/internal.h> /* mrb_exec_irep */
+#include "picoruby/nocopy.h"
 // #include <mruby/debug.h>
 
 void mrc_resolve_intern(mrc_ccontext *cc, mrc_irep *irep);
@@ -423,6 +424,8 @@ mrb_picoruby_sandbox_gem_init(mrb_state *mrb)
   struct RClass *class_Sandbox = mrb_define_class_id(mrb, MRB_SYM(Sandbox), mrb->object_class);
 
   MRB_SET_INSTANCE_TT(class_Sandbox, MRB_TT_CDATA);
+  /* a copy would share the task and its code */
+  picorb_define_nocopy(mrb, class_Sandbox);
 
   mrb_define_method_id(mrb, class_Sandbox, MRB_SYM(initialize), mrb_sandbox_initialize, MRB_ARGS_OPT(1));
   mrb_define_method_id(mrb, class_Sandbox, MRB_SYM(compile), mrb_sandbox_compile, MRB_ARGS_REQ(1)|MRB_ARGS_KEY(2,0));

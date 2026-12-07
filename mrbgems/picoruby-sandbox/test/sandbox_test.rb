@@ -405,6 +405,18 @@ class SandboxTest < Picotest::Test
     assert_in_delta 0, used - unused, 1000
   end
 
+  # A copy would share the task and its code (issue #614)
+  def test_sandbox_cannot_be_copied
+    sandbox = Sandbox.new
+    assert_raise(TypeError) { sandbox.dup }
+    assert_raise(TypeError) { sandbox.clone } if sandbox.respond_to?(:clone)
+    sandbox.compile("1 + 2")
+    sandbox.execute
+    sandbox.wait(timeout: nil)
+    assert_equal 3, sandbox.result
+    sandbox.close
+  end
+
   def test_close_removes_task_from_scheduler
     dormant_count = Task.stat[:dormant][:count] if picoruby?
     sandbox = Sandbox.new

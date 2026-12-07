@@ -1,6 +1,7 @@
 #include <mrubyc.h>
 #include <opcode.h>
 #include "picoruby/debug.h"
+#include "picoruby/nocopy.h"
 
 #define SS() \
   SandboxState *ss = (SandboxState *)v->instance->data
@@ -448,6 +449,8 @@ mrbc_sandbox_init(mrbc_vm *vm)
 {
   mrbc_class *class_Sandbox = mrbc_define_class(vm, "Sandbox", mrbc_class_object);
   mrbc_define_destructor(class_Sandbox, mrbc_sandbox_free);
+  /* a copy would share the task and its code */
+  picorb_define_nocopy(vm, class_Sandbox);
 
   mrbc_define_method(vm, class_Sandbox, "compile", c_sandbox_compile);
   mrbc_define_method(vm, class_Sandbox, "compile_from_memory", c_sandbox_compile_from_memory);
