@@ -33,6 +33,8 @@ c_update(mrbc_vm *vm, mrbc_value *v, int argc)
     mrbc_raise(vm, MRBC_CLASS(RuntimeError), "CMAC update failed");
     return;
   }
+  /* SET_RETURN releases v[0] once: hold the receiver for the return */
+  mrbc_incref(&v[0]);
   SET_RETURN(*v);
 }
 
@@ -45,6 +47,8 @@ c_reset(mrbc_vm *vm, mrbc_value *v, int argc)
     mrbc_raise(vm, MRBC_CLASS(RuntimeError), "CMAC reset failed");
     return;
   }
+  /* SET_RETURN releases v[0] once: hold the receiver for the return */
+  mrbc_incref(&v[0]);
   SET_RETURN(*v);
 }
 
