@@ -70,4 +70,15 @@ class HmacTest < Picotest::Test
     end
     nil
   end
+
+  # the copy has the key and the input so far, and goes on by itself
+  # (issue #614); the values come from OpenSSL::HMAC of CRuby
+  def test_hmac_dup_goes_on_independently
+    hmac = MbedTLS::HMAC.new('thisisasecretkey', 'sha256')
+    hmac.update('Hello, ')
+    copy = hmac.dup
+    assert_equal('6097b300c94770c9d611924bfe6e64ab56efeefea4eabe85ee3753958bfb0427', copy.hexdigest)
+    hmac.update('World!')
+    assert_equal('4ad891fdfc32ebe14c466c138de6d9ea96129a11a139401f81ef9c0165c43608', hmac.hexdigest)
+  end
 end

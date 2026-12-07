@@ -27,6 +27,21 @@ c_new(mrbc_vm *vm, mrbc_value *v, int argc)
   SET_RETURN(self);
 }
 
+/* Object#dup makes the copy with no data area, and the methods of the
+ * copy then read past it as an md context. The copy gets a clone of the
+ * context, with the key and the input so far. */
+static void
+c_dup(mrbc_vm *vm, mrbc_value *v, int argc)
+{
+  mrbc_value self = mrbc_instance_new(vm, v->instance->cls, MbedTLS_hmac_instance_size());
+  if (MbedTLS_hmac_clone(self.instance->data, v->instance->data) != HMAC_SUCCESS) {
+    mrbc_decref(&self);
+    mrbc_raise(vm, MRBC_CLASS(RuntimeError), "HMAC clone failed");
+    return;
+  }
+  SET_RETURN(self);
+}
+
 static void
 c_update(mrbc_vm *vm, mrbc_value *v, int argc)
 {
@@ -109,6 +124,7 @@ gem_mbedtls_hmac_init(mrbc_vm *vm, mrbc_class *module_MbedTLS)
   mrbc_class *class_MbedTLS_HMAC = mrbc_define_class_under(vm, module_MbedTLS, "HMAC", mrbc_class_object);
   mrbc_define_destructor(class_MbedTLS_HMAC, mrbc_hmac_free);
   mrbc_define_method(vm, class_MbedTLS_HMAC, "new", c_new);
+  mrbc_define_method(vm, class_MbedTLS_HMAC, "dup", c_dup);
   mrbc_define_method(vm, class_MbedTLS_HMAC, "update", c_update);
   mrbc_define_method(vm, class_MbedTLS_HMAC, "reset", c_reset);
   mrbc_define_method(vm, class_MbedTLS_HMAC, "digest", c_digest);
