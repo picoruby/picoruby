@@ -3,23 +3,17 @@ module Digest
 
   def self.hexencode: (String str) -> String
 
-  class Base
-    @md: MbedTLS::Digest
-
-    def self.digest: (String str) -> String
-    def self.hexdigest: (String str) -> String
-    def self.base64digest: (String str) -> String
-
-    def initialize: () -> void
-    def reset: () -> self
+  module Instance
     def update: (String str) -> self
     def <<: (String str) -> self
+    def reset: () -> self
     def digest: (?String? str) -> String
     def digest!: () -> String
     def hexdigest: (?String? str) -> String
     def hexdigest!: () -> String
     def base64digest: (?String? str) -> String
     def base64digest!: () -> String
+    def file: (String path) -> self
     def to_s: () -> String
     def inspect: () -> String
     def ==: (untyped other) -> bool
@@ -27,6 +21,24 @@ module Digest
     def length: () -> Integer
     def size: () -> Integer
     def block_length: () -> Integer
+
+    private def finish: () -> String
+  end
+
+  class Class
+    include Instance
+
+    def self.digest: (String str, *untyped args) -> String
+    def self.hexdigest: (String str, *untyped args) -> String
+    def self.base64digest: (String str, *untyped args) -> String
+    def self.file: (String path, *untyped args) -> Instance
+  end
+
+  class Base < Class
+    @md: MbedTLS::Digest
+
+    def initialize: () -> void
+    def initialize_copy: (Base other) -> void
 
     private def __algorithm: () -> MbedTLS::Digest::algorithm_t
     private def __lengths: () -> [Integer, Integer]

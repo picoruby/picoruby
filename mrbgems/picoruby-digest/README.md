@@ -31,23 +31,22 @@ Digest::SHA2.new(512).hexdigest("abc")
 - `Digest::SHA512`
 - `Digest::SHA2`: SHA-256, SHA-384 or SHA-512, by the bit length given to `new`.
 
-All of them are subclasses of `Digest::Base`.
+All of them are subclasses of `Digest::Base`, which is a `Digest::Class`. As in CRuby, a class of its own can be a subclass of `Digest::Class` too: it gives `update`, `reset` and a private `finish` (the hash of the input so far), and `Digest::Instance`, which `Digest::Class` includes, gives the rest.
 
 ## Methods
 
-- Class methods: `digest`, `hexdigest`, `base64digest`.
+- Class methods: `digest`, `hexdigest`, `base64digest`, `file`.
 - Instance methods:
-  - `update`, `<<`, `reset`
+  - `update`, `<<`, `reset`, `file`
   - `digest`, `hexdigest`, `base64digest`, `to_s`
   - `digest!`, `hexdigest!`, `base64digest!`
   - `==`, `inspect`
   - `digest_length`, `length`, `size`, `block_length`
 - `Digest.hexencode`.
 
-`digest` without a bang does not change the input. It ends a `dup` of the `MbedTLS::Digest`. `digest(str)` gives the hash of `str` alone and leaves no input, as in CRuby.
+`digest` without a bang does not change the input. It ends a `clone` of the digest, whose `MbedTLS::Digest` is a `dup` of this one; a `dup` or `clone` of a digest goes on by itself. `digest(str)` gives the hash of `str` alone and leaves no input, as in CRuby.
 
 ## Limits
 
 - The gem is not for mruby/c. A class of mruby/c cannot have a class method and an instance method with one name (`digest`). `dup` of `MbedTLS::Digest` is also on the mruby VM only.
 - `Digest::SHA2` takes 256, 384 and 512. SHA-224 is not there.
-- There is no `file` and no `Digest::Class`.

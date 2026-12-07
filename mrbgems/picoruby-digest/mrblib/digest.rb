@@ -1,6 +1,9 @@
 # CRuby's Digest (digest, digest/md5, digest/sha1, digest/sha2) over
-# MbedTLS::Digest. Each instance keeps one MbedTLS::Digest; digest without
-# a bang ends a dup of it, so the input can go on afterwards, as in CRuby.
+# MbedTLS::Digest. As in CRuby, Digest::Instance gives the methods over
+# update, finish and reset of the class it is in, Digest::Class adds the
+# class methods, and Digest::Base is the Digest::Class of the algorithms
+# here. A digest without a bang ends a clone, so the input can go on
+# afterwards.
 module Digest
   HEX = "0123456789abcdef"
 
@@ -18,36 +21,20 @@ module Digest
     hex
   end
 
-  class Base
-    def self.digest(str)
-      new.digest(str)
-    end
-
-    def self.hexdigest(str)
-      new.hexdigest(str)
-    end
-
-    def self.base64digest(str)
-      new.base64digest(str)
-    end
-
-    def initialize
-      @md = MbedTLS::Digest.new(__algorithm)
-    end
-
-    # Back to no input
-    def reset
-      @md = MbedTLS::Digest.new(__algorithm)
-      self
-    end
-
+  # The methods of a digest over update, finish (private) and reset, which
+  # the class gives
+  module Instance
     def update(str)
-      @md.update(str)
-      self
+      raise RuntimeError, "#{self.class} does not implement update()"
     end
 
     def <<(str)
       update(str)
+      self
+    end
+
+    def reset
+      raise RuntimeError, "#{self.class} does not implement reset()"
     end
 
     # The hash of the input so far, which stays: more update goes on from
@@ -58,12 +45,12 @@ module Digest
         update(str)
         return digest!
       end
-      @md.dup.finish
+      clone.__send__(:finish) # steep:ignore NoMethod
     end
 
     # The hash of the input so far; no input after
     def digest!
-      value = @md.finish
+      value = finish
       reset
       value
     end
@@ -84,6 +71,23 @@ module Digest
       Base64.strict_encode64(digest!)
     end
 
+    # The content of the file at path as input. The mode is "r", not "rb":
+    # mruby-io reads bytes either way, and the File of picoruby-vfs takes
+    # no "b" (Littlefs refuses "rb").
+    def file(path)
+      f = File.open(path, "r")
+      begin
+        while true
+          chunk = f.read(1024)
+          break if chunk.nil? || chunk.empty?
+          update(chunk)
+        end
+      ensure
+        f.close
+      end
+      self
+    end
+
     def to_s
       hexdigest
     end
@@ -94,7 +98,7 @@ module Digest
 
     # A String is a hexdigest; another digest compares its hash
     def ==(other)
-      if other.is_a?(Base)
+      if other.is_a?(Instance)
         digest == other.digest
       elsif other.is_a?(String)
         hexdigest == other
@@ -105,7 +109,7 @@ module Digest
 
     # The size of the hash in bytes
     def digest_length
-      __lengths[0]
+      digest.bytesize
     end
 
     def length
@@ -118,7 +122,66 @@ module Digest
 
     # The size of a block of the algorithm in bytes
     def block_length
+      raise RuntimeError, "#{self.class} does not implement block_length()"
+    end
+
+    private def finish
+      raise RuntimeError, "#{self.class} does not implement finish()"
+    end
+  end
+
+  class Class
+    include Instance
+
+    def self.digest(str, *args)
+      new(*args).digest(str) # steep:ignore UnexpectedPositionalArgument
+    end
+
+    def self.hexdigest(str, *args)
+      new(*args).hexdigest(str) # steep:ignore UnexpectedPositionalArgument
+    end
+
+    def self.base64digest(str, *args)
+      new(*args).base64digest(str) # steep:ignore UnexpectedPositionalArgument
+    end
+
+    def self.file(path, *args)
+      new(*args).file(path) # steep:ignore UnexpectedPositionalArgument
+    end
+  end
+
+  class Base < Class
+    def initialize
+      @md = MbedTLS::Digest.new(__algorithm)
+    end
+
+    # dup and clone copy @md as a reference; the copy takes its own
+    def initialize_copy(other)
+      super
+      @md = @md.dup
+    end
+
+    # Back to no input
+    def reset
+      @md = MbedTLS::Digest.new(__algorithm)
+      self
+    end
+
+    def update(str)
+      @md.update(str)
+      self
+    end
+
+    def digest_length
+      __lengths[0]
+    end
+
+    def block_length
       __lengths[1]
+    end
+
+    private def finish
+      @md.finish
     end
 
     private def __algorithm

@@ -81,6 +81,91 @@ class DigestTest < Picotest::Test
     assert_raise(ArgumentError) { Digest::SHA2.new(224) }
   end
 
+  def test_dup_goes_on_by_itself
+    d = Digest::SHA256.new
+    d << "Hello, "
+    e = d.dup
+    e << "World!"
+    assert_equal("23429bd9ba98dd5140309bb9b0094b3aad642430fff6fb3ca61f008ce644f34a", d.hexdigest)
+    assert_equal(SHA256_HELLO, e.hexdigest)
+    c = e.clone
+    c.reset
+    assert_equal(SHA256_HELLO, e.hexdigest)
+  end
+
+  def test_class_and_instance
+    assert_true(Digest::Base.ancestors.include?(Digest::Class))
+    assert_true(Digest::Class.ancestors.include?(Digest::Instance))
+    assert_true(Digest::SHA256.new.is_a?(Digest::Instance))
+  end
+
+  # A digest of its own, as OpenSSL::Digest is in CRuby: Digest::Class
+  # gives the rest over update, finish and reset
+  class Sum8 < Digest::Class
+    def initialize
+      @sum = 0
+    end
+
+    def update(str)
+      bytes = str.bytes
+      i = 0
+      while i < bytes.size
+        @sum = (@sum + bytes[i]) & 255
+        i += 1
+      end
+      self
+    end
+
+    def reset
+      @sum = 0
+      self
+    end
+
+    private def finish
+      @sum.chr
+    end
+  end
+
+  def test_a_subclass_of_class_over_update_finish_and_reset
+    assert_equal("01", Sum8.hexdigest("\x01"))
+    d = Sum8.new
+    d << "\x01"
+    assert_equal("01", d.hexdigest)
+    d << "\x02"
+    assert_equal("03", d.hexdigest)
+    assert_equal("03", d.hexdigest!)
+    assert_equal("00", d.hexdigest)
+    assert_equal("05", d.hexdigest("\x05"))
+    assert_equal("00", d.hexdigest)
+    assert_equal(1, d.digest_length)
+    assert_raise(RuntimeError) { d.block_length }
+    assert_true(Sum8.new.update("\x03") == "03")
+  end
+
+  def test_file
+    skip("no File in this binary") unless Object.const_defined?(:File)
+    if Object.const_defined?(:VFS)
+      skip("no Littlefs in this binary") unless Object.const_defined?(:Littlefs)
+      unless VFS::VOLUMES.any? { |v| v[:mountpoint] == "/" }
+        fs = Littlefs.new(:flash, label: "DIGESTTEST")
+        fs.mkfs
+        VFS.mount(fs, "/")
+      end
+      path = "/picoruby_digest_test.txt"
+    else
+      path = "#{ENV['TMPDIR'] || '/tmp'}/picoruby_digest_test.txt"
+    end
+    f = File.open(path, "w")
+    f.write(HELLO)
+    f.close
+    assert_equal(SHA256_HELLO, Digest::SHA256.file(path).hexdigest)
+    d = Digest::SHA256.new
+    assert_true(d.file(path).equal?(d))
+    assert_equal(SHA256_HELLO, d.hexdigest)
+    assert_equal(Digest::SHA2.new(512).hexdigest(HELLO), Digest::SHA2.file(path, 512).hexdigest)
+    File.unlink(path)
+  end
+
   def test_hexencode
     assert_equal("00ff", Digest.hexencode("\x00\xff"))
   end
