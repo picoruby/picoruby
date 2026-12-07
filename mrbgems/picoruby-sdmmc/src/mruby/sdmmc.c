@@ -3,6 +3,7 @@
 #include <mruby/variable.h>
 #include <mruby/data.h>
 #include <mruby/class.h>
+#include "picoruby/nocopy.h"
 
 static void
 mrb_sdmmc_free(mrb_state *mrb, void *ptr)
@@ -89,6 +90,8 @@ mrb_picoruby_sdmmc_gem_init(mrb_state* mrb)
   struct RClass *class_SDMMC = mrb_define_class_id(mrb, MRB_SYM(SDMMC), mrb->object_class);
 
   MRB_SET_INSTANCE_TT(class_SDMMC, MRB_TT_CDATA);
+  /* a copy would stand for the same card and pins */
+  picorb_define_nocopy(mrb, class_SDMMC);
 
   mrb_define_class_method_id(mrb, class_SDMMC, MRB_SYM(_init), mrb_s_init, MRB_ARGS_REQ(7));
   mrb_define_method_id(mrb, class_SDMMC, MRB_SYM(clk_pin), mrb_clk_pin, MRB_ARGS_NONE());
