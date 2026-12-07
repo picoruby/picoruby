@@ -26,4 +26,11 @@ class PosixDupTest < Picotest::Test
     assert_raise(IOError) { file.dup }
     File.unlink(PATH)
   end
+
+  def test_dir_cannot_be_copied
+    dir = Dir.new("/")
+    assert_raise(TypeError) { dir.dup }
+    assert_false dir.read.nil?
+    dir.close
+  end
 end
