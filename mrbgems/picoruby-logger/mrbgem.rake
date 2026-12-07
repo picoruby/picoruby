@@ -4,4 +4,5 @@ MRuby::Gem::Specification.new('picoruby-logger') do |spec|
   spec.summary = 'Logger class'
 
   spec.add_dependency 'picoruby-time'
+  spec.add_dependency 'picoruby-machine' # Machine.uptime_formatted
 end

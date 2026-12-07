@@ -1,7 +1,24 @@
 class Logger
-  type level_t = :debug | :info | :warn | :error | :fatal
+  type level_t = :debug | :info | :warn | :error | :fatal | :unknown
+  type level_arg_t = level_t | Integer | String
+
+  module Severity
+    DEBUG: Integer
+    INFO: Integer
+    WARN: Integer
+    ERROR: Integer
+    FATAL: Integer
+    UNKNOWN: Integer
+  end
+  DEBUG: Integer
+  INFO: Integer
+  WARN: Integer
+  ERROR: Integer
+  FATAL: Integer
+  UNKNOWN: Integer
 
   LOG_LEVELS: Array[level_t]
+  SEV_LABEL: Array[String]
   DEFAULT_BUFFER_MAX: Integer
   DEFAULT_TRAILING_LINES: Integer
 
@@ -14,30 +31,57 @@ class Logger
   @flush_level_num: Integer
   @trailing_counter: Integer
   @trailing_active: bool
+  @progname: untyped
+  @formatter: _Formatter?
+
+  interface _Formatter
+    def call: (String severity, Time time, untyped progname, untyped msg) -> untyped
+  end
+
+  class Formatter
+    @datetime_format: String?
+
+    attr_accessor datetime_format: String?
+    def call: (String severity, Time time, untyped progname, untyped msg) -> String
+    private def msg2str: (untyped msg) -> String
+    private def __pid: () -> Integer
+  end
 
   attr_accessor trailing_lines: Integer
+  attr_accessor progname: untyped
+  attr_accessor formatter: _Formatter?
 
-  def initialize: (String | untyped io_or_filename, ?level: level_t, ?buffer_max: Integer, ?trailing_lines: Integer) -> void
+  def initialize: (String | untyped io_or_filename, ?level: level_arg_t, ?buffer_max: Integer, ?trailing_lines: Integer) -> void
 
   def close: () -> void
-  def level=: (level_t level_name) -> level_t
+  def level=: (level_arg_t level_name) -> level_arg_t
   def level: () -> level_t
-  def flush_level=: (level_t level_name) -> level_t
+  def flush_level=: (level_arg_t level_name) -> level_arg_t
   def flush_level: () -> level_t
   def flush: () -> void
-  def debug: (String message) -> bool
-           | (String program_name) { () -> void } -> bool
-  def info: (String message) -> bool
-          | (String program_name) { () -> void } -> bool
-  def warn: (String message) -> bool
-          | (String program_name) { () -> void } -> bool
-  def error: (String message) -> bool
-           | (String program_name) { () -> void } -> bool
-  def fatal: (String message) -> bool
-           | (String program_name) { () -> void } -> bool
+  def debug: (?untyped progname) -> bool
+           | (?untyped progname) { () -> untyped } -> bool
+  def info: (?untyped progname) -> bool
+          | (?untyped progname) { () -> untyped } -> bool
+  def warn: (?untyped progname) -> bool
+          | (?untyped progname) { () -> untyped } -> bool
+  def error: (?untyped progname) -> bool
+           | (?untyped progname) { () -> untyped } -> bool
+  def fatal: (?untyped progname) -> bool
+           | (?untyped progname) { () -> untyped } -> bool
+  def unknown: (?untyped progname) -> bool
+             | (?untyped progname) { () -> untyped } -> bool
+  def debug?: () -> bool
+  def info?: () -> bool
+  def warn?: () -> bool
+  def error?: () -> bool
+  def fatal?: () -> bool
+  def add: (Integer? severity, ?untyped message, ?untyped progname) ?{ () -> untyped } -> true
+  def log: (Integer? severity, ?untyped message, ?untyped progname) ?{ () -> untyped } -> true
 
-  private def update_level: (level_t new_level) -> void
-  private def update_flush_level: (level_t new_level) -> void
-  private def method_missing: (level_t method_name, String program_name_or_message) ?{ () -> void } -> bool
-  private def log: (String) -> void
+  private def update_level: (level_arg_t new_level) -> void
+  private def update_flush_level: (level_arg_t new_level) -> void
+  private def level_index: (level_arg_t level) -> Integer?
+  private def __add: (Integer level_num, untyped message, untyped progname) ?{ () -> untyped } -> bool
+  private def write_entry: (String entry) -> void
 end
