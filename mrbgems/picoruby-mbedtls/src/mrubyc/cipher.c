@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include "mrubyc.h"
 #include "picoruby/debug.h"
+#include "picoruby/nocopy.h"
 
 static void
 c_mbedtls_cipher_new(mrbc_vm *vm, mrbc_value *v, int argc)
@@ -279,6 +280,8 @@ void
 gem_mbedtls_cipher_init(mrbc_vm *vm, mrbc_class *module_MbedTLS)
 {
   mrbc_class *class_MbedTLS_Cipher = mrbc_define_class_under(vm, module_MbedTLS, "Cipher", mrbc_class_object);
+  /* mbedtls has no clone of a cipher context */
+  picorb_define_nocopy(vm, class_MbedTLS_Cipher);
 
   mrbc_define_method(vm, class_MbedTLS_Cipher, "new",       c_mbedtls_cipher_new);
   mrbc_define_method(vm, class_MbedTLS_Cipher, "ciphers",   c_mbedtls_cipher_ciphers);
