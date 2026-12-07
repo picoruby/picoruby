@@ -76,4 +76,37 @@ class RegexpExtTest < Picotest::Test
     assert_equal("(?:a\x00b)", re.to_s)
     assert_equal("/a\x00b/", re.inspect)
   end
+
+  # Only the MatchData refers to the string and the Regexp after this
+  def match_of_temporaries(i)
+    Regexp.new("b#{i}c").match("a long enough string to be on the heap: ab#{i}cd")
+  end
+
+  def test_match_data_keeps_its_string_and_regexp_through_gc
+    matches = []
+    i = 0
+    while i < 50
+      matches << match_of_temporaries(i)
+      i += 1
+    end
+    GC.start
+    # Take the slots and the memory that a wrong GC released
+    filler = []
+    i = 0
+    while i < 2000
+      filler << "filler filler filler filler filler filler #{i}"
+      i += 1
+    end
+    wrong = 0
+    i = 0
+    while i < 50
+      md = matches[i]
+      ok = md.string == "a long enough string to be on the heap: ab#{i}cd" &&
+        md.regexp.is_a?(Regexp) && md.regexp.source == "b#{i}c" &&
+        md.post_match == "d"
+      wrong += 1 unless ok
+      i += 1
+    end
+    assert_equal(0, wrong)
+  end
 end

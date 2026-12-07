@@ -290,7 +290,12 @@ match_data_create_obj(mrb_state *mrb, int ref_id, mrb_value str, mrb_value regex
   data->regexp = regexp;
 
   struct RData *rdata = mrb_data_object_alloc(mrb, class_MatchData, data, &picorb_match_data_type);
-  return mrb_obj_value(rdata);
+  mrb_value obj = mrb_obj_value(rdata);
+  /* The GC does not see the values in the C data: the instance variables
+   * keep them alive as long as the MatchData */
+  mrb_iv_set(mrb, obj, MRB_IVSYM(string), str);
+  mrb_iv_set(mrb, obj, MRB_IVSYM(regexp), regexp);
+  return obj;
 }
 
 /* ---- Regexp class methods ---- */
