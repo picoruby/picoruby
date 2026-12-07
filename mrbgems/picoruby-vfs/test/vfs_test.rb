@@ -280,4 +280,12 @@ class VFSTest < Picotest::Test
     assert_false(dir.read.nil?)
     dir.close
   end
+
+  # An internal table of C functions
+  def test_littlefs_vfs_methods_cannot_be_copied
+    methods = Littlefs.vfs_methods
+    assert_equal(Littlefs::VFSMethods, methods.class)
+    assert_raise(TypeError) { methods.dup }
+    assert_raise(TypeError) { methods.clone }
+  end
 end
