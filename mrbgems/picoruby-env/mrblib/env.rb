@@ -210,6 +210,16 @@ class ENVClass
   def to_s
     "ENV"
   end
+
+  # ENV keeps no state of its own: a copy would be one more view of the
+  # environment. CRuby refuses both, with these messages (issue #614).
+  def dup
+    raise TypeError, "Cannot dup ENV, use ENV.to_h to get a copy of ENV as a hash"
+  end
+
+  def clone(*_args)
+    raise TypeError, "Cannot clone ENV, use ENV.to_h to get a copy of ENV as a hash"
+  end
 end
 
 ENV = ENVClass.new

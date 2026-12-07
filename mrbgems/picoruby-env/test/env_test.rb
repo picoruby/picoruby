@@ -84,4 +84,25 @@ class EnvTest < Picotest::Test
   def test_to_s
     assert_equal "ENV", ENV.to_s
   end
+
+  # dup and clone raise as in CRuby (issue #614)
+  def test_dup_raises
+    message = nil
+    begin
+      ENV.dup
+    rescue TypeError => e
+      message = e.message
+    end
+    assert_equal "Cannot dup ENV, use ENV.to_h to get a copy of ENV as a hash", message
+  end
+
+  def test_clone_raises
+    message = nil
+    begin
+      ENV.clone
+    rescue TypeError => e
+      message = e.message
+    end
+    assert_equal "Cannot clone ENV, use ENV.to_h to get a copy of ENV as a hash", message
+  end
 end
