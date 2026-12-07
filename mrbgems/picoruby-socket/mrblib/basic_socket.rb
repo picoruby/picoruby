@@ -229,12 +229,11 @@ module BasicSocket::IOCompat
   end
 
   def remote_address
-    # Returns simplified Addrinfo
-    "#{remote_host}:#{remote_port}"
+    Addrinfo.tcp(remote_host, remote_port)
   end
 
+  # The ports here do not tell the local address (addr is a placeholder)
   def local_address
-    # Not implemented yet
     nil
   end
 end

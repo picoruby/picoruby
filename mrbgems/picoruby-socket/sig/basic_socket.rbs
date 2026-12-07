@@ -20,7 +20,7 @@ class BasicSocket < IO
     def print: (*untyped args) -> nil
     def eof?: () -> bool
     def peeraddr: () -> Array[String | Integer]
-    def remote_address: () -> String
+    def remote_address: () -> Addrinfo
     def local_address: () -> nil
     def write: (*String str) -> Integer
     def read: (?Integer maxlen) -> (String | nil)
@@ -47,8 +47,9 @@ class BasicSocket < IO
   def self.__wait_parkable?: () -> bool
 
   def peeraddr: () -> Array[String | Integer]
-  def remote_address: () -> String
-  def local_address: () -> nil
+  def remote_address: () -> Addrinfo
+  def local_address: () -> Addrinfo
+  private def __addrinfo: (String host, Integer port) -> Addrinfo
   def addr: () -> Array[String | Integer]
   def send: (String data, ?Integer flags) -> Integer
   # the reads and writes that wait on the caller's task

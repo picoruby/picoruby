@@ -5,6 +5,10 @@ class UDPSocket
     super(fd, "r+")
   end
 
+  private def __addrinfo(host, port)
+    Addrinfo.udp(host, port)
+  end
+
   def bind(host, port)
     UDPSocket.__bind(fileno, host, port)
     nil
