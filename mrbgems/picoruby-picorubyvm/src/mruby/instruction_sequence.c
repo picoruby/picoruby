@@ -82,6 +82,30 @@ mrb_instruction_sequence_to_binary(mrb_state *mrb, mrb_value self)
   return mrb_str_new(mrb, (const char *)binary->data, binary->size);
 }
 
+/* initialize_copy(other), for dup and clone: mruby makes the copy with
+ * no data; the copy gets the bytes of the original */
+static mrb_value
+mrb_instruction_sequence_initialize_copy(mrb_state *mrb, mrb_value copy)
+{
+  mrb_value src;
+  mrb_get_args(mrb, "o", &src);
+  if (mrb_obj_equal(mrb, copy, src)) return copy;
+  if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
+    mrb_raise(mrb, E_TYPE_ERROR, "initialize_copy should take same class object");
+  }
+  iseq_binary *from = (iseq_binary *)mrb_data_get_ptr(mrb, src, &mrb_iseq_binary_type);
+  if (from == NULL) {
+    mrb_raise(mrb, E_RUNTIME_ERROR, "uninitialized iseq_binary data");
+  }
+  iseq_binary *binary = (iseq_binary *)mrb_malloc(mrb, sizeof(iseq_binary) + from->size);
+  memcpy(binary, from, sizeof(iseq_binary) + from->size);
+  if (DATA_PTR(copy)) {
+    mrb_iseq_binary_free(mrb, DATA_PTR(copy));
+  }
+  mrb_data_init(copy, binary, &mrb_iseq_binary_type);
+  return copy;
+}
+
 static mrb_value
 mrb_instruction_sequence_s_eval(mrb_state *mrb, mrb_value klass)
 {
@@ -99,5 +123,6 @@ mrb_instruction_sequence_init(mrb_state *mrb, struct RClass *class_PicoRubyVM)
   mrb_define_class_method_id(mrb, class_InstructionSequence, MRB_SYM(compile), mrb_instruction_sequence_s_compile, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_InstructionSequence, MRB_SYM(initialize), mrb_instruction_sequence_initialize, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_InstructionSequence, MRB_SYM(to_binary), mrb_instruction_sequence_to_binary, MRB_ARGS_NONE());
+  mrb_define_private_method_id(mrb, class_InstructionSequence, MRB_SYM(initialize_copy), mrb_instruction_sequence_initialize_copy, MRB_ARGS_REQ(1));
   mrb_define_class_method_id(mrb, class_InstructionSequence, MRB_SYM(eval), mrb_instruction_sequence_s_eval, MRB_ARGS_REQ(1));
 }
