@@ -6,6 +6,7 @@
 #include "mruby/data.h"
 #include "mruby/string.h"
 #include "mruby/variable.h"
+#include "picoruby/nocopy.h"
 #ifdef PICO_CYW43_ARCH_POLL
 #include "task.h"
 #endif
@@ -177,6 +178,8 @@ tcp_server_init(mrb_state *mrb, struct RClass *basic_socket_class)
 
   tcp_server_class = mrb_define_class_id(mrb, MRB_SYM(TCPServer), basic_socket_class);
   MRB_SET_INSTANCE_TT(tcp_server_class, MRB_TT_DATA);
+  /* a copy would share the listening socket; the IO build dups the descriptor */
+  picorb_define_nocopy(mrb, tcp_server_class);
 
   mrb_define_method_id(mrb, tcp_server_class, MRB_SYM(initialize), mrb_tcp_server_initialize, MRB_ARGS_ARG(1, 2));
   mrb_define_method_id(mrb, tcp_server_class, MRB_SYM(accept_nonblock), mrb_tcp_server_accept_nonblock, MRB_ARGS_NONE());

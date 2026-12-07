@@ -56,6 +56,22 @@ class TCPServerTest < Picotest::Test
     server.close
   end
 
+  # A server that is an IO dups its descriptor, as in CRuby. A server
+  # that keeps its socket in C cannot be copied (issue #614).
+  def test_tcp_server_dup
+    server = TCPServer.new("127.0.0.1", 18137)
+    if Object.const_defined?(:IO) && server.is_a?(IO)
+      copy = server.dup
+      assert_true(copy.fileno != server.fileno)
+      copy.close
+      assert_false(server.closed?)
+    else
+      assert_raise(TypeError) { server.dup }
+      assert_raise(TypeError) { server.clone } if server.respond_to?(:clone)
+    end
+    server.close
+  end
+
   # A port another server listens on cannot be taken, as in CRuby
   def test_tcp_server_on_a_port_in_use_raises
     server = TCPServer.new(nil, 18094)
