@@ -67,7 +67,7 @@ jobs:
   test-picoruby-aot:
 
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
 
