@@ -4,6 +4,7 @@
 #include <mruby/data.h>
 #include <mruby/string.h>
 #include <mruby/numeric.h>
+#include "picoruby/nocopy.h"
 
 #include <string.h>
 
@@ -922,6 +923,8 @@ mrb_picoruby_time_gem_init(mrb_state *mrb)
   MRB_SET_INSTANCE_TT(class_Time, MRB_TT_CDATA);
   struct RClass *class_TimeMethods = mrb_define_class_under_id(mrb, class_Time, MRB_SYM(TimeMethods), mrb->object_class);
   MRB_SET_INSTANCE_TT(class_TimeMethods, MRB_TT_CDATA);
+  /* an internal table of C functions */
+  picorb_define_nocopy(mrb, class_TimeMethods);
 
   mrb_define_class_method_id(mrb, class_Time, MRB_SYM(unixtime_offset), mrb_s_unixtime_offset, MRB_ARGS_NONE());
   /* 1..6 fields, or the 10-argument form in the order of Time#to_a */
