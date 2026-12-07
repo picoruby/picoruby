@@ -9,6 +9,7 @@
 #include <mruby/array.h>
 #include <mruby/hash.h>
 #include <mruby/presym.h>
+#include "picoruby/nocopy.h"
 
 #include <string.h>
 
@@ -98,6 +99,8 @@ mrb_picoruby_keyboard_matrix_gem_init(mrb_state *mrb)
 {
   struct RClass *kb_matrix_class = mrb_define_class_id(mrb, MRB_SYM(KeyboardMatrix), mrb->object_class);
   MRB_SET_INSTANCE_TT(kb_matrix_class, MRB_TT_DATA);
+  /* a copy would scan the same pins */
+  picorb_define_nocopy(mrb, kb_matrix_class);
 
   mrb_define_method_id(mrb, kb_matrix_class, MRB_SYM(initialize), mrb_initialize, MRB_ARGS_REQ(1) | MRB_ARGS_OPT(1));
   mrb_define_method_id(mrb, kb_matrix_class, MRB_SYM(scan), mrb_scan, MRB_ARGS_NONE());
