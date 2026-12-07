@@ -804,4 +804,18 @@ class Sqlite3Test < Picotest::Test
     stmt.close
     db.close
   end
+
+  # A copy would share the backup in progress (issue #614)
+  def test_backup_cannot_be_copied
+    src = SQLite3::Database.new(":memory:")
+    src.execute("CREATE TABLE t (id INTEGER);")
+    dst = SQLite3::Database.new(":memory:")
+    backup = SQLite3::Backup.new(dst, "main", src, "main")
+    assert_raise(TypeError) { backup.dup }
+    assert_raise(TypeError) { backup.clone }
+    assert_equal(SQLite3::Backup::DONE, backup.step(-1))
+    backup.finish
+    src.close
+    dst.close
+  end
 end
