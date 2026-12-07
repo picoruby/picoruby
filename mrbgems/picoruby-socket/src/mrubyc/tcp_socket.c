@@ -2,6 +2,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "picoruby.h"
+#include "picoruby/nocopy.h"
 #ifdef PICO_CYW43_ARCH_POLL
 #include "c_task_queue.h"
 #endif
@@ -472,6 +473,8 @@ tcp_socket_init(mrbc_vm *vm, mrbc_class *class_BasicSocket)
 {
   mrbc_class *class_TCPSocket = mrbc_define_class(vm, "TCPSocket", class_BasicSocket);
   mrbc_define_destructor(class_TCPSocket, mrbc_socket_free);
+  /* a copy would share the connection */
+  picorb_define_nocopy(vm, class_TCPSocket);
 
   mrbc_define_method(vm, class_TCPSocket, "new", c_tcp_socket_new);
 #ifdef PICO_CYW43_ARCH_POLL
