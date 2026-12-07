@@ -5,6 +5,7 @@
 #include <stdlib.h>
 
 #include "../../include/vram.h"
+#include "picoruby/nocopy.h"
 
 static void
 mrbc_vram_free(mrb_value *self)
@@ -285,6 +286,8 @@ mrbc_vram_init(struct VM *vm)
 {
   mrbc_class *class_VRAM = mrbc_define_class(0, "VRAM", mrbc_class_object);
   mrbc_define_destructor(class_VRAM, mrbc_vram_free);
+  /* a copy would need a second set of page buffers */
+  picorb_define_nocopy(0, class_VRAM);
 
   mrbc_define_method(0, class_VRAM, "new", c_vram_new);
   mrbc_define_method(0, class_VRAM, "pages", c_vram_pages);
