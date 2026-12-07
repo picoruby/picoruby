@@ -14,6 +14,11 @@ qLfzb/En+lsw+OcsXVZ1uhKxYu0H66YFDLofnV18rQJ5Skx4ZBRW3ynnaj2mInJI\n\
     rsa = MbedTLS::PKey::RSA.new(public_key_pem)
     assert_equal(public_key_pem, rsa.to_pem)
 
+    # mbedtls has no copy of a pk context: no copy (issue #614)
+    assert_raise(TypeError) { rsa.dup }
+    assert_raise(TypeError) { rsa.clone } if rsa.respond_to?(:clone)
+    assert_equal(public_key_pem, rsa.to_pem)
+
     rsa.free
   end
 

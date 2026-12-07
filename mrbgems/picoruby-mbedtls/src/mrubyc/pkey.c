@@ -2,6 +2,7 @@
 #include <string.h>
 #include "mbedtls/platform_util.h"
 #include "mrubyc.h"
+#include "picoruby/nocopy.h"
 
 #include "pkey.h"
 
@@ -317,6 +318,8 @@ gem_mbedtls_pkey_init(mrbc_vm *vm, mrbc_class *module_MbedTLS)
 {
   mrbc_class *module_MbedTLS_PKey = mrbc_define_module_under(vm, module_MbedTLS, "PKey");
   mrbc_class *class_MbedTLS_PKey_PKeyBase = mrbc_define_class_under(vm, module_MbedTLS_PKey, "PKeyBase", mrbc_class_object);
+  /* mbedtls has no copy of a pk context; RSA and EC inherit this */
+  picorb_define_nocopy(vm, class_MbedTLS_PKey_PKeyBase);
   mrbc_define_method(vm, class_MbedTLS_PKey_PKeyBase, "sign", c_mbedtls_pkey_pkeybase_sign);
   mrbc_define_method(vm, class_MbedTLS_PKey_PKeyBase, "verify", c_mbedtls_pkey_pkeybase_verify);
 
