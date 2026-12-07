@@ -15,11 +15,12 @@ MbedTLS_hmac_instance_size()
 int
 MbedTLS_hmac_init(void *data, const char *algorithm, const unsigned char *key, int key_len)
 {
+  hmac_instance_t *instance_data = (hmac_instance_t *)data;
+  /* First: MbedTLS_hmac_free also runs on an instance that failed here */
+  mbedtls_md_init(&instance_data->ctx);
   if (strcmp(algorithm, "sha256") != 0) {
     return HMAC_UNSUPPORTED_HASH;
   }
-  hmac_instance_t *instance_data = (hmac_instance_t *)data;
-  mbedtls_md_init(&instance_data->ctx);
   const mbedtls_md_info_t *md_info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
   int ret;
   ret = mbedtls_md_setup(&instance_data->ctx, md_info, 1); // 1 for HMAC
