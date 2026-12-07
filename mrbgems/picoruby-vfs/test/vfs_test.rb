@@ -270,4 +270,14 @@ class VFSTest < Picotest::Test
     assert_equal("hello", file.read(5))
     file.close
   end
+
+  # Nor an open directory
+  def test_littlefs_dir_cannot_be_copied
+    write_file("/nocopy_dir.txt", "x")
+    dir = Littlefs::Dir.new("/")
+    assert_raise(TypeError) { dir.dup }
+    assert_raise(TypeError) { dir.clone }
+    assert_false(dir.read.nil?)
+    dir.close
+  end
 end
