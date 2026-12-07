@@ -115,6 +115,8 @@ picoruby_init_require(mrbc_vm *vm)
   mrbc_set_const(mrbc_str_to_symid("RUBY_PLATFORM"), &str);
   str = mrbc_string_new_cstr(vm, description);
   mrbc_set_const(mrbc_str_to_symid("RUBY_DESCRIPTION"), &str);
+  str = mrbc_string_new_cstr(vm, picorb_release_date());
+  mrbc_set_const(mrbc_str_to_symid("RUBY_RELEASE_DATE"), &str);
 
   mrbc_class *module_Kernel = mrbc_define_module(vm, "Kernel");
   mrbc_define_method(vm, module_Kernel, "extern", c_extern);
