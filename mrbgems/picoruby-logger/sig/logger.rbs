@@ -59,18 +59,12 @@ class Logger
   def flush_level=: (level_arg_t level_name) -> level_arg_t
   def flush_level: () -> level_t
   def flush: () -> void
-  def debug: (?untyped progname) -> bool
-           | (?untyped progname) { () -> untyped } -> bool
-  def info: (?untyped progname) -> bool
-          | (?untyped progname) { () -> untyped } -> bool
-  def warn: (?untyped progname) -> bool
-          | (?untyped progname) { () -> untyped } -> bool
-  def error: (?untyped progname) -> bool
-           | (?untyped progname) { () -> untyped } -> bool
-  def fatal: (?untyped progname) -> bool
-           | (?untyped progname) { () -> untyped } -> bool
-  def unknown: (?untyped progname) -> bool
-             | (?untyped progname) { () -> untyped } -> bool
+  def debug: (?untyped progname) ?{ () -> untyped } -> bool
+  def info: (?untyped progname) ?{ () -> untyped } -> bool
+  def warn: (?untyped progname) ?{ () -> untyped } -> bool
+  def error: (?untyped progname) ?{ () -> untyped } -> bool
+  def fatal: (?untyped progname) ?{ () -> untyped } -> bool
+  def unknown: (?untyped progname) ?{ () -> untyped } -> bool
   def debug?: () -> bool
   def info?: () -> bool
   def warn?: () -> bool

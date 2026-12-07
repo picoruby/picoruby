@@ -26,27 +26,79 @@ class RotateLogger
     @logger&.trailing_lines = val
   end
 
-  private
-
-  def method_missing(name, *args, &block)
+  # Each rotates first. They are methods, not method_missing: mruby-io's
+  # Kernel#warn, a private method, would take logger.warn
+  def debug(progname = nil, &block)
     rotate
-    case name
-    when :debug
-      @logger.debug(args[0], &block)
-    when :info
-      @logger.info(args[0], &block)
-    when :warn
-      @logger.warn(args[0], &block)
-    when :error
-      @logger.error(args[0], &block)
-    when :fatal
-      @logger.fatal(args[0], &block)
-    when :close
-      @logger.close
-    when :flush
-      @logger.flush
-    end
+    @logger.debug(progname, &block)
   end
+
+  def info(progname = nil, &block)
+    rotate
+    @logger.info(progname, &block)
+  end
+
+  def warn(progname = nil, &block)
+    rotate
+    @logger.warn(progname, &block)
+  end
+
+  def error(progname = nil, &block)
+    rotate
+    @logger.error(progname, &block)
+  end
+
+  def fatal(progname = nil, &block)
+    rotate
+    @logger.fatal(progname, &block)
+  end
+
+  def unknown(progname = nil, &block)
+    rotate
+    @logger.unknown(progname, &block)
+  end
+
+  def add(severity, message = nil, progname = nil, &block)
+    rotate
+    @logger.add(severity, message, progname, &block)
+  end
+
+  def log(severity, message = nil, progname = nil, &block)
+    add(severity, message, progname, &block)
+  end
+
+  # These write nothing, so they do not rotate
+  def debug?
+    @logger.debug?
+  end
+
+  def info?
+    @logger.info?
+  end
+
+  def warn?
+    @logger.warn?
+  end
+
+  def error?
+    @logger.error?
+  end
+
+  def fatal?
+    @logger.fatal?
+  end
+
+  def close
+    rotate
+    @logger.close
+  end
+
+  def flush
+    rotate
+    @logger.flush
+  end
+
+  private
 
   def open
     @logger = Logger.new(new_name)
