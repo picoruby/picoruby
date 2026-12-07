@@ -17,6 +17,14 @@ class SSLSocketTest < Picotest::Test
     assert_true(methods.include?(:verify_mode))
   end
 
+  # The TLS library context has no copy (issue #614)
+  def test_ssl_context_cannot_be_copied
+    ctx = SSLContext.new
+    assert_raise(TypeError) { ctx.dup }
+    assert_raise(TypeError) { ctx.clone } if ctx.respond_to?(:clone)
+    assert_equal(SSLContext::VERIFY_PEER, ctx.verify_mode)
+  end
+
   def test_ssl_socket_methods_exist
     # Ruby-defined methods should be visible
     methods = SSLSocket.instance_methods
