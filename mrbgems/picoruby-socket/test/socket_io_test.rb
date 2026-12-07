@@ -283,6 +283,56 @@ class SocketIOTest < Picotest::Test
     sock.close; server.close
   end
 
+  def test_local_and_remote_address_are_addrinfo
+    server, client, sock = pair(18124)
+    port = server.local_address.ip_port
+    assert_equal(18124, port)
+    assert_equal("127.0.0.1", server.local_address.ip_address)
+    assert_equal(Socket::SOCK_STREAM, server.local_address.socktype)
+    assert_equal(client.local_address.ip_port, sock.remote_address.ip_port)
+    assert_equal(sock.local_address.ip_port, client.remote_address.ip_port)
+    assert_equal("127.0.0.1:18124", client.remote_address.inspect_sockaddr)
+    assert_equal("#<Addrinfo: 127.0.0.1:18124 TCP>", sock.local_address.inspect)
+    sock.close; client.close; server.close
+  end
+
+  def test_local_address_of_a_udp_socket
+    u = UDPSocket.new
+    u.bind("127.0.0.1", 18125)
+    ai = u.local_address
+    assert_equal(["127.0.0.1", 18125], ai.ip_unpack)
+    assert_equal(Socket::SOCK_DGRAM, ai.socktype)
+    u.close
+  end
+
+  def test_remote_address_after_a_connect_by_name
+    server = TCPServer.new("127.0.0.1", 18126)
+    client = TCPSocket.new("localhost", 18126)
+    sock = server.accept
+    assert_equal("127.0.0.1", client.remote_address.ip_address)
+    assert_equal(18126, client.remote_address.ip_port)
+    sock.close; client.close; server.close
+  end
+
+  def test_remote_address_of_a_udp_socket_connected_by_name
+    server = UDPSocket.new
+    server.bind("127.0.0.1", 18127)
+    u = UDPSocket.new
+    u.connect("localhost", 18127)
+    ai = u.remote_address
+    assert_equal(["127.0.0.1", 18127], ai.ip_unpack)
+    assert_equal(Socket::SOCK_DGRAM, ai.socktype)
+    u.close; server.close
+  end
+
+  def test_addresses_of_a_closed_socket
+    server, client, sock = pair(18128)
+    client.close
+    assert_raise(IOError) { client.remote_address }
+    assert_raise(IOError) { client.local_address }
+    sock.close; server.close
+  end
+
   # A peer that reads nothing holds only the task writing to it
   def test_write_to_a_peer_that_does_not_read_waits_on_its_task_only
     server, client, sock = pair(18121)

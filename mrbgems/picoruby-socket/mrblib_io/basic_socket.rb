@@ -16,8 +16,11 @@ class BasicSocket
     ["AF_INET", remote_port, host, host]
   end
 
+  # The peer as getpeername(2) says: an IP address, not the name given to
+  # connect
   def remote_address
-    "#{remote_host}:#{remote_port}"
+    name = BasicSocket.__peername(fileno)
+    __addrinfo(name[0], name[1])
   end
 
   # This end: [address_family, port, hostname, numeric_address]
@@ -27,9 +30,14 @@ class BasicSocket
     ["AF_INET", name[1], host, host]
   end
 
-  # No Addrinfo here
   def local_address
-    nil
+    name = BasicSocket.__sockname(fileno)
+    __addrinfo(name[0], name[1])
+  end
+
+  # A TCP address; UDPSocket gives a UDP one
+  private def __addrinfo(host, port)
+    Addrinfo.tcp(host, port)
   end
 
   def send(data, flags = 0)

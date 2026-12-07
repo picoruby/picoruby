@@ -173,6 +173,8 @@ ctx.verify_mode = SSLContext::VERIFY_NONE  # Disable verification
 - `remote_host` - Get remote hostname
 - `remote_port` - Get remote port
 - `peeraddr` - Get peer address info
+- `remote_address` - The peer as an `Addrinfo`
+- `local_address` - This end as an `Addrinfo` (POSIX; nil on the embedded ports, which do not tell it)
 - `addr` - This end's address info (`["AF_INET", port, host, host]`; a placeholder on the embedded ports)
 - `send(data, flags = 0)` - Send with flags (flags ignored for now)
 - `recv(maxlen, flags = 0)` - Receive with flags (flags ignored for now)
@@ -370,7 +372,7 @@ This implementation aims for compatibility with CRuby's socket library, but with
 - ✅ IO-compatible methods (read, write, gets, puts)
 - ✅ `is_a?(IO)` on POSIX builds of the mruby VM; false on the lwIP ports and on mruby/c (duck typing there)
 - ⚠️ A bare `accept_nonblock` or `read_nonblock` answers nil when nothing is pending (CRuby raises `IO::EAGAINWaitReadable`); `exception: false` answers `:wait_readable` as CRuby does
-- ⚠️ `local_address` is nil (no Addrinfo); `addr` has the address
+- ⚠️ `Addrinfo` covers IP addresses only, as `remote_address`, `local_address`, `Addrinfo.tcp` and `Addrinfo.udp` give them: `Addrinfo.tcp` and `Addrinfo.udp` keep the host as given (no name resolution), and there is no packed sockaddr. Where sockets are IO objects, `remote_address` and `local_address` give the IP address the socket reports; on the embedded ports `remote_address` gives the host as given to connect, and `local_address` is nil
 - ⚠️ A read, a write or an `IO.select` that must wait holds only its task (see BasicSocket), with these limits:
   - Outside a task (the top level of a script), the wait checks the descriptors again every 10 ms.
   - Inside a block that C calls (`each` of a C method, for example), the wait holds the other tasks too.

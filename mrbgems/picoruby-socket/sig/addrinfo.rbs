@@ -1,0 +1,24 @@
+class Addrinfo
+  @address: String
+  @port: Integer
+  @socktype: Integer
+  @protocol: Integer
+
+  def self.tcp: (String host, Integer | String port) -> Addrinfo
+  def self.udp: (String host, Integer | String port) -> Addrinfo
+
+  def initialize: (String address, Integer | String port, Integer socktype, Integer protocol) -> void
+  attr_reader socktype: Integer
+  attr_reader protocol: Integer
+  def afamily: () -> Integer
+  def pfamily: () -> Integer
+  def ip?: () -> bool
+  def ipv4?: () -> bool
+  def ipv6?: () -> bool
+  def unix?: () -> bool
+  def ip_address: () -> String
+  def ip_port: () -> Integer
+  def ip_unpack: () -> [String, Integer]
+  def inspect_sockaddr: () -> String
+  def inspect: () -> String
+end
