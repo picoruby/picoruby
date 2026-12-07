@@ -227,6 +227,7 @@ mrb_fsync(mrb_state *mrb, mrb_value self)
 static void
 mrb_vfs_methods_free(mrb_state *mrb, void *ptr)
 {
+  mrb_free(mrb, ptr);
 }
 
 struct mrb_data_type mrb_vfs_methods_type = {
@@ -251,8 +252,10 @@ mrb_s_vfs_methods(mrb_state *mrb, mrb_value klass)
   };
   prb_vfs_methods *mm = (prb_vfs_methods *)mrb_malloc(mrb, sizeof(prb_vfs_methods));
   memcpy(mm, &m, sizeof(prb_vfs_methods));
+  struct RClass *class_LFS_VFSMethods = mrb_class_get_under_id(
+    mrb, mrb_class_ptr(klass), MRB_SYM(VFSMethods));
   mrb_value methods = mrb_obj_value(
-    Data_Wrap_Struct(mrb, mrb_class(mrb, klass), &mrb_vfs_methods_type, mm));
+    Data_Wrap_Struct(mrb, class_LFS_VFSMethods, &mrb_vfs_methods_type, mm));
   return methods;
 }
 

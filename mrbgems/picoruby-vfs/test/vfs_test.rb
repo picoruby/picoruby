@@ -234,4 +234,28 @@ class VFSTest < Picotest::Test
   def test_mountpoint_must_be_absolute
     assert_raise(ArgumentError) { VFS.mount(Littlefs.new(:flash, label: "REL"), "rel") }
   end
+
+  # --- the littlefs driver ---
+
+  def test_littlefs_vfs_methods_class
+    assert_equal(Littlefs::VFSMethods, Littlefs.vfs_methods.class)
+  end
+
+  # 1000 tables of 11 pointers: 88 KB on a 64-bit host if none is released
+  def test_littlefs_vfs_methods_releases_its_table
+    require "picorubyvm"
+    used = []
+    round = 0
+    while round < 2
+      i = 0
+      while i < 1000
+        Littlefs.vfs_methods
+        i += 1
+      end
+      GC.start
+      used << PicoRubyVM.memory_statistics[:used]
+      round += 1
+    end
+    assert_in_delta(0, used[1] - used[0], 20_000)
+  end
 end
