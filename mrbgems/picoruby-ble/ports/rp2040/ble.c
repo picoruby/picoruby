@@ -136,6 +136,12 @@ heartbeat_handler(struct btstack_timer_source *ts)
   }
 }
 
+void
+BLE_final(void)
+{
+  /* nothing to let go: the next BLE_init sets the stack up again */
+}
+
 int
 BLE_init(const uint8_t *profile_data, int ble_role)
 {
