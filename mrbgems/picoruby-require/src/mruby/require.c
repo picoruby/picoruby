@@ -96,6 +96,7 @@ mrb_picoruby_require_gem_init(mrb_state* mrb)
   mrb_define_global_const(mrb, "PICORUBY_VERSION", mrb_str_new_static(mrb, picorb_version(), strlen(picorb_version())));
   mrb_define_global_const(mrb, "RUBY_PLATFORM", mrb_str_new_cstr(mrb, platform));
   mrb_define_global_const(mrb, "RUBY_DESCRIPTION", mrb_str_new_cstr(mrb, description));
+  mrb_define_global_const(mrb, "RUBY_RELEASE_DATE", mrb_str_new_static(mrb, picorb_release_date(), strlen(picorb_release_date())));
 
   struct RClass *module_Kernel = mrb_define_module_id(mrb, MRB_SYM(Kernel));
 
