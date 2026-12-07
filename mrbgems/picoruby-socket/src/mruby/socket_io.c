@@ -429,20 +429,33 @@ read_without_waiting(int fd, char *buf, size_t len)
   return r;
 }
 
+/* A write that does not wait. A socket takes MSG_DONTWAIT, which touches
+ * only this call; another descriptor, and every socket on macOS, gets
+ * O_NONBLOCK around the call. macOS does not honor MSG_DONTWAIT in send(2)
+ * on a stream socket, which waits for room in the send buffer all the
+ * same. -1 with EAGAIN when there is no room. */
 static ssize_t
 write_without_waiting(int fd, const char *buf, size_t len)
 {
-  ssize_t r = send(fd, buf, len, MSG_DONTWAIT);
-  if (r < 0 && errno == ENOTSOCK) {
-    int flags = fcntl(fd, F_GETFL, 0);
-    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
-      return -1;
-    }
-    r = write(fd, buf, len);
-    int saved_errno = errno;
-    fcntl(fd, F_SETFL, flags);
-    errno = saved_errno;
+#ifndef __APPLE__
+  ssize_t sent = send(fd, buf, len, MSG_DONTWAIT);
+  if (0 <= sent || errno != ENOTSOCK) {
+    return sent;
   }
+#endif
+  int flags = fcntl(fd, F_GETFL, 0);
+  if (flags < 0) {
+    return -1;
+  }
+  if (!(flags & O_NONBLOCK) && fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+    return -1;
+  }
+  ssize_t r = write(fd, buf, len);
+  int saved_errno = errno;
+  if (!(flags & O_NONBLOCK)) {
+    fcntl(fd, F_SETFL, flags);
+  }
+  errno = saved_errno;
   return r;
 }
 
