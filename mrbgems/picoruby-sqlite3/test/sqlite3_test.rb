@@ -793,4 +793,15 @@ class Sqlite3Test < Picotest::Test
     assert_equal([[1]], db.execute("SELECT 1;"))
     db.close
   end
+
+  # A copy would share the prepared statement (issue #614)
+  def test_statement_cannot_be_copied
+    db = SQLite3::Database.new(":memory:")
+    stmt = db.prepare("SELECT 1 AS one;")
+    assert_raise(TypeError) { stmt.dup }
+    assert_raise(TypeError) { stmt.clone }
+    assert_equal(["one"], stmt.columns)
+    stmt.close
+    db.close
+  end
 end
