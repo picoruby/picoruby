@@ -3,6 +3,7 @@
 #include "mruby/data.h"
 #include "mruby/class.h"
 #include "mruby/string.h"
+#include "picoruby/nocopy.h"
 #include "cmac.h"
 
 static void
@@ -79,6 +80,8 @@ gem_mbedtls_cmac_init(mrb_state *mrb, struct RClass *module_MbedTLS)
   struct RClass *class_MbedTLS_CMAC = mrb_define_class_under_id(mrb, module_MbedTLS, MRB_SYM(CMAC), mrb->object_class);
 
   MRB_SET_INSTANCE_TT(class_MbedTLS_CMAC, MRB_TT_CDATA);
+  /* mbedtls has no clone of a cipher context */
+  picorb_define_nocopy(mrb, class_MbedTLS_CMAC);
 
   mrb_define_class_method_id(mrb, class_MbedTLS_CMAC, MRB_SYM(_init_aes),  mrb__init_aes, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MbedTLS_CMAC, MRB_SYM(update),     mrb_update, MRB_ARGS_REQ(1));
