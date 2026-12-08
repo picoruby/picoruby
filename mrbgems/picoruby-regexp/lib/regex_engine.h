@@ -73,12 +73,6 @@ bool regex_exec(const uint32_t *prog, const uint8_t *s, size_t len,
                    size_t start, int32_t *out, bool first_only, bool bytes,
                    uint32_t *scratch);
 
-/* regex_exec, which with anchored tries a match at start only, as a
- * pattern that begins with \A or \G does. */
-bool regex_exec_at(const uint32_t *prog, const uint8_t *s, size_t len,
-                   size_t start, int32_t *out, bool first_only, bool bytes,
-                   bool anchored, uint32_t *scratch);
-
 /* Why the last regex_exec of prog on scratch found no match, when it
  * could not give the right answer: a recursive subexpression call that
  * the input nests deeper than the program unrolls it, or a

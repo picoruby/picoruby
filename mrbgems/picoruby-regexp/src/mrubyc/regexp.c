@@ -869,39 +869,6 @@ c_regexp_bmatch(mrbc_vm *vm, mrbc_value v[], int argc)
   SET_RETURN(md);
 }
 
-/* Regexp#__smatch(str, byte_pos, anchored, fixed_anchor) -> MatchData or
- * nil, for StringScanner (picoruby-strscan); see src/mruby/regexp.c */
-static void
-c_regexp_smatch(mrbc_vm *vm, mrbc_value v[], int argc)
-{
-  if (argc < 4 || v[1].tt != MRBC_TT_STRING || v[2].tt != MRBC_TT_INTEGER) {
-    mrbc_raise(vm, MRBC_CLASS(TypeError), "__smatch wants a String and an Integer");
-    return;
-  }
-  picorb_regexp *re = get_regexp(&v[0]);
-  size_t len = (size_t)mrbc_string_size(&v[1]);
-  mrbc_int_t bpos = v[2].i;
-  if (bpos < 0 || (size_t)bpos > len) { SET_NIL_RETURN(); return; }
-  int by = regexp_bytes_p(vm, re, &v[1]);
-  if (by < 0) return;
-  int anchored = v[3].tt != MRBC_TT_NIL && v[3].tt != MRBC_TT_FALSE;
-  int fixed = v[4].tt != MRBC_TT_NIL && v[4].tt != MRBC_TT_FALSE;
-  size_t off = fixed ? 0 : (size_t)bpos;
-  int32_t caps[PICORB_RX_MAX_NSAVE];
-  const uint8_t *s = (const uint8_t *)mrbc_string_cstr(&v[1]);
-  if (!regex_exec_at(re->prog, s + off, len - off, (size_t)bpos - off, caps, false, by != 0, anchored != 0, re->scratch)) {
-    regexp_exec_failed(vm, re);
-    SET_NIL_RETURN();
-    return;
-  }
-  int nsave = (int)re->prog[1];
-  for (int i = 0; i < nsave; i++) {
-    if (caps[i] >= 0) caps[i] += (int32_t)off;
-  }
-  mrbc_value md = match_data_new(vm, &v[0], &v[1], caps, nsave, by);
-  SET_RETURN(md);
-}
-
 /* Regexp#__bytes? -> the pattern was compiled by byte (n) */
 static void
 c_regexp_bytes_p(mrbc_vm *vm, mrbc_value v[], int argc)
@@ -1446,7 +1413,6 @@ mrbc_regexp_init(mrbc_vm *vm)
   mrbc_define_method(vm, class_Regexp, "escape", c_regexp_escape);
   mrbc_define_method(vm, class_Regexp, "quote", c_regexp_escape);
   mrbc_define_method(vm, class_Regexp, "__bmatch", c_regexp_bmatch);
-  mrbc_define_method(vm, class_Regexp, "__smatch", c_regexp_smatch);
   mrbc_define_method(vm, class_Regexp, "__bytes?", c_regexp_bytes_p);
   mrbc_define_method(vm, class_MatchData, "__bytes?", c_match_data_bytes_p);
   mrbc_define_method(vm, string_class, "__binary?", c_string_binary_p);
