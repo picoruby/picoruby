@@ -1,4 +1,10 @@
 module URI
+  class Error < StandardError
+  end
+
+  class InvalidURIError < Error
+  end
+
   class Generic
     attr_reader scheme: String?
     attr_reader host: String?
@@ -32,7 +38,12 @@ module URI
   HEX_UPPER: String
 
   def self.parse: (String uri_string) -> Generic
-  def self.parse_port: (String port_str) -> Integer?
+  def self.parse_port: (String port_str) -> (Integer | false | nil)
   def self.encode_www_form_component: (untyped str) -> String
   def self.encode_www_form: (Hash[untyped, untyped] | Array[Array[untyped]] params) -> String
+  def self.decode_www_form_component: (untyped str, ?untyped enc) -> String
+  def self.decode_www_form: (String str, ?untyped enc, ?separator: String) -> Array[[String, String]]
+  def self.__paragraph_end: (Array[Integer] bytes, Integer pos, Integer size) -> [Integer, Integer]
+  def self.__decode_form: (String str, bool strict) -> String?
+  def self.__hex_value: (Integer b) -> Integer?
 end

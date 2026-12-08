@@ -8,6 +8,13 @@
 # "+".
 # ============================================================================
 module URI
+  # As CRuby's: URI.parse raises InvalidURIError
+  class Error < StandardError
+  end
+
+  class InvalidURIError < Error
+  end
+
   # A URI reference, as CRuby's URI::Generic: an absolute URI, or a
   # relative reference ("/search?q=ruby", "page.html", "//host/x") with no
   # scheme. A part that is not there is nil; the path is "" then.
@@ -76,10 +83,10 @@ module URI
   URIClass = HTTP
 
   # Parse a URI reference: an http or https URI, or a relative reference.
-  # Another scheme raises ArgumentError.
+  # Another scheme raises InvalidURIError.
   def self.parse(uri_string)
     unless uri_string
-      raise ArgumentError, "URI string cannot be nil"
+      raise InvalidURIError, "bad URI (is not URI?): nil"
     end
     rest = uri_string
 
@@ -108,11 +115,11 @@ module URI
     if colon_idx && (slash_idx.nil? || colon_idx < slash_idx)
       scheme = rest.byteslice(0, colon_idx).to_s.downcase
       if scheme != 'http' && scheme != 'https'
-        raise ArgumentError, "URI scheme must be http or https"
+        raise InvalidURIError, "URI scheme must be http or https"
       end
       rest = rest.byteslice((colon_idx + 1)..-1).to_s
       unless rest.start_with?('//')
-        raise ArgumentError, "URI must have a host after #{scheme}:"
+        raise InvalidURIError, "URI must have a host after #{scheme}:"
       end
     end
 
@@ -133,6 +140,9 @@ module URI
       if colon_idx
         host = host_port.byteslice(0, colon_idx).to_s
         port = parse_port(host_port.byteslice((colon_idx + 1)..-1).to_s)
+        if port == false
+          raise InvalidURIError, "bad URI (is not URI?): #{uri_string.inspect}"
+        end
       else
         host = host_port
       end
@@ -149,7 +159,7 @@ module URI
   end
 
   # The port after the colon of the authority; nil when it is empty (the
-  # default port of the scheme)
+  # default port of the scheme), false when it is not a number
   def self.parse_port(port_str)
     return nil if port_str.empty?
     port = 0
@@ -161,7 +171,7 @@ module URI
       if 48 <= b && b <= 57
         port = port * 10 + (b - 48)
       else
-        raise ArgumentError, "URI port must be numeric"
+        return false
       end
       i += 1
     end
@@ -259,5 +269,141 @@ module URI
       end
     end
     pairs.join('&')
+  end
+
+  # Decode one form component as CRuby does: "+" is a space and %XX a
+  # byte. A "%" not followed by two hex digits raises ArgumentError.
+  def self.decode_www_form_component(str, enc = nil)
+    s = str.to_s
+    decoded = __decode_form(s, true)
+    unless decoded
+      raise ArgumentError, "invalid %-encoding (#{s})"
+    end
+    decoded
+  end
+
+  # Decode form data into an Array of [key, value] pairs, as CRuby does: a
+  # pair with no "=" has "" as its value, and a "%" not followed by two hex
+  # digits is kept as it is. The input must be ASCII. An empty separator
+  # ends a pair at a blank line, as CRuby's paragraph mode does.
+  def self.decode_www_form(str, enc = nil, separator: '&')
+    pairs = [] #: Array[[String, String]]
+    return pairs if str.empty?
+    bytes = str.bytes
+    size = bytes.size
+    i = 0
+    while i < size
+      if 127 < bytes[i]
+        raise ArgumentError, "the input of URI.decode_www_form must be ASCII only string"
+      end
+      i += 1
+    end
+    sep_size = separator.size
+    pos = 0
+    while pos < size
+      if sep_size == 0
+        field_end = __paragraph_end(bytes, pos, size)
+        field = str.byteslice(pos, field_end[0] - pos).to_s
+        pos = field_end[1]
+      else
+        sep_idx = str.index(separator, pos)
+        if sep_idx
+          field = str.byteslice(pos, sep_idx - pos).to_s
+          pos = sep_idx + sep_size
+        else
+          field = str.byteslice(pos, size - pos).to_s
+          pos = size
+        end
+      end
+      eq_idx = field.index('=')
+      if eq_idx
+        key = field.byteslice(0, eq_idx).to_s
+        value = field.byteslice((eq_idx + 1)..-1).to_s
+      else
+        key = field
+        value = ''
+      end
+      pairs << [__decode_form(key, false).to_s, __decode_form(value, false).to_s]
+    end
+    pairs
+  end
+
+  # The paragraph from pos: [the end of its text, the start of the next].
+  # It ends at a newline followed by another ("\r\n" counts as one), and
+  # takes the newlines after it; its text leaves out its own newlines.
+  def self.__paragraph_end(bytes, pos, size)
+    i = pos
+    stop = size
+    while i < size
+      if bytes[i] == 10
+        j = i + 1
+        j += 1 if j + 1 < size && bytes[j] == 13 && bytes[j + 1] == 10
+        if j < size && bytes[j] == 10
+          stop = j + 1
+          while stop < size
+            if bytes[stop] == 10
+              stop += 1
+            elsif stop + 1 < size && bytes[stop] == 13 && bytes[stop + 1] == 10
+              stop += 2
+            else
+              break
+            end
+          end
+          break
+        end
+      end
+      i += 1
+    end
+    text_end = stop
+    while pos < text_end && bytes[text_end - 1] == 10
+      text_end -= 1
+      text_end -= 1 if pos < text_end && bytes[text_end - 1] == 13
+    end
+    [text_end, stop]
+  end
+
+  # "+" to a space and %XX to its byte. A bad "%" gives nil when strict,
+  # else stays as it is. The result is text where the VM has encodings, as
+  # CRuby's is: a byte from 0x80 on, from Integer#chr, makes it binary.
+  def self.__decode_form(str, strict)
+    result = ''
+    bytes = str.bytes
+    size = bytes.size
+    i = 0
+    while i < size
+      b = bytes[i]
+      if b == 43
+        result << ' '
+      elsif b == 37
+        hi = i + 1 < size ? __hex_value(bytes[i + 1]) : nil
+        lo = i + 2 < size ? __hex_value(bytes[i + 2]) : nil
+        if hi && lo
+          result << (hi * 16 + lo).chr
+          i += 2
+        elsif strict
+          return nil
+        else
+          result << '%'
+        end
+      else
+        result << b.chr
+      end
+      i += 1
+    end
+    result.force_encoding("UTF-8") if result.respond_to?(:force_encoding)
+    result
+  end
+
+  # The value of a hex digit byte, or nil
+  def self.__hex_value(b)
+    if 48 <= b && b <= 57
+      b - 48
+    elsif 65 <= b && b <= 70
+      b - 55
+    elsif 97 <= b && b <= 102
+      b - 87
+    else
+      nil
+    end
   end
 end

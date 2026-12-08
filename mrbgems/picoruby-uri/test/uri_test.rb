@@ -42,13 +42,23 @@ class URITest < Picotest::Test
   end
 
   def test_parse_rejects_nil_and_unknown_scheme
-    assert_raise(ArgumentError) { URI.parse(nil) }
-    assert_raise(ArgumentError) { URI.parse("ftp://example.com") }
+    assert_raise(URI::InvalidURIError) { URI.parse(nil) }
+    assert_raise(URI::InvalidURIError) { URI.parse("ftp://example.com") }
   end
 
   def test_parse_rejects_non_numeric_port
-    assert_raise(ArgumentError) { URI.parse("http://example.com:8x0/") }
-    assert_raise(ArgumentError) { URI.parse("https://example.com:abc/") }
+    assert_raise(URI::InvalidURIError) { URI.parse("http://example.com:8x0/") }
+    assert_raise(URI::InvalidURIError) { URI.parse("https://example.com:abc/") }
+  end
+
+  def test_invalid_uri_error_is_a_uri_error
+    assert_true(URI::InvalidURIError.new.is_a?(URI::Error))
+    assert_true(URI::Error.new.is_a?(StandardError))
+    assert_false(URI::Error.new.is_a?(ArgumentError))
+  end
+
+  def test_parse_error_message
+    assert_raise(URI::InvalidURIError, 'bad URI (is not URI?): "http://example.com:8x0/"') { URI.parse("http://example.com:8x0/") }
   end
 
   def test_parse_empty_port_uses_default
@@ -73,7 +83,7 @@ class URITest < Picotest::Test
   end
 
   def test_parse_rejects_http_without_host
-    assert_raise(ArgumentError) { URI.parse("http:foo") }
+    assert_raise(URI::InvalidURIError) { URI.parse("http:foo") }
   end
 
   # ---- relative references (the request target of an HTTP request) ----
@@ -174,5 +184,77 @@ class URITest < Picotest::Test
 
   def test_encode_www_form_empty
     assert_equal("", URI.encode_www_form({}))
+  end
+
+  # ---- decode_www_form_component / decode_www_form ----
+  # The expected values are CRuby's
+
+  def test_decode_component
+    assert_equal("a b c", URI.decode_www_form_component("a+b%20c"))
+    assert_equal("A+", URI.decode_www_form_component("%41%2b"))
+    assert_equal("あ", URI.decode_www_form_component("%E3%81%82"))
+    assert_equal("", URI.decode_www_form_component(""))
+  end
+
+  def test_decode_component_rejects_a_bad_percent
+    assert_raise(ArgumentError) { URI.decode_www_form_component("100%") }
+    assert_raise(ArgumentError) { URI.decode_www_form_component("%zz") }
+    assert_raise(ArgumentError, "invalid %-encoding (%4)") { URI.decode_www_form_component("%4") }
+  end
+
+  def test_decode_component_round_trip
+    str = "a b&c=d/~あ"
+    assert_equal(str, URI.decode_www_form_component(URI.encode_www_form_component(str)))
+  end
+
+  def test_decode_www_form
+    assert_equal([], URI.decode_www_form(""))
+    assert_equal([["a", "1"], ["b", ""], ["c", ""], ["", "d"], ["", ""], ["e", "f=g"]],
+                 URI.decode_www_form("a=1&b&c=&=d&&e=f=g"))
+    assert_equal([["a b", "c d"], ["k", "あ"]], URI.decode_www_form("a+b=c%20d&k=%E3%81%82"))
+  end
+
+  def test_decode_www_form_ends
+    assert_equal([["a", "1"]], URI.decode_www_form("a=1&"))
+    assert_equal([["", ""], ["a", "1"]], URI.decode_www_form("&a=1"))
+  end
+
+  def test_decode_www_form_keeps_a_bad_percent
+    assert_equal([["a", "%zz"]], URI.decode_www_form("a=%zz"))
+  end
+
+  def test_decode_www_form_separator
+    assert_equal([["a", "1"], ["b", "2"]], URI.decode_www_form("a=1;b=2", separator: ";"))
+  end
+
+  def test_decode_www_form_rejects_non_ascii
+    assert_raise(ArgumentError, "the input of URI.decode_www_form must be ASCII only string") { URI.decode_www_form("a=あ") }
+  end
+
+  def test_decode_www_form_round_trip
+    pairs = [["q", "hello world"], ["page", "2"], ["k", "あ&="]]
+    assert_equal(pairs, URI.decode_www_form(URI.encode_www_form(pairs)))
+  end
+
+  # == compares the bytes only, so a binary string needs the size to show
+  def test_decode_gives_text
+    assert_equal(2, URI.decode_www_form_component("%E3%81%82x").size)
+    assert_equal("あ", URI.decode_www_form_component("%E3%81%82x")[0])
+    assert_equal(3, URI.decode_www_form_component("あ+い").size)
+    pairs = URI.decode_www_form("k=%E3%81%82x")
+    assert_equal(2, pairs[0][1].size)
+  end
+
+  def test_decode_www_form_empty_separator
+    # CRuby's paragraph mode: a field ends at a blank line
+    assert_equal([["a", "1"]], URI.decode_www_form("a=1", separator: ""))
+    assert_equal([["a", "1&b=2"]], URI.decode_www_form("a=1&b=2", separator: ""))
+    assert_equal([["a", "1\nb=2"]], URI.decode_www_form("a=1\nb=2", separator: ""))
+    assert_equal([["a", "1"], ["b", "2"], ["c", "3"]], URI.decode_www_form("a=1\n\n\n\nb=2\n\nc=3", separator: ""))
+    assert_equal([["a", "1"], ["b", "2"]], URI.decode_www_form("a=1\r\n\r\nb=2", separator: ""))
+    assert_equal([["", ""], ["a", "1"]], URI.decode_www_form("\n\na=1", separator: ""))
+    assert_equal([["a", "1"]], URI.decode_www_form("a=1\n\n", separator: ""))
+    assert_equal([["", ""]], URI.decode_www_form("\n", separator: ""))
+    assert_equal([["x", ""]], URI.decode_www_form("x\n\n", separator: ""))
   end
 end
