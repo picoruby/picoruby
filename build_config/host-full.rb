@@ -75,6 +75,4 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-sqlite3"
   # CRuby's Digest (MD5, SHA1, SHA2) over picoruby-mbedtls
   conf.gem core: "picoruby-digest"
-  # CRuby's StringScanner over picoruby-regexp
-  conf.gem core: "picoruby-strscan"
 end
