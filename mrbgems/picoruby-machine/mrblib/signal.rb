@@ -17,6 +17,10 @@ module Signal
     "CONT" => 18,
     "TSTP" => 20,
   }
+  # What the task of a caught SIGINT runs. Made here, not in trap: a task
+  # needs a Proc of Ruby code, and picoruby-aot compiles the blocks of a
+  # method to C.
+  SIGINT_RUNNER = RUBY_ENGINE == "mruby" ? Proc.new { Signal.__run_sigint } : nil
 
   def self.trap(signal, command = nil, &block)
     # @type var signal: Signal::signal_t
@@ -26,19 +30,31 @@ module Signal
     handler = command || block
     HANDLERS[num] = handler
     # A POSIX process with no SIGINT handler of its own (the picoruby
-    # command) catches the signal for a Proc; see __dispatch_pending. On the
+    # command) catches the signal for a Proc, and runs it in a task of its
+    # own as soon as the running one is switched out. On the
     # mruby VM the method always exists and answers false where nothing is
     # caught (r2p2). mruby/c catches nothing, and its Machine has no C
     # methods before `require "machine"`, so it is not asked there.
     if num == 2 && RUBY_ENGINE == "mruby"
-      Machine.__trap_sigint(handler.is_a?(Proc))
+      Machine.__trap_sigint(handler.is_a?(Proc), SIGINT_RUNNER)
     end
     old_handler
   end
 
+  # The task of a caught SIGINT. What the handler raises (exit's SystemExit
+  # too) belongs to the program, as in CRuby, where the handler runs in the
+  # main thread: it is raised where the main task is.
+  def self.__run_sigint
+    self.raise(:INT)
+  rescue Exception => e
+    # nil from a main task that has ended
+    Kernel.raise e unless Task.get("main")&.raise(e)
+  end
+
   # Run the handler of a SIGINT the process caught since the last call, as
   # CRuby would have when it arrived. A waiting loop calls this between
-  # waits, where running Ruby code is safe.
+  # waits, where running Ruby code is safe, for a wait that does not let
+  # other tasks run.
   def self.__dispatch_pending
     # RUBY_ENGINE, not respond_to?: see trap
     if RUBY_ENGINE == "mruby" && Machine.__sigint_pending?

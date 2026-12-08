@@ -5,6 +5,11 @@
 #include "mruby/presym.h"
 #include "mruby/array.h"
 #include "mruby/numeric.h"
+#include "mruby/proc.h"
+#include "mruby/variable.h"
+#if defined(PICORB_PLATFORM_POSIX)
+#include "task.h"
+#endif
 #include "../../include/machine.h"
 #include "../../include/hal.h"
 #include "../../../picoruby-io-console/include/io-console.h"
@@ -493,9 +498,10 @@ mrb_s__reboot(mrb_state *mrb, mrb_value self)
 #if defined(PICORB_PLATFORM_POSIX)
 /* SIGINT for a Ruby trap, on a POSIX process with no handler of its own
  * (the picoruby command; r2p2 has its shell's). The OS handler only notes
- * the signal; Signal.__dispatch_pending runs the Ruby handler later, at a
- * point its caller chose. A second SIGINT before the first was taken does
- * what an untrapped one does. */
+ * the signal. The scheduler service below then starts a task that runs the
+ * Ruby handler, unless a waiting loop took the signal first
+ * (Signal.__dispatch_pending). A second SIGINT before the first was taken
+ * does what an untrapped one does. */
 static volatile sig_atomic_t sigint_pending = 0;
 static bool sigint_trapped = false;
 
@@ -510,12 +516,35 @@ on_sigint(int signum)
   sigint_pending = 1;
 }
 
-/* Machine.__trap_sigint(on): catch SIGINT for a Ruby handler, or stop */
+/* Runs between two tasks, where no Ruby code may run: a pending SIGINT gets
+ * a task of its own, ahead of the others. There is no task while no signal
+ * is pending, since one that waits would keep the program from ending. */
+static void
+sigint_service(mrb_state *mrb, void *ud)
+{
+  (void)ud;
+  if (!sigint_pending) return;
+  mrb_value runner = mrb_iv_get(mrb, mrb_obj_value(mrb_module_get_id(mrb, MRB_SYM(Machine))),
+                                MRB_SYM(__sigint_runner));
+  if (!mrb_proc_p(runner)) return;
+  sigint_pending = 0;
+  int ai = mrb_gc_arena_save(mrb);
+  mrb_create_task(mrb, mrb_proc_ptr(runner), mrb_str_new_lit(mrb, "SIGINT"),
+                  mrb_fixnum_value(0), mrb_nil_value());
+  mrb_gc_arena_restore(mrb, ai);
+}
+
+/* Machine.__trap_sigint(on, runner = nil): catch SIGINT for a Ruby handler,
+ * or stop. runner is the Proc a task runs for each SIGINT, of Ruby code. */
 static mrb_value
 mrb_s__trap_sigint(mrb_state *mrb, mrb_value self)
 {
   mrb_bool on;
-  mrb_get_args(mrb, "b", &on);
+  mrb_value runner = mrb_nil_value();
+  mrb_get_args(mrb, "b|o", &on, &runner);
+  if (mrb_proc_p(runner) && !MRB_PROC_CFUNC_P(mrb_proc_ptr(runner))) {
+    mrb_iv_set(mrb, self, MRB_SYM(__sigint_runner), runner);
+  }
   if (on && !sigint_trapped) {
     struct sigaction current;
     if (sigaction(SIGINT, NULL, &current) != 0 || current.sa_handler != SIG_DFL) {
@@ -524,13 +553,16 @@ mrb_s__trap_sigint(mrb_state *mrb, mrb_value self)
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = on_sigint;
+    sa.sa_flags = SA_RESTART;     /* a read in progress goes on */
     sigemptyset(&sa.sa_mask);
+    picorb_scheduler_service_add(mrb, sigint_service, NULL);
+    sigint_pending = 0;
     sigaction(SIGINT, &sa, NULL);
     sigint_trapped = true;
-    sigint_pending = 0;
   }
   else if (!on && sigint_trapped) {
     signal(SIGINT, SIG_DFL);
+    picorb_scheduler_service_remove(mrb, sigint_service, NULL);
     sigint_trapped = false;
     sigint_pending = 0;
   }
@@ -553,7 +585,8 @@ static mrb_value
 mrb_s__trap_sigint(mrb_state *mrb, mrb_value self)
 {
   mrb_bool on;
-  mrb_get_args(mrb, "b", &on);
+  mrb_value runner;
+  mrb_get_args(mrb, "b|o", &on, &runner);
   return mrb_false_value();
 }
 
@@ -617,11 +650,19 @@ mrb_picoruby_machine_gem_init(mrb_state* mrb)
   mrb_define_class_method_id(mrb, module_Machine, MRB_SYM(_stdin_gets), mrb_io_gets, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, module_Machine, MRB_SYM(_stdin_getc), mrb_io_getc, MRB_ARGS_NONE());
 #endif
-  mrb_define_class_method_id(mrb, module_Machine, MRB_SYM(__trap_sigint), mrb_s__trap_sigint, MRB_ARGS_REQ(1));
+  mrb_define_class_method_id(mrb, module_Machine, MRB_SYM(__trap_sigint), mrb_s__trap_sigint, MRB_ARGS_ARG(1, 1));
   mrb_define_class_method_id(mrb, module_Machine, MRB_SYM_Q(__sigint_pending), mrb_s__sigint_pending_p, MRB_ARGS_NONE());
 }
 
 void
 mrb_picoruby_machine_gem_final(mrb_state* mrb)
 {
+#if defined(PICORB_PLATFORM_POSIX)
+  if (sigint_trapped) {
+    signal(SIGINT, SIG_DFL);
+    picorb_scheduler_service_remove(mrb, sigint_service, NULL);
+    sigint_trapped = false;
+    sigint_pending = 0;
+  }
+#endif
 }
