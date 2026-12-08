@@ -101,7 +101,6 @@ create_proc_from_string(mrb_state *mrb, const char *s, mrb_int len, mrb_value bi
   mrb_vm_ci_target_class_set(mrb->c->ci, target_class);
   /* mrb_codedump_all(mrb, proc); */
 
-//  mrc_irep_free(cc, irep);
   mrc_ccontext_free(cc);
 
   return proc;
