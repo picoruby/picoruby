@@ -29,10 +29,15 @@ ref.relative?   # => true
 URI.encode_www_form_component("hello world") # => "hello+world"
 URI.encode_www_form(page: 2, q: "hello world")
 # => "page=2&q=hello+world"
+
+URI.decode_www_form_component("hello+world%21") # => "hello world!"
+URI.decode_www_form("page=2&q=hello+world")
+# => [["page", "2"], ["q", "hello world"]]
 ```
 
 - `URI.parse` takes an `http` or `https` URI, or a relative reference.
-  Another scheme raises `ArgumentError`.
+  Another scheme, or a port that is not a number, raises
+  `URI::InvalidURIError`, a subclass of `URI::Error` as in CRuby.
 - The classes are the ones of CRuby:
   - `URI::HTTP` for `http`, with `request_uri`.
   - `URI::HTTPS` for `https`, a subclass of `URI::HTTP`.
@@ -47,3 +52,10 @@ URI.encode_www_form(page: 2, q: "hello world")
 - `encode_www_form` accepts a Hash or an Array of `[key, value]` pairs. Array
   values are expanded as repeated keys, and a `nil` value is emitted without
   an equals sign, matching CRuby.
+- `decode_www_form_component` is the inverse of `encode_www_form_component`:
+  `+` is a space and `%XX` a byte. A `%` not followed by two hex digits
+  raises `ArgumentError`, as in CRuby. The encoding argument is accepted and
+  ignored.
+- `decode_www_form` gives an Array of `[key, value]` pairs, as CRuby does: a
+  pair with no `=` has `""` as its value, a bad `%` is kept as it is, and
+  `separator:` is `"&"` by default. The input must be ASCII.
