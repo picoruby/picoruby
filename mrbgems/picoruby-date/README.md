@@ -40,6 +40,37 @@ As CRuby's (date 3.x):
 
 `Date::Infinity` is not supported.
 
+## Parsing
+
+`Date._parse` reads a day of the week, a date and a time with a zone, each
+of them optional, and answers the Hash CRuby's does. The dates are:
+
+- `2024-01-15`, `2024-1-5`, `2024/1/5`, `20240115`
+- `15 Jan 2024`, `15-Jan-2024`, `15th January, 2024`, `Jan 15, 2024`, in any
+  case; `15 Jan`, `Jan 15` (this year) and `January 2024`
+- `2024-W03-1`, `2024-W03` and `2024-015` (the day of the year), without a
+  time
+
+The times are `10:20`, `10:20:30`, `10:20:30.5`, `10:20 PM` and `10pm`, after
+the date (a space or `T` between them), before it, or within it as asctime
+and date(1) write it (`Sun Jan 14 10:20:30 JST 2024`). `20240115T102030Z` and
+`20240115102030` are read too. The zones are `Z`, `+09`, `+0900`, `+09:00`,
+`GMT+9`, a military letter and the usual abbreviations (`JST`, `EST`, `CEST`
+and others). As in CRuby, an unknown name has no offset; names such as `Eastern Standard Time` are not known.
+
+This is not the whole of CRuby's heuristic parser. For any other string, such
+as `2024-Jan-15`, `15Jan2024`, `24-01-15`, `15.1.2024`, `H31.04.30` or one
+with other words in it, `_parse` answers `{}`, and `Date.parse` raises
+`Date::Error`.
+
+`iso8601`, `rfc3339`, `xmlschema`, `rfc2822` (`rfc822`) and `httpdate`, and
+their `_` forms, take their own format only. The ISO 8601 and XML Schema forms
+that leave out the year (`--01-15`, `-W03-1`) are not supported, nor is
+`Date.jisx0301`. `limit:` is the greatest length of the string, 128 by
+default, as in CRuby.
+
+`Date._strptime` and `Date.strptime` take the conversions of CRuby's strptime.
+
 ## Calendar
 
 Dates are proleptic Gregorian. The start (calendar reform) arguments, such
@@ -51,5 +82,5 @@ which counts those dates in the Julian calendar.
 ## Build
 
 The mruby VM only: it depends on picoruby-mruby, mruby-rational (fractions of
-a day), mruby-bigint (their numerators and denominators) and picoruby-time.
-`build_config/host-full.rb` builds it.
+a day), mruby-bigint (their numerators and denominators), picoruby-time and
+picoruby-regexp (parsing). `build_config/host-full.rb` builds it.
