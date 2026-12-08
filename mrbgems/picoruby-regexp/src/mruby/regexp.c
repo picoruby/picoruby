@@ -836,6 +836,37 @@ mrb_regexp_bmatch(mrb_state *mrb, mrb_value self)
   return match_data_new(mrb, self, str, caps, (int)re->prog[1], bytes);
 }
 
+/* Regexp#__smatch(str, byte_pos, anchored, fixed_anchor) -> MatchData or
+ * nil, for StringScanner (picoruby-strscan). anchored matches at byte_pos
+ * only. Without fixed_anchor the match runs on str from byte_pos on, as
+ * if it began there: \A and ^ match at byte_pos and a lookbehind sees
+ * nothing before it. The MatchData is over the whole of str either way,
+ * and $~ is left as it is. */
+static mrb_value
+mrb_regexp_smatch(mrb_state *mrb, mrb_value self)
+{
+  mrb_value str;
+  mrb_int bpos;
+  mrb_bool anchored, fixed;
+  mrb_get_args(mrb, "Sibb", &str, &bpos, &anchored, &fixed);
+  picorb_regexp *re = get_regexp(mrb, self);
+  size_t len = (size_t)RSTRING_LEN(str);
+  if (bpos < 0 || (size_t)bpos > len) return mrb_nil_value();
+  mrb_bool by = regexp_bytes_p(mrb, re, str);
+  size_t off = fixed ? 0 : (size_t)bpos;
+  int32_t caps[PICORB_RX_MAX_NSAVE];
+  const uint8_t *s = (const uint8_t *)RSTRING_PTR(str);
+  if (!regex_exec_at(re->prog, s + off, len - off, (size_t)bpos - off, caps, FALSE, by, anchored, re->scratch)) {
+    regexp_check_exec(mrb, re);
+    return mrb_nil_value();
+  }
+  int nsave = (int)re->prog[1];
+  for (int i = 0; i < nsave; i++) {
+    if (caps[i] >= 0) caps[i] += (int32_t)off;
+  }
+  return match_data_new(mrb, self, str, caps, nsave, by);
+}
+
 /* Regexp#__bytes? -> the pattern was compiled by byte (n, or a binary
  * pattern String) */
 static mrb_value
@@ -1536,6 +1567,7 @@ mrb_picoruby_regexp_gem_init(mrb_state *mrb)
   mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(escape), mrb_regexp_escape, MRB_ARGS_REQ(1));
   mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(quote), mrb_regexp_escape, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM(__bmatch), mrb_regexp_bmatch, MRB_ARGS_REQ(2));
+  mrb_define_method_id(mrb, class_Regexp, MRB_SYM(__smatch), mrb_regexp_smatch, MRB_ARGS_REQ(4));
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM_Q(__bytes), mrb_regexp_bytes_p, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM_Q(__bytes), mrb_match_data_bytes_p, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, string_class, MRB_SYM_Q(__binary), mrb_string_binary_p, MRB_ARGS_NONE());
