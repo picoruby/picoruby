@@ -5,6 +5,7 @@
 #include "mruby/data.h"
 #include "mruby/class.h"
 #include "picoruby/debug.h"
+#include "picoruby/nocopy.h"
 
 static void
 mrb_cipher_free(mrb_state *mrb, void *ptr)
@@ -237,6 +238,8 @@ gem_mbedtls_cipher_init(mrb_state *mrb, struct RClass *module_MbedTLS)
   struct RClass *class_MbedTLS_Cipher = mrb_define_class_under_id(mrb, module_MbedTLS, MRB_SYM(Cipher), mrb->object_class);
 
   MRB_SET_INSTANCE_TT(class_MbedTLS_Cipher, MRB_TT_CDATA);
+  /* mbedtls has no clone of a cipher context */
+  picorb_define_nocopy(mrb, class_MbedTLS_Cipher);
 
   mrb_define_class_method_id(mrb, class_MbedTLS_Cipher, MRB_SYM(ciphers), mrb_mbedtls_cipher_ciphers, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MbedTLS_Cipher, MRB_SYM(initialize), mrb_mbedtls_cipher_initialize, MRB_ARGS_REQ(1));

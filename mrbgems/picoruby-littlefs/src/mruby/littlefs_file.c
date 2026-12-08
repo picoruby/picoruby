@@ -3,6 +3,7 @@
 #include "mruby/string.h"
 #include "mruby/class.h"
 #include "mruby/data.h"
+#include "picoruby/nocopy.h"
 
 static void
 mrb_lfs_file_free(mrb_state *mrb, void *ptr)
@@ -265,10 +266,14 @@ mrb_init_class_Littlefs_File(mrb_state *mrb, struct RClass *class_LFS)
   struct RClass *class_LFS_File = mrb_define_class_under_id(
     mrb, class_LFS, MRB_SYM(File), mrb->object_class);
   MRB_SET_INSTANCE_TT(class_LFS_File, MRB_TT_CDATA);
+  /* littlefs cannot copy an open file */
+  picorb_define_nocopy(mrb, class_LFS_File);
 
   struct RClass *class_LFS_VFSMethods = mrb_define_class_under_id(
     mrb, class_LFS, MRB_SYM(VFSMethods), mrb->object_class);
   MRB_SET_INSTANCE_TT(class_LFS_VFSMethods, MRB_TT_CDATA);
+  /* an internal table of C functions */
+  picorb_define_nocopy(mrb, class_LFS_VFSMethods);
 
   mrb_define_class_method_id(mrb, class_LFS_File, MRB_SYM(new), mrb_s_new, MRB_ARGS_REQ(2));
   mrb_define_class_method_id(mrb, class_LFS_File, MRB_SYM(open), mrb_s_new, MRB_ARGS_REQ(2));

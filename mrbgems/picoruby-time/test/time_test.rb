@@ -301,6 +301,13 @@ class TimeTest < Picotest::Test
     assert_equal(Time::TimeMethods, Time.time_methods.class)
   end
 
+  # An internal table of C functions (issue #614)
+  def test_time_methods_cannot_be_copied
+    methods = Time.time_methods
+    assert_raise(TypeError) { methods.dup }
+    assert_raise(TypeError) { methods.clone } if methods.respond_to?(:clone)
+  end
+
   # ---- UTC, offsets and zones ----
 
   def test_utc_constructor

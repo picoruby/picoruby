@@ -1,6 +1,12 @@
+/* MbedTLS_hmac_clone copies hmac_ctx, which mbedtls_md_clone leaves */
+#define MBEDTLS_ALLOW_PRIVATE_ACCESS
 #include "hmac.h"
 #include "mbedtls/md.h"
 #include <string.h>
+
+/* MbedTLS_hmac_init takes SHA-256 only: hmac_ctx is the inner and the
+ * outer pad, one block of SHA-256 each */
+#define HMAC_SHA256_BLOCK_SIZE 64
 
 typedef struct HmacInstance {
   mbedtls_md_context_t ctx;
@@ -31,6 +37,31 @@ MbedTLS_hmac_init(void *data, const char *algorithm, const unsigned char *key, i
   if (ret != 0) {
     return HMAC_STARTS_FAILED;
   }
+  return HMAC_SUCCESS;
+}
+
+/* dst gets a context of its own with the key and the input of src so
+ * far. A src with no md_info (freed) gives a dst with none either. */
+int
+MbedTLS_hmac_clone(void *dst_data, void *src_data)
+{
+  hmac_instance_t *dst = (hmac_instance_t *)dst_data;
+  hmac_instance_t *src = (hmac_instance_t *)src_data;
+  mbedtls_md_init(&dst->ctx);
+  const mbedtls_md_info_t *md_info = mbedtls_md_info_from_ctx(&src->ctx);
+  if (md_info == NULL) {
+    return HMAC_SUCCESS;
+  }
+  if (mbedtls_md_setup(&dst->ctx, md_info, 1) != 0) {
+    mbedtls_md_free(&dst->ctx);
+    return HMAC_SETUP_FAILED;
+  }
+  if (mbedtls_md_clone(&dst->ctx, &src->ctx) != 0) {
+    mbedtls_md_free(&dst->ctx);
+    return HMAC_SETUP_FAILED;
+  }
+  memcpy(dst->ctx.MBEDTLS_PRIVATE(hmac_ctx), src->ctx.MBEDTLS_PRIVATE(hmac_ctx),
+         2 * HMAC_SHA256_BLOCK_SIZE);
   return HMAC_SUCCESS;
 }
 

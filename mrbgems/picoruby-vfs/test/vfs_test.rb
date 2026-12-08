@@ -258,4 +258,34 @@ class VFSTest < Picotest::Test
     end
     assert_in_delta(0, used[1] - used[0], 20_000)
   end
+
+  # littlefs cannot copy an open file (issue #614). The test is here as
+  # picoruby-littlefs cannot have one: on FemtoRuby it conflicts with
+  # picoruby-posix-io in the test binary.
+  def test_littlefs_file_cannot_be_copied
+    write_file("/nocopy.txt", "hello")
+    file = Littlefs::File.new("/nocopy.txt", "r")
+    assert_raise(TypeError) { file.dup }
+    assert_raise(TypeError) { file.clone }
+    assert_equal("hello", file.read(5))
+    file.close
+  end
+
+  # Nor an open directory
+  def test_littlefs_dir_cannot_be_copied
+    write_file("/nocopy_dir.txt", "x")
+    dir = Littlefs::Dir.new("/")
+    assert_raise(TypeError) { dir.dup }
+    assert_raise(TypeError) { dir.clone }
+    assert_false(dir.read.nil?)
+    dir.close
+  end
+
+  # An internal table of C functions
+  def test_littlefs_vfs_methods_cannot_be_copied
+    methods = Littlefs.vfs_methods
+    assert_equal(Littlefs::VFSMethods, methods.class)
+    assert_raise(TypeError) { methods.dup }
+    assert_raise(TypeError) { methods.clone }
+  end
 end

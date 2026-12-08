@@ -187,6 +187,18 @@ c_regexp_compile(mrbc_vm *vm, mrbc_value v[], int argc)
   SET_RETURN(obj);
 }
 
+/* Regexp#dup: Object#dup of mruby/c makes the copy with no data area,
+ * and then the destructor frees what lies past it. The copy compiles
+ * the source again, as Regexp.new(regexp) does. */
+static void
+c_regexp_dup(mrbc_vm *vm, mrbc_value v[], int argc)
+{
+  picorb_regexp *re = get_regexp(&v[0]);
+  mrbc_value obj = regexp_new(vm, mrbc_string_cstr(&re->source), mrbc_string_size(&re->source), re->options,
+                              (regex_prog_flags(re->prog) & (int)REGEX_BYTES) != 0);
+  SET_RETURN(obj);
+}
+
 /* A search that could not give the right answer is an error, not a
  * miss (regex_exec_error): raised, and true, so that the caller
  * returns at once */
@@ -287,6 +299,17 @@ match_data_new(mrbc_vm *vm, mrbc_value *re_obj, const mrbc_value *str, const int
   mrbc_incref(&md->regexp);
   memcpy(md->caps, caps, sizeof(int32_t) * (size_t)nsave);
   return obj;
+}
+
+/* MatchData#dup: Object#dup of mruby/c makes the copy with no data
+ * area. The copy gets the positions, the subject and the Regexp of the
+ * original, as match_data_new gives them. */
+static void
+c_match_data_dup(mrbc_vm *vm, mrbc_value v[], int argc)
+{
+  picorb_match_data *md = get_match_data(&v[0]);
+  mrbc_value obj = match_data_new(vm, &md->regexp, &md->str, md->caps, md->nsave, md->bytes);
+  SET_RETURN(obj);
 }
 
 /* $~: one global, not per frame as in CRuby. The compiler reads $&,
@@ -1351,6 +1374,7 @@ mrbc_regexp_init(mrbc_vm *vm)
   mrbc_define_destructor(class_Regexp, regexp_destructor);
   mrbc_define_method(vm, class_Regexp, "compile",   c_regexp_compile);
   mrbc_define_method(vm, class_Regexp, "new",       c_regexp_compile);
+  mrbc_define_method(vm, class_Regexp, "dup",       c_regexp_dup);
   mrbc_define_method(vm, class_Regexp, "match",     c_regexp_match);
   mrbc_define_method(vm, class_Regexp, "match?",    c_regexp_match_p);
   mrbc_define_method(vm, class_Regexp, "===",       c_regexp_eqq);
@@ -1365,6 +1389,7 @@ mrbc_regexp_init(mrbc_vm *vm)
 
   class_MatchData = mrbc_define_class(vm, "MatchData", mrbc_class_object);
   mrbc_define_destructor(class_MatchData, match_data_destructor);
+  mrbc_define_method(vm, class_MatchData, "dup",        c_match_data_dup);
   mrbc_define_method(vm, class_MatchData, "[]",         c_match_data_aref);
   mrbc_define_method(vm, class_MatchData, "to_a",       c_match_data_to_a);
   mrbc_define_method(vm, class_MatchData, "captures",   c_match_data_captures);

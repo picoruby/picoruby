@@ -40,6 +40,22 @@ c_mbedtls_digest_new(mrbc_vm *vm, mrbc_value *v, int argc)
   SET_RETURN(self);
 }
 
+/* Object#dup makes the copy with no data area, and the destructor of the
+ * copy then frees what lies past it as an md context. The copy gets a
+ * clone of the context: the input so far, going on by itself. */
+static void
+c_mbedtls_digest_dup(mrbc_vm *vm, mrbc_value *v, int argc)
+{
+  mrbc_value self = mrbc_instance_new(vm, v->instance->cls, MbedTLS_digest_instance_size());
+  if (MbedTLS_digest_clone((unsigned char *)self.instance->data,
+                           (unsigned char *)v->instance->data) != DIGEST_SUCCESS) {
+    mrbc_decref(&self);
+    mrbc_raise(vm, MRBC_CLASS(RuntimeError), "mbedtls_md_clone failed");
+    return;
+  }
+  SET_RETURN(self);
+}
+
 static void
 c_mbedtls_digest_update(mrbc_vm *vm, mrbc_value *v, int argc)
 {
@@ -88,6 +104,7 @@ gem_mbedtls_digest_init(mrbc_vm *vm, mrbc_class *module_MbedTLS)
   mrbc_define_destructor(class_MbedTLS_Digest, mrbc_digest_free);
 
   mrbc_define_method(vm, class_MbedTLS_Digest, "new", c_mbedtls_digest_new);
+  mrbc_define_method(vm, class_MbedTLS_Digest, "dup", c_mbedtls_digest_dup);
   mrbc_define_method(vm, class_MbedTLS_Digest, "update", c_mbedtls_digest_update);
   mrbc_define_method(vm, class_MbedTLS_Digest, "finish", c_mbedtls_digest_finish);
 }

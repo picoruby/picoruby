@@ -5,6 +5,7 @@
 #include <mruby/presym.h>
 #include <mruby/string.h>
 #include <mruby/variable.h>
+#include "picoruby/nocopy.h"
 
 static void
 mrb_sqlite3_statement_free(mrb_state *mrb, void *ptr)
@@ -289,6 +290,8 @@ mrb_init_class_SQLite3_Statement(mrb_state *mrb, struct RClass *class_SQLite3)
   struct RClass *class_SQLite3_Statement = mrb_define_class_under_id(
     mrb, class_SQLite3, MRB_SYM(Statement), mrb->object_class);
   MRB_SET_INSTANCE_TT(class_SQLite3_Statement, MRB_TT_CDATA);
+  /* a copy would share the prepared statement */
+  picorb_define_nocopy(mrb, class_SQLite3_Statement);
 
   mrb_define_class_method_id(mrb, class_SQLite3_Statement, MRB_SYM(new), mrb_s_new, MRB_ARGS_REQ(2));
   mrb_define_method_id(mrb, class_SQLite3_Statement, MRB_SYM(close), mrb_Statement_close, MRB_ARGS_NONE());

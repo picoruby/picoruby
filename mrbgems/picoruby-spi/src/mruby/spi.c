@@ -5,6 +5,7 @@
 #include <mruby/array.h>
 #include <mruby/data.h>
 #include <mruby/class.h>
+#include "picoruby/nocopy.h"
 
 static void
 mrb_spi_free(mrb_state *mrb, void *ptr)
@@ -280,6 +281,8 @@ mrb_picoruby_spi_gem_init(mrb_state* mrb)
   struct RClass *class_SPI = mrb_define_class_id(mrb, MRB_SYM(SPI), mrb->object_class);
 
   MRB_SET_INSTANCE_TT(class_SPI, MRB_TT_CDATA);
+  /* a copy would drive the same unit and pins */
+  picorb_define_nocopy(mrb, class_SPI);
 
   mrb_define_class_method_id(mrb, class_SPI, MRB_SYM(init), mrb_s_init, MRB_ARGS_REQ(9));
   mrb_define_method_id(mrb, class_SPI, MRB_SYM(write), mrb_write, MRB_ARGS_REST());

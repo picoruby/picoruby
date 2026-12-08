@@ -52,9 +52,6 @@ class DigestTest < Picotest::Test
   end
 
   def test_digest_dup_goes_on_independently
-    if RUBY_ENGINE == 'mruby/c'
-      skip 'MbedTLS::Digest#dup is for the mruby VM'
-    end
     digest = MbedTLS::Digest.new(:sha256)
     digest.update('Hello, ')
     # the copy ends at "Hello, "; the original takes more input after that

@@ -4,6 +4,7 @@
 #include "mruby/data.h"
 #include "mruby/variable.h"
 #ifdef PICO_CYW43_ARCH_POLL
+#include "picoruby/nocopy.h"
 #include "task.h"
 #endif
 
@@ -209,6 +210,8 @@ mrb_init_dns_resolver(mrb_state *mrb)
   struct RClass *resolver = mrb_define_class_id(
     mrb, MRB_SYM(SocketDNSResolver), mrb->object_class);
   MRB_SET_INSTANCE_TT(resolver, MRB_TT_DATA);
+  /* a copy would share the DNS request */
+  picorb_define_nocopy(mrb, resolver);
   mrb_define_method_id(mrb, resolver, MRB_SYM(initialize),
                        mrb_dns_resolver_initialize, MRB_ARGS_REQ(1));
   mrb_define_private_method_id(mrb, resolver, MRB_SYM(__status),

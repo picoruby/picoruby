@@ -49,6 +49,15 @@ class VRAMTest < Picotest::Test
     assert_equal [], vram.dirty_pages
   end
 
+  # A copy would need a second set of page buffers (issue #614)
+  def test_vram_cannot_be_copied
+    vram = VRAM.new(w: 128, h: 64, cols: 1, rows: 8)
+    vram.fill(1)
+    assert_raise(TypeError) { vram.dup }
+    assert_raise(TypeError) { vram.clone } if vram.respond_to?(:clone)
+    assert_equal "\xFF" * 128, vram.pages[0][2]
+  end
+
   def extract_pages(vram, dirty)
     100.times do
       if dirty

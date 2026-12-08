@@ -1,4 +1,5 @@
 #include "mrubyc.h"
+#include "picoruby/nocopy.h"
 #include "cmac.h"
 
 static void
@@ -33,6 +34,8 @@ c_update(mrbc_vm *vm, mrbc_value *v, int argc)
     mrbc_raise(vm, MRBC_CLASS(RuntimeError), "CMAC update failed");
     return;
   }
+  /* SET_RETURN releases v[0] once: hold the receiver for the return */
+  mrbc_incref(&v[0]);
   SET_RETURN(*v);
 }
 
@@ -45,6 +48,8 @@ c_reset(mrbc_vm *vm, mrbc_value *v, int argc)
     mrbc_raise(vm, MRBC_CLASS(RuntimeError), "CMAC reset failed");
     return;
   }
+  /* SET_RETURN releases v[0] once: hold the receiver for the return */
+  mrbc_incref(&v[0]);
   SET_RETURN(*v);
 }
 
@@ -69,6 +74,8 @@ void
 gem_mbedtls_cmac_init(mrbc_vm *vm, mrbc_class *module_MbedTLS)
 {
   mrbc_class *class_MbedTLS_CMAC = mrbc_define_class_under(vm, module_MbedTLS, "CMAC", mrbc_class_object);
+  /* mbedtls has no clone of a cipher context */
+  picorb_define_nocopy(vm, class_MbedTLS_CMAC);
 
   mrbc_define_method(vm, class_MbedTLS_CMAC, "_init_aes", c__init_aes);
   mrbc_define_method(vm, class_MbedTLS_CMAC, "update", c_update);

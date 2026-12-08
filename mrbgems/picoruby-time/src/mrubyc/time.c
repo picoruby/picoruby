@@ -1,4 +1,5 @@
 #include <mrubyc.h>
+#include "picoruby/nocopy.h"
 
 typedef struct
 {
@@ -836,6 +837,8 @@ mrbc_time_init(mrbc_vm *vm)
 {
   mrbc_class *class_Time = mrbc_define_class(vm, "Time", mrbc_class_object);
   class_TimeMethods = mrbc_define_class_under(vm, class_Time, "TimeMethods", mrbc_class_object);
+  /* an internal table of C functions */
+  picorb_define_nocopy(vm, class_TimeMethods);
 
   mrbc_define_method(vm, class_Time, "unixtime_offset", c_unixtime_offset);
   mrbc_define_method(vm, class_Time, "mktime", c_local);

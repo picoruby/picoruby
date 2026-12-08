@@ -3,6 +3,7 @@
 #include <mruby/presym.h>
 #include <mruby/string.h>
 #include <mruby/variable.h>
+#include "picoruby/nocopy.h"
 
 static void
 mrb_sqlite3_backup_free(mrb_state *mrb, void *ptr)
@@ -142,6 +143,8 @@ mrb_init_class_SQLite3_Backup(mrb_state *mrb, struct RClass *class_SQLite3)
   struct RClass *class_SQLite3_Backup = mrb_define_class_under_id(
     mrb, class_SQLite3, MRB_SYM(Backup), mrb->object_class);
   MRB_SET_INSTANCE_TT(class_SQLite3_Backup, MRB_TT_CDATA);
+  /* a copy would share the backup in progress */
+  picorb_define_nocopy(mrb, class_SQLite3_Backup);
 
   /* step() return codes, so callers can drive the loop CRuby style */
   mrb_define_const_id(mrb, class_SQLite3_Backup, MRB_SYM(OK), mrb_int_value(mrb, SQLITE_OK));

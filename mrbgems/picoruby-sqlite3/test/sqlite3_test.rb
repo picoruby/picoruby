@@ -783,4 +783,39 @@ class Sqlite3Test < Picotest::Test
   def test_fork_safety
     assert_nil SQLite3::ForkSafety.suppress_warnings!
   end
+
+  # A copy would share the connection (issue #614). In memory: one more
+  # database file does not fit in the RAM volume.
+  def test_database_cannot_be_copied
+    db = SQLite3::Database.new(":memory:")
+    assert_raise(TypeError) { db.dup }
+    assert_raise(TypeError) { db.clone }
+    assert_equal([[1]], db.execute("SELECT 1;"))
+    db.close
+  end
+
+  # A copy would share the prepared statement (issue #614)
+  def test_statement_cannot_be_copied
+    db = SQLite3::Database.new(":memory:")
+    stmt = db.prepare("SELECT 1 AS one;")
+    assert_raise(TypeError) { stmt.dup }
+    assert_raise(TypeError) { stmt.clone }
+    assert_equal(["one"], stmt.columns)
+    stmt.close
+    db.close
+  end
+
+  # A copy would share the backup in progress (issue #614)
+  def test_backup_cannot_be_copied
+    src = SQLite3::Database.new(":memory:")
+    src.execute("CREATE TABLE t (id INTEGER);")
+    dst = SQLite3::Database.new(":memory:")
+    backup = SQLite3::Backup.new(dst, "main", src, "main")
+    assert_raise(TypeError) { backup.dup }
+    assert_raise(TypeError) { backup.clone }
+    assert_equal(SQLite3::Backup::DONE, backup.step(-1))
+    backup.finish
+    src.close
+    dst.close
+  end
 end

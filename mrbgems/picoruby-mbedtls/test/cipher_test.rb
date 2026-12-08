@@ -60,4 +60,14 @@ class CipherTest < Picotest::Test
     plaintext = cipher.update(ciphertext) + cipher.finish
     assert_equal("Hello, World!", plaintext)
   end
+
+  # mbedtls has no clone of a cipher context: no copy (issue #614)
+  def test_cipher_cannot_be_copied
+    cipher = MbedTLS::Cipher.new("AES-256-GCM")
+    cipher.encrypt
+    cipher.key = "12345678901234567890123456789012"
+    assert_raise(TypeError) { cipher.dup }
+    assert_raise(TypeError) { cipher.clone } if cipher.respond_to?(:clone)
+    assert_equal(32, cipher.key_len)
+  end
 end
