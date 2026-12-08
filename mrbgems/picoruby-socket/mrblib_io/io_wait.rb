@@ -1,5 +1,8 @@
-# IO#wait_readable and IO#wait_writable (CRuby's io/wait) while mruby-io has
-# none, for the IO build.
+# IO#wait_readable and IO#wait_writable (CRuby's io/wait) for the IO build.
+# They replace mruby-io's, which ask IO.select again after the wait: when
+# another task closed the stream meanwhile, that raises IOError in the task
+# that waits. These answer self, and the read that follows finds the stream
+# closed.
 #
 # A task puts its descriptor in the table of socket_io.c and pops a
 # Task::Queue; the scheduler service there polls the table and pushes once
@@ -8,22 +11,17 @@
 #
 # Where a task cannot pop a queue (the root context, a block that C calls),
 # the wait is a loop of IO.select probes with no timeout and sleep_ms
-# between them, for two reasons: a timed select is cut short by the VM's
-# tick signal and then answers an empty [[], [], []], and a select that
-# blocks in C holds every task; sleep_ms lets the others run.
+# between them: a select that blocks in C holds every task, and sleep_ms
+# lets the others run.
 class IO
-  unless method_defined?(:wait_readable)
-    # self once readable; nil when timeout seconds passed first (nil
-    # timeout: wait until readable)
-    def wait_readable(timeout = nil)
-      __wait_ready(timeout, true)
-    end
+  # self once readable; nil when timeout seconds passed first (nil
+  # timeout: wait until readable)
+  def wait_readable(timeout = nil)
+    __wait_ready(timeout, true)
   end
 
-  unless method_defined?(:wait_writable)
-    def wait_writable(timeout = nil)
-      __wait_ready(timeout, false)
-    end
+  def wait_writable(timeout = nil)
+    __wait_ready(timeout, false)
   end
 
   unless method_defined?(:__wait_ready)

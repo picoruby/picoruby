@@ -9,6 +9,12 @@ MRuby::Gem::Specification.new('picoruby-mruby') do |spec|
   # NOTE: src/task.c has been moved to deprecated/task.c.bak
   # Load HAL gem first so mruby-task can find it
   if build.posix?
+    # mruby-errno goes before mruby-io: mruby-io puts IO::EAGAINWaitReadable
+    # under Errno::EAGAIN only if Errno is there when mruby-io initializes.
+    # The wasm build has no socket, so it does without mruby-errno.
+    unless build.wasm?
+      spec.add_dependency 'mruby-errno', gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-errno"
+    end
     spec.add_dependency 'mruby-io', gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-io"
   end
   spec.add_dependency 'mruby-task', gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-task"

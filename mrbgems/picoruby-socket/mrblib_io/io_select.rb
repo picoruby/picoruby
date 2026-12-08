@@ -1,6 +1,5 @@
 # IO.select that holds only the task that waits, for every IO of the IO
-# build. mruby-io's waits in select(2), which holds every task, and the
-# VM's tick signal cuts a timed select(2) short with empty arrays.
+# build. mruby-io's waits in select(2), which holds every task.
 #
 # A timeout of 0 (or below) is mruby-io's select as it is. Any other asks
 # mruby-io's with 0 first; while nothing is ready, it waits as

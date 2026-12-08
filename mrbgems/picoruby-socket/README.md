@@ -197,7 +197,9 @@ ctx.verify_mode = SSLContext::VERIFY_NONE  # Disable verification
 
 Base class of the socket types. On POSIX builds of the mruby VM (the host, where mruby-io is in the build) it is a subclass of `IO`, and a socket is an IO stream over its descriptor: `close`, `fileno`, `IO.select` and the rest are IO's, and the reads and writes wait on their task (see below). On the lwIP ports (RP2040, ESP32) and on mruby/c it is a subclass of `Object`, with the IO-like methods written in Ruby (`BasicSocket::IOCompat`).
 
-Where mruby-io lacks a method of CRuby's IO (`readpartial`, `read_nonblock`, `write_nonblock`, `to_io`, `wait_readable`, `wait_writable`, `nonblock?`, `nonblock=`, `nonblock`, `IO::WaitReadable`), the gem defines it on `IO`, each only when IO has none; they go once mruby-io has them.
+Where mruby-io lacks a method of CRuby's IO (`readpartial`, `read_nonblock`, `write_nonblock`, `to_io`, `nonblock?`, `nonblock=`, `nonblock`, `IO::WaitReadable`), the gem defines it on `IO`, each only when IO has none; they go once mruby-io has them.
+
+The gem always replaces `wait_readable` and `wait_writable` of `IO`. When another task closes the stream during the wait, these methods return `self`. The methods of mruby-io raise `IOError` in that case.
 
 These methods are what CRuby's `io/wait` and `io/nonblock` add to IO. So `require "io/wait"` and `require "io/nonblock"` succeed in this build and load nothing more. The reads and writes of a socket wait on their task whether or not `nonblock=` set the flag.
 
@@ -210,7 +212,7 @@ A read fills the read buffer of IO without a wait until IO's method can finish f
 
 In a task, `wait_readable` and `wait_writable` park the task on a `Task::Queue`. A scheduler service polls the descriptors of all parked tasks with one `poll(2)` call. The service runs at each task switch and at each idle tick. It wakes each task whose descriptor is ready. `accept` and `recvfrom` wait in the same way.
 
-The gem also replaces `IO.select` for every IO, not only for sockets. mruby-io's `IO.select` waits in `select(2)`, and that wait holds every task. Also, the tick signal of the VM interrupts a timed `select(2)`, and `IO.select` then returns empty arrays. The replacement keeps a timeout of 0 as mruby-io's. With any other timeout, it parks the task on the descriptors in the same way, and then asks mruby-io's `IO.select` with a timeout of 0. It checks again at least every 100 ms, for a descriptor that the table cannot watch.
+The gem also replaces `IO.select` for every IO, not only for sockets. mruby-io's `IO.select` waits in `select(2)`, and that wait holds every task. The replacement keeps a timeout of 0 as mruby-io's. With any other timeout, it parks the task on the descriptors in the same way, and then asks mruby-io's `IO.select` with a timeout of 0. It checks again at least every 100 ms, for a descriptor that the table cannot watch.
 
 ### Socket
 

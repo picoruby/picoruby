@@ -8,9 +8,8 @@ class SocketIOTest < Picotest::Test
     skip "sockets are not IO on this build" unless Object.const_defined?(:IO) && BasicSocket.ancestors.include?(IO)
   end
 
-  # IO.select's result once io is readable, probing with no timeout: a
-  # timed select is cut short by the VM's tick signal and then answers an
-  # empty [[], [], []], so a test cannot wait inside one select call.
+  # IO.select's result once io is readable, or nil after about a second.
+  # It probes with a timeout of 0, which is mruby-io's own select.
   def select_readable(io)
     i = 0
     while i < 1000
