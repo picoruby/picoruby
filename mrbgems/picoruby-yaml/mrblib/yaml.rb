@@ -508,11 +508,15 @@ module YAML
     end
   end
 
-  # the UTF-8 bytes of codepoint cp
+  # The UTF-8 character of codepoint cp. On mruby, Integer#chr gives a binary
+  # string from 0x80 on, which makes the string it is appended to binary too,
+  # so an escaped U+3042 would count 3 characters. mruby/c has no pack('U')
+  # and no encodings.
   def self.utf8_char(cp)
     if 0x10ffff < cp || (0xd800 <= cp && cp <= 0xdfff)
       raise ArgumentError, "found invalid Unicode character escape code"
     end
+    return [cp].pack('U') unless RUBY_ENGINE == "mruby/c"
     if cp < 0x80
       cp.chr
     elsif cp < 0x800

@@ -8,6 +8,17 @@ class YAMLScalarTest < Picotest::Test
     assert_equal("é", doc["d"])
   end
 
+  # == compares the bytes only, so a binary string needs the size to show
+  def test_unicode_escape_gives_text
+    doc = YAML.load(%Q{a: "\\u3042x"\nb: "い\\u3042"\nc: "\\U0001F600"\nd: "\\xE9"\ne: "\\u0041"\n})
+    assert_equal({"a" => "あx", "b" => "いあ", "c" => "😀", "d" => "é", "e" => "A"}, doc)
+    assert_equal(2, doc["a"].size)
+    assert_equal(2, doc["b"].size)
+    assert_equal(1, doc["c"].size)
+    assert_equal(1, doc["d"].size)
+    assert_equal(1, doc["e"].size)
+  end
+
   def test_single_quoted
     doc = YAML.load("a: 'it''s'\nb: '%{count} items'\n")
     assert_equal("it's", doc["a"])
