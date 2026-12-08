@@ -4,6 +4,12 @@
 #include "picoruby/nocopy.h"
 
 static void
+mrbc_cipher_free(mrbc_value *self)
+{
+  MbedTLS_cipher_free(self->instance->data);
+}
+
+static void
 c_mbedtls_cipher_new(mrbc_vm *vm, mrbc_value *v, int argc)
 {
   if (argc != 1) {
@@ -34,9 +40,11 @@ c_mbedtls_cipher_new(mrbc_vm *vm, mrbc_value *v, int argc)
   mrbc_value self = mrbc_instance_new(vm, v->cls, MbedTLS_cipher_instance_size());
   int ret = MbedTLS_cipher_new(self.instance->data, cipher_type, key_len, iv_len);
   if (ret == CIPHER_BAD_INPUT_DATA) {
+    mrbc_decref(&self);
     mrbc_raise(vm, MRBC_CLASS(RuntimeError), "mbedtls_cipher_setup failed (bad input data)");
     return;
   } else if (ret == CIPHER_FAILED_TO_SETUP) {
+    mrbc_decref(&self);
     mrbc_raise(vm, MRBC_CLASS(RuntimeError), "mbedtls_cipher_setup failed");
     return;
   }
@@ -103,7 +111,6 @@ c_mbedtls_cipher_key_eq(mrbc_vm *vm, mrbc_value *v, int argc)
     mrbc_raise(vm, MRBC_CLASS(RuntimeError), "mbedtls_cipher_setkey failed");
   }
 
-  mrbc_incref(&v[0]);
   mrbc_incref(&key);
   SET_RETURN(key);
 }
@@ -142,7 +149,6 @@ c_mbedtls_cipher_iv_eq(mrbc_vm *vm, mrbc_value *v, int argc)
     mrbc_raise(vm, MRBC_CLASS(RuntimeError), "mbedtls_cipher_set_iv failed");
   }
 
-  mrbc_incref(&v[0]);
   mrbc_incref(&iv);
   SET_RETURN(iv);
 }
@@ -197,7 +203,6 @@ c_mbedtls_cipher_update(mrbc_vm *vm, mrbc_value *v, int argc)
 
   mrbc_value ret_value = mrbc_string_new(vm, output, out_len);
   mrbc_free(vm, output);
-  mrbc_incref(&v[0]);
   SET_RETURN(ret_value);
 }
 
@@ -211,6 +216,7 @@ c_mbedtls_cipher_finish(mrbc_vm *vm, mrbc_value *v, int argc)
   uint8_t *cipher_instance = v->instance->data;
 
   if (MbedTLS_cipher_finish(cipher_instance, output, &out_len, &mbedtls_err) != CIPHER_SUCCESS) {
+    mrbc_free(vm, output);
     char error_buf[200];
     MbedTLS_strerror(mbedtls_err, error_buf, 100);
     snprintf(error_buf + strlen(error_buf), 100, " (error code: %d)", mbedtls_err);
@@ -219,7 +225,6 @@ c_mbedtls_cipher_finish(mrbc_vm *vm, mrbc_value *v, int argc)
   }
   mrbc_value ret_value = mrbc_string_new(vm, output, out_len);
   mrbc_free(vm, output);
-  mrbc_incref(&v[0]);
   SET_RETURN(ret_value);
 }
 
@@ -246,7 +251,6 @@ c_mbedtls_cipher_write_tag(mrbc_vm *vm, mrbc_value *v, int argc)
 
   mrbc_value ret_value = mrbc_string_new(vm, tag, tag_len);
   mrbc_free(vm, tag);
-  mrbc_incref(&v[0]);
   SET_RETURN(ret_value);
 }
 
@@ -282,6 +286,7 @@ gem_mbedtls_cipher_init(mrbc_vm *vm, mrbc_class *module_MbedTLS)
   mrbc_class *class_MbedTLS_Cipher = mrbc_define_class_under(vm, module_MbedTLS, "Cipher", mrbc_class_object);
   /* mbedtls has no clone of a cipher context */
   picorb_define_nocopy(vm, class_MbedTLS_Cipher);
+  mrbc_define_destructor(class_MbedTLS_Cipher, mrbc_cipher_free);
 
   mrbc_define_method(vm, class_MbedTLS_Cipher, "new",       c_mbedtls_cipher_new);
   mrbc_define_method(vm, class_MbedTLS_Cipher, "ciphers",   c_mbedtls_cipher_ciphers);

@@ -10,6 +10,7 @@
 static void
 mrb_cipher_free(mrb_state *mrb, void *ptr)
 {
+  MbedTLS_cipher_free(ptr);
   mrb_free(mrb, ptr);
 }
 

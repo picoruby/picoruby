@@ -62,4 +62,38 @@ class DigestTest < Picotest::Test
     assert_equal('dffd6021bb2bd5b0af676290809ec3a53191dd81c7f70a4b28688a362182986f',
                  digest.finish.bytes.map { |b| b.to_s(16).rjust(2, '0') }.join)
   end
+
+  # 100 objects each. One that is not released costs more than 30 bytes,
+  # and its context more than 100.
+  def test_digest_releases_memory
+    skip "the context is in the heap of the VM on FemtoRuby only" unless RUBY_ENGINE == 'mruby/c'
+    assert_in_delta(0, heap_growth(:none), 1000)
+    assert_in_delta(0, heap_growth(:finish), 1000)
+    assert_in_delta(0, heap_growth(:error), 1000)
+  end
+
+  # The growth of the used size over 100 objects, after a first round
+  def heap_growth(kind)
+    require 'picorubyvm'
+    make_digests(kind)
+    before = PicoRubyVM.memory_statistics[:used]
+    make_digests(kind)
+    PicoRubyVM.memory_statistics[:used] - before
+  end
+
+  def make_digests(kind)
+    100.times do
+      if kind == :error
+        begin
+          MbedTLS::Digest.new(:none)
+        rescue RuntimeError
+        end
+      else
+        digest = MbedTLS::Digest.new(:sha256)
+        digest.update('Hello, World!')
+        digest.finish if kind == :finish
+      end
+    end
+    nil
+  end
 end
