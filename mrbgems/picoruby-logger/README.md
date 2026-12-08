@@ -70,4 +70,5 @@ Levels in order of severity:
 
 - Logs to both file and STDOUT
 - Log format: `timestamp,uptime,level,message`, where `level` is `D`, `I`, `W`, `E`, `F` or `A` (unknown), and the message is `progname: message` when there is a progname
-- Buffer is automatically flushed when full or logger is closed
+- The logger writes the buffer to the file on `flush`, on `close`, and on a message at or above `flush_level`
+- A full buffer drops its oldest message. The file then has the last messages before the flush, not all of them
