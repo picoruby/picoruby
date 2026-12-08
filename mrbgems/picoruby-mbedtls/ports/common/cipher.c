@@ -101,6 +101,13 @@ MbedTLS_cipher_new(unsigned char *data, int cipher_type, unsigned char key_len, 
 }
 
 void
+MbedTLS_cipher_free(unsigned char *data)
+{
+  cipher_instance_t *instance_data = (cipher_instance_t *)data;
+  mbedtls_cipher_free(&instance_data->ctx);
+}
+
+void
 MbedTLS_cipher_set_encrypt_to_operation(unsigned char *data)
 {
   cipher_instance_t *instance_data = (cipher_instance_t *)data;

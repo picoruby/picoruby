@@ -44,5 +44,6 @@ int MbedTLS_cipher_finish(unsigned char *data, unsigned char *output, size_t *ol
 void MbedTLS_strerror(int errnum, char *buf, size_t buflen);
 int MbedTLS_cipher_write_tag(unsigned char *data, unsigned char *tag, size_t *tag_len);
 int MbedTLS_cipher_check_tag(unsigned char *data, const unsigned char *tag, size_t tag_len);
+void MbedTLS_cipher_free(unsigned char *data);
 
 #endif /* CIPHER_DEFINED_H_ */
