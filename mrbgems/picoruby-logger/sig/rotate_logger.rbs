@@ -5,6 +5,7 @@ class RotateLogger
   @basename: String
   @ext: String
   @timestamp: Integer
+  @closed: bool
   @logger: Logger
 
   def initialize: (dir: String, ?basename: String, ?ext: String, ?interval: Integer, ?keep_size: Integer | nil) -> void

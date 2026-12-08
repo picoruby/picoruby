@@ -32,6 +32,22 @@ class RotateLoggerTest < Picotest::Test
         @rotations += 1
       end
     end
+
+    # Rotates on every call, each time to a new Sink in place of a file
+    class EagerRotateLogger < RotateLogger
+      attr_reader :sinks
+
+      def initialize
+        @sinks = []
+        super(dir: "", interval: 0, keep_size: nil)
+      end
+
+      def new_name
+        sink = Sink.new
+        @sinks << sink
+        sink
+      end
+    end
   end
 
   def setup
@@ -114,5 +130,45 @@ class RotateLoggerTest < Picotest::Test
     assert_true(@logger.error?)
     assert_true(@logger.fatal?)
     assert_equal(0, @logger.rotations)
+  end
+
+  def test_level_stays_after_a_rotation
+    logger = EagerRotateLogger.new
+    logger.level = :debug
+    assert_true(logger.debug("one"))
+    assert_true(logger.debug("two"))
+    logger.close
+    assert_equal(3, logger.sinks.size)
+    assert_equal("", logger.sinks[0].data)
+    assert_true(logger.sinks[1].data.end_with?(",D,one\n"))
+    assert_true(logger.sinks[2].data.end_with?(",D,two\n"))
+  end
+
+  def test_flush_level_stays_after_a_rotation
+    logger = EagerRotateLogger.new
+    logger.flush_level = :info
+    logger.info("now")
+    # written with no flush and no close
+    assert_true(logger.sinks[1].data.end_with?(",I,now\n"))
+  end
+
+  def test_trailing_lines_stays_after_a_rotation
+    logger = EagerRotateLogger.new
+    logger.trailing_lines = 2
+    logger.info("x")
+    assert_equal(2, logger.instance_variable_get(:@logger).trailing_lines)
+  end
+
+  def test_close_does_not_rotate
+    logger = EagerRotateLogger.new
+    logger.close
+    assert_equal(1, logger.sinks.size)
+  end
+
+  def test_a_closed_logger_stays_closed
+    logger = EagerRotateLogger.new
+    logger.close
+    assert_raise(IOError) { logger.info("late") }
+    assert_equal(1, logger.sinks.size)
   end
 end

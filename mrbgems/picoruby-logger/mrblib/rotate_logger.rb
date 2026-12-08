@@ -10,6 +10,7 @@ class RotateLogger
     @basename = basename
     @ext = ext
     @timestamp = Time.now.to_i
+    @closed = false
     delete_old_logs
     open
   end
@@ -88,8 +89,10 @@ class RotateLogger
     @logger.fatal?
   end
 
+  # No rotation here: it would leave an empty file. None after it either,
+  # so a closed logger stays closed.
   def close
-    rotate
+    @closed = true
     @logger.close
   end
 
@@ -114,10 +117,15 @@ class RotateLogger
   end
 
   def rotate
-    return if Time.now.to_i < @timestamp + @interval
-    @logger.close
+    return if @closed || Time.now.to_i < @timestamp + @interval
+    old = @logger
+    old.close
     @timestamp = Time.now.to_i
     open
+    # The new Logger has the default settings
+    @logger.level = old.level
+    @logger.flush_level = old.flush_level
+    @logger.trailing_lines = old.trailing_lines
     delete_old_logs
   end
 
