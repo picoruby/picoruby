@@ -175,7 +175,6 @@ def run_aot_twin(gems, vm_type = 'picoruby')
 end
 
 def run_test_for_gems(vm_type, specified_gem)
-  all_success = true
   gems = collect_gems(vm_type, specified_gem)
   if gems.empty?
     puts "No gems found for testing."
@@ -207,21 +206,33 @@ def run_test_for_gems(vm_type, specified_gem)
     sh "PICORB_DEBUG=1 PICORB_TEST_BINARY=1 MRUBY_CONFIG=#{config_path} rake clean"
     sh "PICORB_DEBUG=1 PICORB_TEST_BINARY=1 MRUBY_CONFIG=#{config_path} rake all"
   end
+  failed = {}
   gems.each do |gem|
-    unless run_picotest_runner(gem, [])
-      all_success = false
-    end
-  rescue
-    all_success = false
+    runner = run_picotest_runner(gem, [])
+    failed[gem[:name]] = runner if runner
+  rescue => e
+    failed[gem[:name]] = e
   end
-  unless all_success
-    print Picotest::RED
-    puts "Some tests failed. Please check the output above."
-    print Picotest::RESET
-  end
-  return all_success
+  print_failed_gems(failed) unless failed.empty?
+  return failed.empty?
 ensure
   File.unlink(config_path) if config_path && File.exist?(config_path)
+end
+
+# Repeat the failures at the bottom: a gem's own summary is far above, with
+# the output of the gems after it in between. failed: gem name => its runner,
+# or the exception that stopped it.
+def print_failed_gems(failed)
+  puts "#{Picotest::RED}Some tests failed:#{Picotest::RESET}"
+  failed.each do |name, cause|
+    puts
+    puts "#{Picotest::RED}#{name}#{Picotest::RESET}"
+    if cause.is_a?(Picotest::Runner)
+      cause.print_errors
+    else
+      puts "#{Picotest::RED}  #{cause.class}: #{cause.message}#{Picotest::RESET}"
+    end
+  end
 end
 
 def collect_gems(vm_type, specified_gem = nil)
@@ -558,6 +569,7 @@ def create_temp_build_config(base_config_name, gems, vm_type = nil)
   config_file.path
 end
 
+# The runner when a test of the gem failed, nil otherwise
 def run_picotest_runner(gem, load_files)
   gem_name = gem[:name]
   gem_dir = gem[:dir] || File.expand_path("#{MRUBY_ROOT}/mrbgems/#{gem_name}")
@@ -565,7 +577,7 @@ def run_picotest_runner(gem, load_files)
 
   unless Dir.exist?(test_dir)
     puts "WARNING: Test directory not found for #{gem_name}. Skipping."
-    return true
+    return nil
   end
 
   lib_name = gem[:require_name] || gem_name.sub(/^picoruby-/, '')
@@ -580,5 +592,5 @@ def run_picotest_runner(gem, load_files)
 
   runner = Picotest::Runner.new(test_dir, tmpdir: "/tmp", require_name: lib_name, load_files: load_files, load_path: gem_dir, entries: gem[:test_rbfiles])
   error_count = runner.run
-  return error_count == 0
+  return 0 < error_count ? runner : nil
 end

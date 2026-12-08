@@ -49,6 +49,8 @@ module Picotest
     @doubles: Array[Double]
     @result: picotest_error_t
 
+    attr_accessor current_test: String?
+
     def self.description: (String description) -> void
     def self?.picoruby?: () -> bool
     def self?.femtoruby?: () -> bool
@@ -66,6 +68,7 @@ module Picotest
     def list_tests: () -> Array[Symbol]
     def setup: () -> void
     def teardown: () -> void
+    def finish_test: () -> void
     def assert:(bool result) -> void
     def assert_true: (bool result) -> void
     def assert_false: (bool result) -> void
@@ -88,7 +91,7 @@ module Picotest
 
     @load_path: String | nil
     @tmpdir: String
-    @lib_to_require: String | nil
+    @require_name: String | nil
     @load_files: Array[String]
     @entries: Array[untyped]
     @result: Hash[String, picotest_error_t]
@@ -96,10 +99,13 @@ module Picotest
     @load_crashes: Array[{ entry: String, message: String }]
     @ruby_path: String
 
-    def initialize: (String dir, ?filter: (String | nil), ?tmpdir: String, ?lib_name: String, ?load_files: Array[String], ?load_path: String) -> void
-    def run: () -> void
+    def initialize: (String dir, ?filter: (String | nil), ?tmpdir: String, ?require_name: (String | nil), ?load_files: Array[String], ?load_path: (String | nil), ?entries: (Array[untyped] | nil)) -> void
+    def run: () -> Integer
+    def print_errors: () -> void
     private def run_test: (String entry) -> void
     private def summarize: () -> Integer
+    private def print_class_errors: (picotest_error_t v, ?String prefix) -> void
+    private def print_load_crashes: () -> void
     private def load_tests: (Array[untyped] entries) -> void
     private def find_tests: (String dir, (String | nil) filter) -> Array[Symbol]
   end

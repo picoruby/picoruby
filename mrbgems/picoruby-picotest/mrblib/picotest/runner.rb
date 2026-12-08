@@ -37,6 +37,15 @@ module Picotest
       end
     end
 
+    # Print only what failed, each with its test class. A caller that runs
+    # many runners repeats the failures with this after the last one.
+    def print_errors
+      @result.each do |k, v|
+        print_class_errors(v, "#{k}#")
+      end
+      print_load_crashes
+    end
+
     # private
 
     # Embed a source file's content into the generated runner script instead of
@@ -102,9 +111,13 @@ module Picotest
           f.puts "\nmy_test = #{klass}.new"
           f.puts "puts"
           f.puts "print 'From #{entry}:'"
+          # Keep the code for one test short: all of them make one irep, and
+          # the compiler refuses a jump past 32 KB of it ("too big jump
+          # offset"). What can be a method goes to Picotest::Test.
           test.list_tests.each do |t|
             f.puts "puts"
             f.puts "print '  #{klass.to_s}##{t} '"
+            f.puts "my_test.current_test = '#{t}'"
             f.puts "begin"
             f.puts "  my_test.setup"
             f.puts "  my_test.#{t}"
@@ -113,12 +126,7 @@ module Picotest
             f.puts "rescue => e"
             f.puts "  my_test.report_exception({method: '#{t}', raise_message: e.message})"
             f.puts "ensure"
-            f.puts "  begin"
-            f.puts "    my_test.teardown"
-            f.puts "  rescue => e"
-            f.puts "    my_test.report_exception({method: '#{t}', raise_message: \"teardown \#{e.class}: \#{e.message}\"})"
-            f.puts "  end"
-            f.puts "  my_test.clear_doubles"
+            f.puts "  my_test.finish_test"
             f.puts "end"
           end
           f.puts "puts"
@@ -199,20 +207,7 @@ module Picotest
         print (0 < error_count ? Picotest::RED : Picotest::GREEN)
         puts "#{k}:"
         puts "  success: #{v["success_count"]}, failure: #{failure_count}, exception: #{exception_count}, crash: #{crash_count}, skip: #{skip_count}"
-        v["failures"].each do |e|
-          puts "  #{e["method"]}: #{e["error_message"]}"
-          puts "    expected: #{e["expected"].inspect}"
-          puts "    actual:   #{e["actual"].inspect}"
-        end
-        v["exceptions"].each do |e|
-          puts "  #{e["method"]}: #{e["raise_message"]}"
-        end
-        v["crashes"].each do |crash|
-          puts "  crash:"
-          crash.split("\n").each do |line|
-            puts "    #{line}"
-          end
-        end
+        print_class_errors(v)
         (v["skipped"] || []).each do |e|
           print Picotest::YELLOW
           puts "  #{e["method"]}: skipped#{e["reason"].to_s.empty? ? "" : " (#{e["reason"]})"}"
@@ -220,17 +215,40 @@ module Picotest
         end
         print Picotest::RESET
       end
-      @load_crashes.each do |crash|
-        print Picotest::RED
-        puts "Crash in loading: #{crash[:entry]}: #{crash[:message]}"
-        print Picotest::RESET
-      end
+      print_load_crashes
       puts
       total_error_count = total_failure + total_exception + total_crash + @load_crashes.size
       total_error_count == 0 ? print(Picotest::GREEN) : print(Picotest::RED)
       puts "Total: success: #{total_success}, failure: #{total_failure}, exception: #{total_exception}, crash: #{total_crash}, crash in loading: #{@load_crashes.size}, skip: #{total_skip}"
       puts Picotest::RESET
       return total_error_count
+    end
+
+    def print_class_errors(v, prefix = "")
+      print Picotest::RED
+      v["failures"].each do |e|
+        puts "  #{prefix}#{e["method"]}: #{e["error_message"]}"
+        puts "    expected: #{e["expected"].inspect}"
+        puts "    actual:   #{e["actual"].inspect}"
+      end
+      v["exceptions"].each do |e|
+        puts "  #{prefix}#{e["method"]}: #{e["raise_message"]}"
+      end
+      v["crashes"].each do |crash|
+        puts "  #{prefix}crash:"
+        crash.split("\n").each do |line|
+          puts "    #{line}"
+        end
+      end
+      print Picotest::RESET
+    end
+
+    def print_load_crashes
+      @load_crashes.each do |crash|
+        print Picotest::RED
+        puts "Crash in loading: #{crash[:entry]}: #{crash[:message]}"
+        print Picotest::RESET
+      end
     end
 
     def load_tests(entries)

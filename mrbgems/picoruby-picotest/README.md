@@ -1,18 +1,33 @@
 ## Usage
 
+The runner is a CRuby script. It runs each test class on the target VM.
+
 ```ruby
 require "picotest"
-Picotest::Runner.run("fullpath/to/test/directory")
+error_count = Picotest::Runner.new("/absolute/path/to/test_dir").run
+exit 1 if 0 < error_count
 ```
+
+Set the environment variable `RUBY` to the path of the target VM.
+Add the `mrblib` directory of this gem to the load path of CRuby.
+
+```console
+RUBY=build/host/bin/picoruby \
+  ruby -I mrbgems/picoruby-picotest/mrblib path/to/runner.rb
+```
+
+`Picotest::Runner#run` prints a summary and returns the number of errors.
+`Picotest::Runner#print_errors` prints only the errors again.
+Use it to repeat the errors after the last of many runners.
 
 ### Filtering by filename
 
 ```ruby
 require "picotest"
-Picotest::Runner.run("fullpath/to/test/directory", "specific_test")
+Picotest::Runner.new("/absolute/path/to/test_dir", filter: "specific").run
 ```
 
-This tests only the files that include `specific_test`.
+The runner tests only the files whose name includes `specific`.
 
 ## How to write a test
 
@@ -22,7 +37,7 @@ This tests only the files that include `specific_test`.
 ```ruby
 require 'picotest'
 
-class SampleTest < PicoTest::Test
+class SampleTest < Picotest::Test
   def test_truethy
     assert(false) # => fail
   end
@@ -46,16 +61,16 @@ class SampleTest < PicoTest::Test
     end # => fail
   end
 end
-
-PicoTest::Runner.run("/absolute/path/to/test_dir")
 ```
+
+Do not call the runner in a test file. The runner loads the test file itself.
 
 ### Setup and Teardown
 
 ```ruby
 require 'picotest'
 
-class SampleTest < PicoTest::Test
+class SampleTest < Picotest::Test
   def setup
     @http_client = Net::HTTPClient.new('http://example.com')
   end
@@ -81,7 +96,7 @@ end
 ```ruby
 require 'picotest'
 
-class SampleTest < PicoTest::Test
+class SampleTest < Picotest::Test
   def test_stub
     http_client = Net::HTTPClient.new('http://example.com')
     stub(http_client).get('/') { 'Hello, World!' }
@@ -89,31 +104,27 @@ class SampleTest < PicoTest::Test
     assert_equal('Hello, World!', api.get)
   end
 end
-
-PicoTest::Runner.run("/absolute/path/to/test_dir")
 ```
 
 ```ruby
 require 'picotest'
 
-class SampleTest < PicoTest::Test
+class SampleTest < Picotest::Test
   def test_mock
     mock_any_instance_of(GPIO).read(2) { 1 } # Expect to be called with 2
     assert_equal(1, GPIO.new.read)
     # => fail because `GPIO#read` is called just once
   end
 end
-
-PicoTest::Runner.run("/absolute/path/to/test_dir")
 ```
 
 ## Cross-platform
 
 If you test on a different platform, you can use eg: `qemu-arm` to run the test.
-In this case, you need to set the environment variable `RUBY` to the path of the `picoruby` binary.
+In this case, set the environment variable `RUBY` to the full command that starts the `picoruby` binary.
 (See `mrblib/picotest/runner.rb`)
 
 ```console
 RUBY="qemu-arm build/arm-linux-gnueabihf/bin/picoruby" \
-  qemu-arm build/arm-linux-gnueabihf/bin/picoruby ~/work/mrubyc/mrubyc/test/0_runner.rb
+  ruby -I mrbgems/picoruby-picotest/mrblib path/to/runner.rb
 ```
