@@ -30,9 +30,11 @@ c_mbedtls_digest_new(mrbc_vm *vm, mrbc_value *v, int argc)
 
   int ret = MbedTLS_digest_new(ctx, alg);
   if (ret == DIGEST_FAILED_TO_SETUP) {
+    mrbc_decref(&self);
     mrbc_raise(vm, MRBC_CLASS(RuntimeError), "mbedtls_md_setup failed");
     return;
   } else if (ret == DIGEST_FAILED_TO_START) {
+    mrbc_decref(&self);
     mrbc_raise(vm, MRBC_CLASS(RuntimeError), "mbedtls_md_starts failed");
     return;
   }
@@ -93,7 +95,6 @@ c_mbedtls_digest_finish(mrbc_vm *vm, mrbc_value *v, int argc)
   }
   mrbc_value ret_value = mrbc_string_new(vm, output, out_len);
   mrbc_free(vm, output);
-  mrbc_incref(&v[0]);
   SET_RETURN(ret_value);
 }
 
