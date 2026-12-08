@@ -67,6 +67,34 @@ extern const struct RProc *
 mrb_binding_extract_proc(mrb_state *mrb, mrb_value binding);
 
 /*
+ * JS calls the exported functions at the root context, where nothing else
+ * restores the GC arena: an object left there is never freed.
+ * RESTORE_ARENA_ON_RETURN() restores it on every return of the function.
+ * Do not return a pointer into a Ruby object from such a function.
+ */
+static void
+restore_arena(int *ai)
+{
+  mrb_gc_arena_restore(global_mrb, *ai);
+}
+#define RESTORE_ARENA_ON_RETURN() \
+  __attribute__((cleanup(restore_arena))) int arena_index_ = mrb_gc_arena_save(global_mrb)
+
+/*
+ * Make a proc that owns irep. The compiler created the irep with refcnt 1 and
+ * mrb_proc_new() took its own reference. Release the compiler's, so the irep
+ * is freed with the proc.
+ */
+static struct RProc *
+debug_proc_new(mrb_state *mrb, mrc_irep *irep)
+{
+  struct RProc *proc = mrb_proc_new(mrb, (const mrb_irep *)irep);
+  mrb_irep_decref(mrb, (mrb_irep *)irep);
+  proc->e.target_class = mrb->object_class;
+  return proc;
+}
+
+/*
  * Helper: compile and execute Ruby code synchronously.
  * Returns mrb_undef_value() on compilation failure.
  * Caller must check mrb->exc for runtime errors.
@@ -85,8 +113,7 @@ debug_eval_code(mrb_state *mrb, const char *code, size_t len)
   }
 
   mrc_resolve_intern(cc, irep);
-  struct RProc *proc = mrb_proc_new(mrb, (const mrb_irep *)irep);
-  proc->e.target_class = mrb->object_class;
+  struct RProc *proc = debug_proc_new(mrb, irep);
   mrc_ccontext_free(cc);
 
   mrb->exc = NULL;
@@ -241,6 +268,8 @@ const char* mrb_get_globals_json(void) {
     return "{\"error\":\"VM not initialized\"}";
   }
 
+  RESTORE_ARENA_ON_RETURN();
+
   // Get list of global variable names directly without using task system
   global_mrb->exc = NULL;
   mrb_value names_ary = mrb_f_global_variables(global_mrb, mrb_nil_value());
@@ -324,6 +353,8 @@ const char* mrb_get_component_debug_info(const char* method) {
     return "{\"error\":\"VM not initialized\"}";
   }
 
+  RESTORE_ARENA_ON_RETURN();
+
   // Build Ruby code to call the method
   static char code_buffer[256];
   snprintf(code_buffer, sizeof(code_buffer), "$__funicular_debug__.%s", method);
@@ -345,8 +376,7 @@ const char* mrb_get_component_debug_info(const char* method) {
 
   // Create proc
   mrc_resolve_intern(cc, irep);
-  struct RProc *proc = mrb_proc_new(global_mrb, (const mrb_irep *)irep);
-  proc->e.target_class = global_mrb->object_class;
+  struct RProc *proc = debug_proc_new(global_mrb, irep);
 
   mrc_ccontext_free(cc);
 
@@ -403,6 +433,8 @@ const char* mrb_get_component_state_by_id(int component_id) {
     return "{\"error\":\"VM not initialized\"}";
   }
 
+  RESTORE_ARENA_ON_RETURN();
+
   // Build Ruby code to get both state and ivars
   static char code_buffer[512];
   snprintf(code_buffer, sizeof(code_buffer),
@@ -428,8 +460,7 @@ const char* mrb_get_component_state_by_id(int component_id) {
 
   // Create proc
   mrc_resolve_intern(cc, irep);
-  struct RProc *proc = mrb_proc_new(global_mrb, (const mrb_irep *)irep);
-  proc->e.target_class = global_mrb->object_class;
+  struct RProc *proc = debug_proc_new(global_mrb, irep);
 
   mrc_ccontext_free(cc);
 
@@ -490,6 +521,8 @@ const char* mrb_eval_string(const char* code) {
     return "{\"error\":\"Empty code\"}";
   }
 
+  RESTORE_ARENA_ON_RETURN();
+
   global_mrb->exc = NULL;
 
   // Compile the code
@@ -509,8 +542,7 @@ const char* mrb_eval_string(const char* code) {
 
   // Create proc
   mrc_resolve_intern(cc, irep);
-  struct RProc *proc = mrb_proc_new(global_mrb, (const mrb_irep *)irep);
-  proc->e.target_class = global_mrb->object_class;
+  struct RProc *proc = debug_proc_new(global_mrb, irep);
 
   mrc_ccontext_free(cc);
 
@@ -737,6 +769,8 @@ const char* mrb_debug_get_locals(void)
     return debug_json_error("no binding captured");
   }
 
+  RESTORE_ARENA_ON_RETURN();
+
   /* Temporarily clear env->cxt so local_variable_get can access
    * the suspended task's on-stack envs from the root context. */
   saved_env_cxt saved_envs[MAX_SAVED_ENVS];
@@ -881,6 +915,8 @@ const char* mrb_debug_eval_in_binding(const char* code)
   if (mrb_nil_p(g_dbg.binding)) {
     return debug_json_error("no binding captured");
   }
+
+  RESTORE_ARENA_ON_RETURN();
 
   g_dbg.eval_in_progress = TRUE;
 

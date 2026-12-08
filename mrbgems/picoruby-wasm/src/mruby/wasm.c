@@ -150,6 +150,25 @@ mrb_gc_scheduler_pending_wasm(void)
   return mrb_gc_scheduler_pending(global_mrb) ? 1 : 0;
 }
 
+// Forward declarations to avoid including mruby/irep.h and mruby/dump.h and causing redefinition errors.
+struct mrb_irep;
+void mrb_irep_decref(mrb_state *mrb, struct mrb_irep *irep);
+struct mrb_irep* mrb_read_irep_buf(mrb_state *mrb, const void *buf, size_t bufsize);
+
+/* Create a task that owns irep. The caller's reference goes away, so the irep
+   is freed with the last proc made from it. The task is a GC root by itself
+   (mrb_gc_register), and JS calls in at the root context where nothing else
+   restores the arena: an entry left there would keep the proc forever. */
+static mrb_value
+create_task_with_irep(mrc_ccontext *cc, mrc_irep *irep, mrb_value name)
+{
+  int ai = mrb_gc_arena_save(global_mrb);
+  mrb_value task = mrc_create_task(cc, irep, name, mrb_nil_value(), mrb_obj_value(global_mrb->object_class));
+  mrb_irep_decref(global_mrb, (struct mrb_irep *)irep);
+  mrb_gc_arena_restore(global_mrb, ai);
+  return task;
+}
+
 EMSCRIPTEN_KEEPALIVE
 int
 picorb_init(void)
@@ -192,8 +211,7 @@ picorb_init(void)
     return -1;
   }
 
-  main_task = mrc_create_task(cc, irep, mrb_str_new_lit(global_mrb, "main"),
-                               mrb_nil_value(), mrb_obj_value(global_mrb->object_class));
+  main_task = create_task_with_irep(cc, irep, mrb_str_new_lit(global_mrb, "main"));
   mrc_ccontext_free(cc);
 
   return 0;
@@ -233,7 +251,7 @@ picorb_create_task(const char *code)
     return -1;
   }
 
-  mrb_value task = mrc_create_task(cc, irep, mrb_nil_value(), mrb_nil_value(), mrb_obj_value(global_mrb->object_class));
+  mrb_value task = create_task_with_irep(cc, irep, mrb_nil_value());
   mrc_ccontext_free(cc);
 
   if (mrb_nil_p(task)) {
@@ -299,7 +317,7 @@ picorb_create_task_with_filename(const char *code, const char *filename)
     return -1;
   }
 
-  mrb_value task = mrc_create_task(cc, irep, mrb_nil_value(), mrb_nil_value(), mrb_obj_value(global_mrb->object_class));
+  mrb_value task = create_task_with_irep(cc, irep, mrb_nil_value());
   mrc_ccontext_free(cc);
 
   if (mrb_nil_p(task)) {
@@ -322,10 +340,6 @@ picorb_create_task_with_filename(const char *code, const char *filename)
 
   return 0;
 }
-
-// Forward declaration to avoid including mruby/dump.h and causing redefinition errors.
-struct mrb_irep;
-struct mrb_irep* mrb_read_irep_buf(mrb_state *mrb, const void *buf, size_t bufsize);
 
 EMSCRIPTEN_KEEPALIVE
 int
@@ -351,7 +365,7 @@ picorb_create_task_from_mrb(const char *mrb_data, size_t data_len)
     return -1;
   }
 
-  mrb_value task = mrc_create_task(cc, irep, mrb_nil_value(), mrb_nil_value(), mrb_obj_value(global_mrb->object_class));
+  mrb_value task = create_task_with_irep(cc, irep, mrb_nil_value());
   mrc_ccontext_free(cc);
 
   if (mrb_nil_p(task)) {
