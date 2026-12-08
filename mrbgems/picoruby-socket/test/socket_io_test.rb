@@ -483,13 +483,19 @@ class SocketIOTest < Picotest::Test
   def test_a_close_from_another_task_ends_the_wait
     server, client, sock = pair(18131)
     result = :none
-    waiter = Task.new { result = sock.wait_readable(5) }
+    waiter = Task.new do
+      result = begin
+        sock.wait_readable(5)
+      rescue IOError => e   # as in CRuby
+        e
+      end
+    end
     sleep_ms 30
     start = Task.tick
     sock.close
     waiter.join
     assert_true Task.tick - start < 1000   # well before the 5 s timeout
-    assert_equal sock, result
+    assert_equal IOError, result.class
     client.close; server.close
   end
 

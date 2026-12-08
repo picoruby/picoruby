@@ -9,6 +9,9 @@ MRuby::Gem::Specification.new('picoruby-mruby') do |spec|
   # NOTE: src/task.c has been moved to deprecated/task.c.bak
   # Load HAL gem first so mruby-task can find it
   if build.posix?
+    # Before mruby-io, which puts IO::EAGAINWaitReadable and its pair under
+    # Errno::EAGAIN only when Errno is there as it loads, else under IOError
+    spec.add_dependency 'mruby-errno', gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-errno"
     spec.add_dependency 'mruby-io', gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-io"
   end
   spec.add_dependency 'mruby-task', gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-task"
