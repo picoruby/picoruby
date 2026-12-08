@@ -2414,7 +2414,7 @@ bt_match(rx_bt *bt, int depth, uint32_t pc, size_t pos, size_t end_at)
 
 static bool
 bt_exec(const rx_shared *sh, const uint32_t *prog, size_t start, int32_t *out,
-        uint32_t *scratch)
+        bool anchored, uint32_t *scratch)
 {
   rx_bt bt;
   bt.sh = sh;
@@ -2426,7 +2426,6 @@ bt_exec(const rx_shared *sh, const uint32_t *prog, size_t start, int32_t *out,
   bt.steps = 0;
   bt.err = RX_ERR_NONE;
   for (int k = 0; k < sh->ninst; k++) bt.visit[k] = -1;
-  bool anchored = prog[H_ANCHORED] != 0;
   bool hit = false;
   size_t pos = start;
   for (;;) {
@@ -2470,6 +2469,16 @@ bool
 regex_exec(const uint32_t *prog, const uint8_t *s, size_t len, size_t start,
               int32_t *out, bool first_only, bool bytes, uint32_t *scratch)
 {
+  return regex_exec_at(prog, s, len, start, out, first_only, bytes, false,
+                       scratch);
+}
+
+bool
+regex_exec_at(const uint32_t *prog, const uint8_t *s, size_t len, size_t start,
+              int32_t *out, bool first_only, bool bytes, bool anchored,
+              uint32_t *scratch)
+{
+  anchored = anchored || prog[H_ANCHORED] != 0;
   rx_shared sh;
   sh.bytes = bytes;
   sh.code = prog + H_WORDS;
@@ -2484,11 +2493,11 @@ regex_exec(const uint32_t *prog, const uint8_t *s, size_t len, size_t start,
   *sh.err = 0;
   sh.scratch = scratch + 1;
   sh.level_words = level_words(prog[H_NINST], prog[H_NSAVE], prog[H_NLOOK]);
-  if (prog[H_BACKTRACK]) return bt_exec(&sh, prog, start, out, scratch);
+  if (prog[H_BACKTRACK]) return bt_exec(&sh, prog, start, out, anchored, scratch);
   /* every thread of the main run starts with no group set */
   int32_t init[2 * RX_MAX_GROUPS];
   for (int k = 0; k < sh.nsave; k++) init[k] = -1;
-  bool hit = run(&sh, 0, 0, start, RX_ANY_END, prog[H_ANCHORED] != 0, init,
+  bool hit = run(&sh, 0, 0, start, RX_ANY_END, anchored, init,
                  out, first_only);
   if (*sh.err) {
     if (hit && first_only) *sh.err = 0;
