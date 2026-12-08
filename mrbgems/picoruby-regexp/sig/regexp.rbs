@@ -3,6 +3,7 @@
 class Regexp
   # MatchData for a match that starts at byte offset byte_pos or later
   def __bmatch: (String str, Integer byte_pos) -> MatchData?
+  def __smatch: (String str, Integer byte_pos, bool anchored, bool fixed_anchor) -> MatchData?
   # the pattern was compiled by byte (n, or a binary pattern String)
   def __bytes?: () -> bool
   # the pattern spelled a byte, character or escape past 0x7F
