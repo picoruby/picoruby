@@ -32,6 +32,11 @@ Levels in order of severity:
 - `:warn` - Warning messages
 - `:error` - Error messages
 - `:fatal` - Fatal error messages
+- `:unknown` - Messages logged at any level
+
+`level=` and `flush_level=` also take the Integers of CRuby's `Logger::Severity`
+(`Logger::DEBUG` ... `Logger::UNKNOWN`) and Strings such as `"warn"` or `"WARN"`.
+`level` answers a Symbol.
 
 ## API
 
@@ -43,6 +48,12 @@ Levels in order of severity:
 - `warn(message)` - Log warning message
 - `error(message)` - Log error message
 - `fatal(message)` - Log fatal message
+- `unknown(message)` - Log a message at any level
+- `debug?`, `info?`, `warn?`, `error?`, `fatal?` - Whether the level lets the messages of that severity through
+- `add(severity, message = nil, progname = nil) { ... }` - As CRuby's `Logger#add`: `severity` is a `Logger::Severity` and `nil` is `UNKNOWN`; without `message`, the block gives it, or else `progname` is the message
+- `log(severity, message = nil, progname = nil) { ... }` - Same as `add`
+- `progname=(name)` - Shown before each message
+- `formatter=(formatter)` - An object answering `call(severity, time, progname, msg)`; its result is the entry, in place of the format below. `Logger::Formatter` is the format of CRuby's Logger, with `datetime_format=`
 - `level=(level)` - Change log level
 - `flush_level=(level)` - Set level that triggers immediate flush (default: :warn)
 - `flush()` - Flush buffered messages to file
@@ -58,5 +69,5 @@ Levels in order of severity:
 ## Notes
 
 - Logs to both file and STDOUT
-- Log format: `timestamp,uptime,level,message`
+- Log format: `timestamp,uptime,level,message`, where `level` is `D`, `I`, `W`, `E`, `F` or `A` (unknown), and the message is `progname: message` when there is a progname
 - Buffer is automatically flushed when full or logger is closed
