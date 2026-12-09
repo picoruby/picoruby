@@ -221,4 +221,53 @@ end
 
 class Time
   def to_date: () -> Date
+  def to_datetime: () -> DateTime
+end
+
+class Date
+  def to_datetime: () -> DateTime
+end
+
+class DateTime < Date
+  @df: Integer
+  @sf: Rational
+  @of: Integer
+  @local: [Integer, Integer]?
+
+  def self.__new_parts: (Integer jd, Integer df, Rational sf, Integer of) -> instance
+  private def __init_parts: (Integer jd, Integer df, Rational sf, Integer of) -> Integer
+  def self.__offset_seconds: (untyped of) -> Integer
+  def self.__offset_or_zero: (Integer? secs) -> Integer
+  def self.__time_seconds: (Integer h, Integer min, Integer s) -> Integer
+  def self.__time_args: (Rational? fr, Array[untyped] time) -> [Integer, Rational?]
+  private def __init_civil: (?untyped y, ?untyped m, ?untyped d, *untyped rest) -> void
+  private def __init_args: (Integer? jd, Rational? fr, Array[untyped] rest) -> void
+  def self.__new_args: (Integer? jd, Rational? fr, Array[untyped] rest) -> instance
+  def self.jd: (?untyped jd, *untyped rest) -> instance
+  def self.ordinal: (?untyped y, ?untyped yd, *untyped rest) -> instance
+  def self.commercial: (?untyped y, ?untyped w, ?untyped d, *untyped rest) -> instance
+  def self.now: (?untyped start) -> instance
+  def self.__from_time: (Time t) -> instance
+  def self.__from_hash: (Date::parts h) -> instance
+  def self.strptime: (?String str, ?String fmt, ?untyped start) -> instance
+
+  # the Julian day and the seconds into it at the offset
+  private def __local: () -> [Integer, Integer]
+  # private, as utc_offset, nsec and to_i (Date's declarations) are
+  def usec: () -> Integer
+  def sec_fraction: () -> Rational
+  def second_fraction: () -> Rational
+  def offset: () -> Rational
+  def new_offset: (?untyped of) -> DateTime
+  def +: (Integer | Rational | Float other) -> DateTime
+  def >>: (Integer | Rational | Float n) -> DateTime
+  def to_datetime: () -> DateTime
+  def strftime: (?String fmt) -> String
+  def iso8601: (?Integer n) -> String
+  def xmlschema: (?Integer n) -> String
+  def rfc3339: (?Integer n) -> String
+  def jisx0301: (?Integer n) -> String
+  def marshal_dump: () -> untyped
+  def marshal_load: (untyped a) -> void
+  def deconstruct_keys: (Array[Symbol]? keys) -> Hash[Symbol, untyped]
 end

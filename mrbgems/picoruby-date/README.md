@@ -40,6 +40,28 @@ As CRuby's (date 3.x):
 
 `Date::Infinity` is not supported.
 
+## DateTime
+
+A `Date` with a time of day and an offset from UTC, as CRuby's:
+
+```ruby
+t = DateTime.new(2024, 1, 15, 23, 30, 0, "+09:00")
+t.to_s                  # => "2024-01-15T23:30:00+09:00"
+t.offset                # => (3/8)
+t.new_offset(0).to_s    # => "2024-01-15T14:30:00+00:00"
+(t + Rational(1, 24)).to_s  # => "2024-01-16T00:30:00+09:00"
+```
+
+- `DateTime.new` (`civil`), `jd`, `ordinal`, `commercial`, `now`,
+  `parse` and its families, `strptime`; the offset is a String
+  (`"+09:00"`, `"JST"`) or a part of a day (`Rational(3, 8)`), and the last
+  argument before it may have a fraction
+- `hour`, `min` (`minute`), `sec` (`second`), `sec_fraction`,
+  `offset`, `zone`, `new_offset`, and the readers of Date in the offset
+- `+` and `>>`, `to_s`, `iso8601(n)` (`xmlschema`, `rfc3339`),
+  `rfc2822`, `httpdate`, `jisx0301(n)`, `strftime`, `inspect`
+- `to_date`, `to_time`, `Date#to_datetime`, `Time#to_datetime`
+
 ## Parsing
 
 `Date._parse` reads a day of the week, a date and a time with a zone, each
@@ -56,7 +78,8 @@ the date (a space or `T` between them), before it, or within it as asctime
 and date(1) write it (`Sun Jan 14 10:20:30 JST 2024`). `20240115T102030Z` and
 `20240115102030` are read too. The zones are `Z`, `+09`, `+0900`, `+09:00`,
 `GMT+9`, a military letter and the usual abbreviations (`JST`, `EST`, `CEST`
-and others). As in CRuby, an unknown name has no offset; names such as `Eastern Standard Time` are not known.
+and others). As in CRuby, an unknown name has no offset, and a DateTime takes
+it as UTC; names such as `Eastern Standard Time` are not known.
 
 This is not the whole of CRuby's heuristic parser. For any other string, such
 as `2024-Jan-15`, `15Jan2024`, `24-01-15`, `15.1.2024`, `H31.04.30` or one
