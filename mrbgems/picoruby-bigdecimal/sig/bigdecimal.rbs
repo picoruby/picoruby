@@ -1,0 +1,178 @@
+class BigDecimal < Numeric
+  ROUND_MODE: Integer
+  ROUND_UP: Integer
+  ROUND_DOWN: Integer
+  ROUND_HALF_UP: Integer
+  ROUND_HALF_DOWN: Integer
+  ROUND_CEILING: Integer
+  ROUND_FLOOR: Integer
+  ROUND_HALF_EVEN: Integer
+  EXCEPTION_ALL: Integer
+  EXCEPTION_NaN: Integer
+  EXCEPTION_INFINITY: Integer
+  EXCEPTION_UNDERFLOW: Integer
+  EXCEPTION_OVERFLOW: Integer
+  EXCEPTION_ZERODIVIDE: Integer
+  SIGN_NaN: Integer
+  SIGN_POSITIVE_ZERO: Integer
+  SIGN_NEGATIVE_ZERO: Integer
+  SIGN_POSITIVE_FINITE: Integer
+  SIGN_NEGATIVE_FINITE: Integer
+  SIGN_POSITIVE_INFINITE: Integer
+  SIGN_NEGATIVE_INFINITE: Integer
+  BASE: Integer
+  TEN: untyped
+  FLOAT_EXACT: bool
+  VERSION: String
+  INFINITY: BigDecimal
+  NAN: BigDecimal
+
+  self.@rounding_mode: Integer
+  self.@exception_mode: Integer
+  self.@limit: Integer
+
+  @sign: Integer
+  @coef: untyped
+  @exp: Integer
+  @special: Symbol?
+
+  def self.__pow10: (Integer n) -> untyped
+  def self.__alloc: () -> BigDecimal
+  def self.allocate: () -> bot
+  def self.__rounding_mode: () -> Integer
+  def self.__exception_mode: () -> Integer
+  def self.__limit: () -> Integer
+  def self.__make: (Integer sign, untyped coef, Integer exp, ?Integer? nd) -> BigDecimal
+  def self.__ndigits: (untyped n) -> Integer
+  def self.__special: (Symbol sym, Integer sign) -> BigDecimal
+  def self.__round: (Integer sign, untyped coef, Integer exp, Integer digits, Integer mode, ?Integer? nd) -> BigDecimal
+  def self.__round_up?: (Integer sign, untyped q, untyped r, untyped unit, Integer mode) -> bool
+  def self.__round_ratio: (Integer sign, untyped num, untyped den, Integer exp, Integer digits, Integer mode, ?Integer? nnum, ?Integer? nden) -> BigDecimal
+  def self.__parse: (String str, bool strict) -> BigDecimal
+  def self.__digits_end: (String s, Integer i, Integer len) -> Integer
+  def self.__digit?: (Integer? c) -> bool
+  def self.__from_float: (Float f, Integer prec) -> BigDecimal
+  def self.__convert: (untyped value, Integer? prec) -> BigDecimal
+  def self.__from_ratio: (untyped num, untyped den, Integer prec) -> BigDecimal
+  def self.interpret_loosely: (untyped str) -> BigDecimal
+
+  @nd: Integer
+  def __set: (Integer sign, untyped coef, Integer exp, Symbol? special, Integer nd) -> self
+  def __nd: () -> Integer
+  def __sign: () -> Integer
+  def __coef: () -> untyped
+  def __exp: () -> Integer
+  def __special: () -> Symbol?
+  def nan?: () -> bool
+  def infinite?: () -> Integer?
+  def finite?: () -> bool
+  def zero?: () -> bool
+  def nonzero?: () -> self?
+  def negative?: () -> bool
+  def positive?: () -> bool
+  def sign: () -> Integer
+  def exponent: () -> Integer
+  def scale: () -> Integer
+  def precision: () -> Integer
+  def precision_scale: () -> [Integer, Integer]
+  def n_significant_digits: () -> Integer
+  def to_s: (*untyped args) -> String
+  def self.__group: (String s, Integer n, bool from_right) -> String
+  def inspect: () -> String
+  def split: () -> [Integer, String, Integer, Integer]
+  def __word_prec: () -> Integer
+  def _dump: (?untyped level) -> String
+  def self._load: (untyped str) -> BigDecimal
+  def __check_finite: () -> void
+  def to_i: () -> untyped
+  def to_int: () -> untyped
+  def to_f: () -> Float
+  def to_r: () -> Rational
+  def <=>: (untyped other) -> Integer?
+  def __cmp_rank: () -> Integer
+  def __cmp_abs: (BigDecimal o) -> Integer
+  def __compare: (untyped other) -> Integer?
+  def <: (untyped other) -> bool
+  def <=: (untyped other) -> bool
+  def >: (untyped other) -> bool
+  def >=: (untyped other) -> bool
+  def coerce: (untyped other) -> [BigDecimal, BigDecimal]
+  def ==: (untyped other) -> bool
+  def ===: (untyped other) -> bool
+  def eql?: (untyped other) -> bool
+  def hash: () -> Integer
+
+  # bigdecimal_arith.rb
+  def self.mode: (Integer which, ?untyped value) -> Integer
+  def self.__mode_of: (untyped value) -> Integer
+  def self.limit: (?Integer? n) -> Integer
+  def self.double_fig: () -> Integer
+  def self.save_limit: [T] () { () -> T } -> T
+  def self.save_rounding_mode: [T] () { () -> T } -> T
+  def self.save_exception_mode: [T] () { () -> T } -> T
+  def self.__operand: (untyped v, Integer prec) -> BigDecimal?
+  def __coerce_prec: () -> Integer
+  def __operand!: (untyped v) -> BigDecimal
+  def __add: (BigDecimal o, bool negate) -> BigDecimal
+  def __mul: (BigDecimal o) -> BigDecimal
+  def __limited: (BigDecimal r) -> BigDecimal
+  def __digits: (BigDecimal r, Integer digits) -> BigDecimal
+  def +: (untyped other) -> BigDecimal
+  def -: (untyped other) -> BigDecimal
+  def *: (untyped other) -> BigDecimal
+  def add: (untyped other, Integer digits) -> BigDecimal
+  def sub: (untyped other, Integer digits) -> BigDecimal
+  def mult: (untyped other, Integer digits) -> BigDecimal
+  def __check_digits: (Integer digits) -> void
+  def __div: (untyped other, Integer digits) -> BigDecimal
+  def /: (untyped other) -> BigDecimal
+  def quo: (untyped other, ?Integer digits) -> BigDecimal
+  def div: (untyped other, ?Integer? digits) -> untyped
+  def __scaled: (BigDecimal o) -> [untyped, untyped, Integer]
+  def %: (untyped other) -> BigDecimal
+  def modulo: (untyped other) -> BigDecimal
+  def remainder: (untyped other) -> BigDecimal
+  def divmod: (untyped other) -> [untyped, BigDecimal]
+  def __mod_special: (BigDecimal o) -> (BigDecimal | true | nil)
+  def -@: () -> BigDecimal
+  def +@: () -> self
+  def abs: () -> BigDecimal
+
+  def __round_at: (Integer n, Integer mode) -> BigDecimal
+  def round: (*untyped args, **untyped opts) -> untyped
+  def floor: (?Integer? n) -> untyped
+  def ceil: (?Integer? n) -> untyped
+  def truncate: (?Integer? n) -> untyped
+  def __round_to: (Integer? n, Integer mode) -> untyped
+  def fix: () -> BigDecimal
+  def frac: () -> BigDecimal
+
+  # bigdecimal_util.rb
+  def to_digits: () -> String
+  def to_d: () -> self
+end
+
+class Integer
+  def to_d: () -> BigDecimal
+end
+
+class Float
+  def to_d: (?Integer precision) -> BigDecimal
+end
+
+class String
+  def to_d: () -> BigDecimal
+end
+
+class Rational
+  def to_d: (?Integer precision) -> BigDecimal
+end
+
+class NilClass
+  def to_d: () -> BigDecimal
+end
+
+module Kernel
+  def BigDecimal: (untyped value, *Integer prec) -> BigDecimal
+               | (untyped value, *Integer prec, exception: bool) -> BigDecimal?
+end

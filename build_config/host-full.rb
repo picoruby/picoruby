@@ -79,4 +79,6 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-strscan"
   # CRuby's Date (mruby VM only: Rational)
   conf.gem core: "picoruby-date"
+  # CRuby's BigDecimal (mruby VM only: Integer of any size, Rational)
+  conf.gem core: "picoruby-bigdecimal"
 end
