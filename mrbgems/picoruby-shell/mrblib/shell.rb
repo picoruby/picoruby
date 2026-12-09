@@ -133,6 +133,12 @@ class Shell
     $LOAD_PATH.clear
     $LOAD_PATH << "#{root}/lib"
     SYSTEM_ROOT[0] = root.to_s
+    if Machine.posix?
+      # Kernel#system gives this HOME to a command of the host. A reboot
+      # inherits it, and the HOME below too, so the first one stays.
+      host_home = ENV['HOME']
+      ENV['R2P2_HOST_HOME'] ||= host_home if host_home
+    end
     ENV['HOME'] = "#{root}/home"
     bin = "#{root}/bin"
     if Machine.posix?
