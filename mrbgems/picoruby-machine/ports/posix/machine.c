@@ -44,14 +44,19 @@
 #define PICORB_STDIN_BUFFER_SIZE 1024
 #endif
 
-static uint8_t stdin_buf[PICORB_STDIN_BUFFER_SIZE];
+/* A byte, or STDIN_EOF_MARK: a Ctrl-D on a terminal in canonical mode,
+ * which read() reports as 0 bytes. It ends what the reader of stdin is
+ * reading at that point, after the bytes before it, and the input goes on.
+ * The end of a pipe or a file, or a hangup, ends the reader thread. */
+#define STDIN_EOF_MARK 0x100
+static uint16_t stdin_buf[PICORB_STDIN_BUFFER_SIZE];
 static int stdin_head = 0;
 static int stdin_tail = 0;
 static pthread_mutex_t stdin_mutex = PTHREAD_MUTEX_INITIALIZER;
 static volatile bool stdin_eof = false;
 
 static bool
-ringbuffer_push(uint8_t ch)
+ringbuffer_push(uint16_t ch)
 {
   bool pushed = false;
   pthread_mutex_lock(&stdin_mutex);
@@ -66,7 +71,7 @@ ringbuffer_push(uint8_t ch)
 }
 
 static bool
-ringbuffer_pop(uint8_t *ch)
+ringbuffer_pop(uint16_t *ch)
 {
   bool popped = false;
   pthread_mutex_lock(&stdin_mutex);
@@ -185,7 +190,15 @@ stdin_reader(void *arg)
         nanosleep(&ts, NULL);
       }
     } else if (n == 0) {
-      stdin_eof = true; // real EOF (closed pipe / Ctrl-D at the OS layer)
+      if (isatty(STDIN_FILENO) && !(pfd[0].revents & POLLHUP)) {
+        /* Ctrl-D: the end of this input, not of stdin */
+        while (!ringbuffer_push(STDIN_EOF_MARK)) {
+          struct timespec ts = {0, 1000000}; // 1ms
+          nanosleep(&ts, NULL);
+        }
+        continue;
+      }
+      stdin_eof = true; // real EOF (closed pipe or file, hangup)
       break;
     } else {
       if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
@@ -333,8 +346,9 @@ picorb_hal_getchar(void)
     sigint_status = MACHINE_SIG_NONE;
     return 26; // Ctrl-Z
   }
-  uint8_t ch;
+  uint16_t ch;
   if (ringbuffer_pop(&ch)) {
+    if (ch == STDIN_EOF_MARK) return HAL_GETCHAR_EOF;
     return (int)ch;
   }
   if (stdin_eof) {
