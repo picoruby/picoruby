@@ -40,6 +40,8 @@ MRuby::Gem::Specification.new('picoruby-shell') do |spec|
       # and the gems it needs are named here with their gemdir, since a bare
       # name would be fetched from the mgem list.
       spec.rbfiles -= ["#{dir}/mrblib/kernel.rb"]
+      # and with the terminal handed to the command while it runs
+      spec.rbfiles << "#{dir}/mrblib_host/system.rb"
       spec.add_dependency 'mruby-process-spawn', gemdir: "#{mruby_gems}/mruby-process-spawn"
       spec.add_dependency 'mruby-process', gemdir: "#{mruby_gems}/mruby-process"
       spec.add_dependency 'mruby-signal', gemdir: "#{mruby_gems}/mruby-signal"
