@@ -188,7 +188,8 @@ class Shell
     #     trigger_nmble: 22
     #     led_ble: cyw43_led
     #     led_wifi: 23
-    config = YAML.load_file(config_file)
+    # An empty file loads as nil
+    config = YAML.load_file(config_file) || {}
     # @type var config: Hash[String, untyped]
     env = config['env']
     if env&.respond_to?(:keys)

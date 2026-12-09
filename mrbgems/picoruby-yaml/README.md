@@ -29,11 +29,32 @@ puts yaml
 
 ## API
 
-### Methods
+The loading and dumping methods of CRuby's `YAML` (Psych), with their
+keywords and errors:
 
-- `YAML.load(yaml_string)` - Parse YAML string and return Ruby object
-- `YAML.load_file(file_path)` - Load and parse YAML file
-- `YAML.dump(ruby_object)` - Generate YAML string from Ruby object
+- `YAML.load(yaml, permitted_classes: [Symbol], permitted_symbols: [], aliases: false, filename: nil, fallback: nil, symbolize_names: false, freeze: false)`
+- `YAML.safe_load(yaml, permitted_classes: [], ...)`: the same keywords, a
+  Symbol only if `permitted_classes` has it
+- `YAML.unsafe_load(yaml, filename: nil, fallback: false, symbolize_names: false, freeze: false)`
+- `YAML.load_file`, `YAML.safe_load_file` and `YAML.unsafe_load_file`, which
+  take a file name and the keywords above
+- `YAML.dump(obj, io = nil, options = {})` and `YAML.safe_dump(obj, io = nil, options = {})`.
+  `safe_dump` takes `permitted_classes`, `permitted_symbols`, `aliases` and
+  `stringify_names` options. Other options are taken and not used.
+- `YAML.load_tags`, `YAML.dump_tags`, `YAML.add_tag` and `YAML.remove_type`
+- The errors `YAML::Exception`, `YAML::SyntaxError`, `YAML::BadAlias`,
+  `YAML::AliasesNotEnabled`, `YAML::AnchorNotDefined` and `YAML::DisallowedClass`
+
+As in CRuby:
+
+- An empty document loads as `fallback`, which is `nil`, or `false` for
+  `unsafe_load`.
+- `load` and `safe_load` raise `YAML::AliasesNotEnabled` for an alias
+  (`*name`, `<<: *name`) unless given `aliases: true`.
+- `yaml` may be a String or anything that responds to `read`.
+
+`YAML` is not called `Psych` here. Code written for CRuby that names
+`Psych` can set `Psych = YAML`.
 
 ## Supported Types
 
@@ -47,3 +68,10 @@ puts yaml
 - This is a simple implementation, not complete YAML 1.2 spec
 - Designed to be small and simple, not fast or feature-complete
 - Does not support all YAML features (tags, multi-line scalars, etc.)
+- Tags in a document are not read: the tag tables are there for code that
+  registers its classes in them
+- A Hash key loads as a String
+- `strict_integer:` is not taken: an integer is plain digits, so `1_000`
+  is a String
+- `freeze: true` leaves the document as it is on mruby/c, which has no
+  frozen objects

@@ -2,14 +2,56 @@ module YAML
   INDICATORS: String
   HEX_DIGITS: String
 
+  class Exception < ::RuntimeError
+  end
+  class SyntaxError < Exception
+  end
+  class BadAlias < Exception
+  end
+  class AliasesNotEnabled < BadAlias
+  end
+  class AnchorNotDefined < BadAlias
+  end
+  class DisallowedClass < Exception
+  end
+
+  ALIASES_NOT_ENABLED: String
+  LOAD_TAGS: Hash[String, String]
+  DUMP_TAGS: Hash[untyped, String]
+
+  interface _Reader
+    def read: () -> String
+  end
+
   # The loaded document is a Hash, an Array or a scalar depending on the
   # source, so the return type cannot be narrowed here.
-  def self.load: (String) -> untyped
-  def self.load_file: (String) -> untyped
-  def self.dump: (Object) -> String
+  def self.load: (String | _Reader yaml, ?permitted_classes: Array[Class], ?permitted_symbols: Array[Symbol],
+                  ?aliases: bool, ?filename: String?, ?fallback: untyped, ?symbolize_names: bool,
+                  ?freeze: bool) -> untyped
+  def self.safe_load: (String | _Reader yaml, ?permitted_classes: Array[Class], ?permitted_symbols: Array[Symbol],
+                       ?aliases: bool, ?filename: String?, ?fallback: untyped, ?symbolize_names: bool,
+                       ?freeze: bool) -> untyped
+  def self.unsafe_load: (String | _Reader yaml, ?filename: String?, ?fallback: untyped, ?symbolize_names: bool,
+                         ?freeze: bool) -> untyped
+  def self.load_file: (String filename, ?permitted_classes: Array[Class], ?permitted_symbols: Array[Symbol],
+                       ?aliases: bool, ?fallback: untyped, ?symbolize_names: bool, ?freeze: bool) -> untyped
+  def self.safe_load_file: (String filename, ?permitted_classes: Array[Class], ?permitted_symbols: Array[Symbol],
+                            ?aliases: bool, ?fallback: untyped, ?symbolize_names: bool, ?freeze: bool) -> untyped
+  def self.unsafe_load_file: (String filename, ?fallback: untyped, ?symbolize_names: bool, ?freeze: bool) -> untyped
+  def self.dump: (untyped o, ?untyped io, ?Hash[Symbol, untyped]? options) -> untyped
+  def self.safe_dump: (untyped o, ?untyped io, ?Hash[Symbol, untyped]? options) -> untyped
+  def self.load_tags: () -> Hash[String, String]
+  def self.dump_tags: () -> Hash[untyped, String]
+  def self.add_tag: (String tag, Class klass) -> String
+  def self.remove_type: (String type_tag) -> String?
 
-  private def self.parse: (String) -> untyped
-  private def self.parse_value: (String, ?Hash[String, untyped]?) -> untyped
+  private def self.read_text: (String | _Reader) -> String
+  private def self.read_file: (String) -> String
+  private def self.check_classes: (untyped root, bool dumping, Array[Class] permitted_classes,
+                                   Array[Symbol] permitted_symbols, bool aliases, bool stringify_names) -> void
+  private def self.finish: (untyped doc, bool symbolize_names, bool freeze) -> untyped
+  private def self.parse: (String, ?bool) -> untyped
+  private def self.parse_value: (String, ?Hash[String, untyped]?, ?bool) -> untyped
   private def self.anchor_only: (String?) -> String?
   private def self.replace_anchor: (Hash[String, untyped], untyped, untyped) -> void
   private def self.assign: (Hash[untyped, untyped], untyped, untyped) -> void
@@ -23,7 +65,7 @@ module YAML
   private def self.strip_comment: (String) -> String
   private def self.parse_double_quoted: (String) -> String?
   private def self.parse_single_quoted: (String) -> String?
-  private def self.parse_flow: (String, Integer, Hash[String, untyped]?) -> (Array[untyped] | Hash[untyped, untyped] | nil)
+  private def self.parse_flow: (String, Integer, Hash[String, untyped]?, ?bool) -> (Array[untyped] | Hash[untyped, untyped] | nil)
   private def self.utf8_char: (Integer) -> String
   private def self.serialize: (Object, ?Integer) -> String
   private def self.count_leading_spaces: (String) -> Integer
