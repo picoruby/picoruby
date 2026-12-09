@@ -33,7 +33,17 @@ MRuby::Gem::Specification.new('picoruby-shell') do |spec|
     if build.femtoruby?
       spec.add_dependency 'picoruby-dir'
     elsif build.picoruby?
-      spec.add_dependency 'mruby-dir', gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-dir"
+      mruby_gems = "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems"
+      spec.add_dependency 'mruby-dir', gemdir: "#{mruby_gems}/mruby-dir"
+      # Kernel#system runs a command of the host, as CRuby's does, rather
+      # than a job of this shell: mrblib/kernel.rb is left out. mruby-process
+      # and the gems it needs are named here with their gemdir, since a bare
+      # name would be fetched from the mgem list.
+      spec.rbfiles -= ["#{dir}/mrblib/kernel.rb"]
+      spec.add_dependency 'mruby-process-spawn', gemdir: "#{mruby_gems}/mruby-process-spawn"
+      spec.add_dependency 'mruby-process', gemdir: "#{mruby_gems}/mruby-process"
+      spec.add_dependency 'mruby-signal', gemdir: "#{mruby_gems}/mruby-signal"
+      spec.add_dependency 'mruby-struct', gemdir: "#{mruby_gems}/mruby-struct"
     end
   end
 
