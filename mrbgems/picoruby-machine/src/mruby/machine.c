@@ -545,6 +545,17 @@ mrb_s__sigint_pending_p(mrb_state *mrb, mrb_value self)
   sigint_pending = 0;
   return mrb_true_value();
 }
+
+/* Machine.__host_terminal(to_host): hand the terminal to a command of the
+ * host, or take it back (see Machine_host_terminal) */
+static mrb_value
+mrb_s__host_terminal(mrb_state *mrb, mrb_value self)
+{
+  mrb_bool to_host;
+  mrb_get_args(mrb, "b", &to_host);
+  Machine_host_terminal(to_host);
+  return mrb_nil_value();
+}
 #else
 /* Elsewhere nothing catches SIGINT for a trap (r2p2's shell delivers it).
  * The methods exist all the same, so that mrblib needs no respond_to? on
@@ -561,6 +572,14 @@ static mrb_value
 mrb_s__sigint_pending_p(mrb_state *mrb, mrb_value self)
 {
   return mrb_false_value();
+}
+
+static mrb_value
+mrb_s__host_terminal(mrb_state *mrb, mrb_value self)
+{
+  mrb_bool to_host;
+  mrb_get_args(mrb, "b", &to_host);
+  return mrb_nil_value();
 }
 #endif
 
@@ -619,6 +638,7 @@ mrb_picoruby_machine_gem_init(mrb_state* mrb)
 #endif
   mrb_define_class_method_id(mrb, module_Machine, MRB_SYM(__trap_sigint), mrb_s__trap_sigint, MRB_ARGS_REQ(1));
   mrb_define_class_method_id(mrb, module_Machine, MRB_SYM_Q(__sigint_pending), mrb_s__sigint_pending_p, MRB_ARGS_NONE());
+  mrb_define_class_method_id(mrb, module_Machine, MRB_SYM(__host_terminal), mrb_s__host_terminal, MRB_ARGS_REQ(1));
 }
 
 void

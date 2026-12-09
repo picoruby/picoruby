@@ -29,6 +29,20 @@ enum {
 #if defined(PICORB_PLATFORM_POSIX)
 __attribute__((weak)) volatile sig_atomic_t sigint_status;
 __attribute__((weak)) int exit_status;
+
+struct termios;
+/*
+ * A command of the host (Kernel#system) gets the terminal as the process
+ * found it. r2p2 sets the terminal to raw mode at startup: it gives the
+ * settings it found here. Without them a command gets the current ones.
+ */
+void Machine_set_host_termios(const struct termios *settings);
+/*
+ * Hand the terminal to a command of the host (true), and take it back
+ * (false). While the command has it, the stdin reader thread reads
+ * nothing, and the terminal has the settings above, Ctrl-Z disabled.
+ */
+void Machine_host_terminal(bool to_host);
 #else
 extern volatile int sigint_status;
 #endif

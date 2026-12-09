@@ -13,6 +13,7 @@ class Shell
 
   type device_t = GPIO | ADC | I2C | SPI | UART | PWM | CYW43::GPIO
   DeviceInstances: Hash[String, device_t | nil]
+  SYSTEM_ROOT: Array[String]
   def self.get_device: (:gpio, String | Symbol name) -> GPIO?
                      | (:adc,  String | Symbol name) -> ADC?
                      | (:i2c,  String | Symbol name) -> I2C?

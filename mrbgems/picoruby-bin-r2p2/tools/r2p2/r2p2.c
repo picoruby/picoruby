@@ -99,6 +99,8 @@ init_posix(void)
 {
   // Get the original terminal attributes
   tcgetattr(0, &orig_termios);
+  // A command of the host (Kernel#system) runs with them
+  Machine_set_host_termios(&orig_termios);
 
   // Restore terminal on any exit path, and reboot if requested
   atexit(cleanup_and_maybe_reboot);
