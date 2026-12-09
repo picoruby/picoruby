@@ -51,6 +51,18 @@ gem_index(const char *name)
   }
 }
 
+/* Run the initializer and the model of prebuilt_gems[i], as require does */
+static bool
+require_gem(mrbc_vm *vm, int i)
+{
+  if (prebuilt_gems[i].initializer) prebuilt_gems[i].initializer(vm);
+  if (prebuilt_gems[i].mrb) {
+    if (!picoruby_load_model(prebuilt_gems[i].mrb)) return false;
+  }
+  prebuilt_gems[i].required = true;
+  return true;
+}
+
 static void
 c_extern(mrbc_vm *vm, mrbc_value *v, int argc)
 {
@@ -73,14 +85,10 @@ c_extern(mrbc_vm *vm, mrbc_value *v, int argc)
     force = true;
   }
   if ((force || !prebuilt_gems[i].required)) {
-    if (prebuilt_gems[i].initializer) prebuilt_gems[i].initializer(vm);
-    if (prebuilt_gems[i].mrb) {
-      if (!picoruby_load_model(prebuilt_gems[i].mrb)) {
-        SET_NIL_RETURN();
-        return;
-      }
+    if (!require_gem(vm, i)) {
+      SET_NIL_RETURN();
+      return;
     }
-    prebuilt_gems[i].required = true;
     SET_TRUE_RETURN();
   } else {
     SET_FALSE_RETURN();
@@ -96,6 +104,17 @@ picoruby_load_model_by_name(const char *gem)
   if (i < 0) return false;
   if (!prebuilt_gems[i].mrb) return true;
   return picoruby_load_model(prebuilt_gems[i].mrb);
+}
+
+/* require of a built-in gem: true when it is loaded, now or before. A
+ * later `require` of it in Ruby answers false and loads nothing again. */
+bool
+picoruby_require(mrbc_vm *vm, const char *gem)
+{
+  int i = gem_index(gem);
+  if (i < 0) return false;
+  if (prebuilt_gems[i].required) return true;
+  return require_gem(vm, i);
 }
 
 void

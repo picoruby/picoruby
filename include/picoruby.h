@@ -84,6 +84,7 @@ static inline void picorb_free(mrbc_vm *vm, void *ptr)
 
 void picoruby_init_require(mrbc_vm *vm);
 bool picoruby_load_model_by_name(const char *gem);
+bool picoruby_require(mrbc_vm *vm, const char *gem);
 
 #elif defined(PICORB_VM_MRUBY)
 

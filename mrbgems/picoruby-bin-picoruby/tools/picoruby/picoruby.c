@@ -587,13 +587,16 @@ main(int argc, char **argv)
     cc->no_exec = TRUE;
 
 #if defined(PICORB_VM_MRUBYC)
-  picoruby_load_model_by_name("machine"); // Includes Kernel.puts etc. for PicoRuby
+  /* Kernel#puts, #gets etc. for PicoRuby. Required, not only loaded: the C
+   * methods that #gets calls come with it, and `require "machine"` in a
+   * script does not load the Ruby part again. */
+  picoruby_require(vm, "machine");
 #endif
 
   for (int i = 0; i < args.libc; i++) {
 #if defined(PICORB_VM_MRUBY)
 #elif defined(PICORB_VM_MRUBYC)
-    if (picoruby_load_model_by_name(args.libv[i])) {
+    if (picoruby_require(vm, args.libv[i])) {
       /* built-in library */
       continue;
     } else
