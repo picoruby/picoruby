@@ -14,6 +14,8 @@ BigDecimal("1.2345").round(2)            #=> 0.123e1
 BigDecimal("-1234567.891").to_s("3F")    #=> "-1 234 567.891"
 1 + BigDecimal("0.5")                    #=> 0.15e1
 "1.5".to_d                               #=> 0.15e1
+BigDecimal("2").sqrt(20)                 #=> 0.14142135623730950488e1
+BigMath.log(BigDecimal("10"), 20)        #=> 0.2302585092994045684e1
 ```
 
 A finite value is a sign, an Integer coefficient and a power of ten; NaN
@@ -30,8 +32,8 @@ modes of `BigDecimal.mode` apply as there.
 - `bigdecimal/util` (`to_d` on Integer, Float, String, Rational and nil) is
   there from the start: the mruby VM loads a gem's code when the program
   starts, and `require "bigdecimal/util"` only marks it loaded.
-- `bigdecimal/math` (`BigMath.PI`, `BigMath.sin` and the rest) is not
-  provided.
+- Of `BigMath`, only `exp` and `log` are here; `bigdecimal/math`
+  (`BigMath.PI`, `BigMath.sin` and the rest) is not provided.
 - `1 == BigDecimal("1")` is false and `Rational(1, 2) + BigDecimal("1")`
   raises TypeError: mruby's `Integer#==` and `Float#==` do not ask an
   operand of another class, and Rational's operators do not call `coerce`.
@@ -44,3 +46,7 @@ modes of `BigDecimal.mode` apply as there.
   CRuby's in the last digit: CRuby rounds there in double arithmetic.
 - It is slower than CRuby's, which is in C, most on long numbers (tens of
   thousands of digits).
+
+`**`, `power`, `sqrt`, `BigMath.exp` and `BigMath.log`
+(`mrblib/bigdecimal_power.rb`) come from the Ruby half of CRuby's
+bigdecimal 4.1.3, under Ruby's license or the BSD-2-Clause license.

@@ -150,6 +150,32 @@ class BigDecimal < Numeric
   # bigdecimal_util.rb
   def to_digits: () -> String
   def to_d: () -> self
+
+  # bigdecimal_power.rb
+  module Internal
+    EXTRA_PREC: Integer
+    def self.coerce_to_bigdecimal: (untyped x, Integer prec, Symbol method_name) -> BigDecimal
+    def self.coerce_validate_prec: (untyped prec, Symbol method_name, ?bool accept_zero) -> Integer
+    def self.infinity_computation_result: () -> BigDecimal
+    def self.underflow_computation_result: () -> BigDecimal
+    def self.nan_computation_result: () -> BigDecimal
+    def self.newton_loop: (Integer prec, ?Integer initial_precision, ?Integer safe_margin) { (Integer) -> void } -> void
+    def self.float_log: (BigDecimal x) -> Float
+    def self.taylor_sum_binary_splitting: (BigDecimal x, Integer ds_size, Integer prec) -> BigDecimal
+  end
+  def _decimal_shift: (Integer i) -> BigDecimal
+  def **: (untyped y) -> BigDecimal
+  def power: (untyped y, ?untyped prec) -> BigDecimal
+  def sqrt: (untyped prec) -> BigDecimal
+end
+
+module BigMath
+  def self.log: (untyped x, untyped prec) -> BigDecimal
+  def self.__exp_binary_splitting: (BigDecimal x, Integer prec) -> BigDecimal
+  def self.exp: (untyped x, untyped prec) -> BigDecimal
+  private
+  def log: (untyped x, untyped prec) -> BigDecimal
+  def exp: (untyped x, untyped prec) -> BigDecimal
 end
 
 class Integer
