@@ -48,6 +48,75 @@ class Date
   def self.commercial: (?untyped y, ?untyped w, ?untyped d, ?untyped start) -> instance
   def self.today: (?untyped start) -> instance
 
+  # date_parse.rb
+  ZONE_HOURS: Hash[String, Integer | Float]
+  ZONE_LETTERS: String
+  ZONE_PATTERN: String
+  PARSE_COMPACT: Regexp
+  PARSE_TIME: Regexp
+  PARSE_WDAY: Regexp
+  PARSE_YMD: Regexp
+  PARSE_DMY: Regexp
+  PARSE_MDY: Regexp
+  PARSE_MY: Regexp
+  PARSE_WEEK: Regexp
+  PARSE_YDAY: Regexp
+  ISO_EXTENDED: Regexp
+  ISO_BASIC: Regexp
+  ISO_TIME: Regexp
+  ISO_BASIC_TIME: Regexp
+  RFC3339: Regexp
+  XMLSCHEMA: Regexp
+  XMLSCHEMA_TIME: Regexp
+  WDAY: String
+  MON: String
+  HMS: String
+  RFC2822: Regexp
+  HTTPDATE: Regexp
+  HTTPDATE_850: Regexp
+  HTTPDATE_ASCTIME: Regexp
+  FRAG_KINDS: Array[[Symbol?, Array[Symbol]]]
+  STRPTIME_NUMBERS: Hash[String, [Symbol, Integer, Integer, Integer, bool]]
+  STRPTIME_FORMATS: Hash[String, String]
+  STRPTIME_ZONE: Regexp
+  type parts = Hash[Symbol, untyped]
+  def self.__zone_to_offset: (String zone) -> Integer?
+  def self.__name_index: (Array[String] | Array[String?] names, String word) -> Integer?
+  def self.__year: (String s, ?bool comp) -> Integer
+  def self.__set_time: (parts h, String? hour, String? min, String? sec, String? frac, String? zone) -> parts
+  def self.__check_str: (untyped str, ?Integer? limit) -> String
+  def self._parse: (String str, ?bool comp, ?limit: Integer?) -> parts
+  def self.__around_time: (String pre, String post) -> String?
+  def self.__parse_date: (parts h, String s, bool comp) -> parts?
+  def self._iso8601: (String? str, ?limit: Integer?) -> parts
+  def self._rfc3339: (String? str, ?limit: Integer?) -> parts
+  def self._xmlschema: (String? str, ?limit: Integer?) -> parts
+  def self.__ymd_match: (Regexp re, String? str, Integer? limit) -> parts?
+  def self._rfc2822: (String? str, ?limit: Integer?) -> parts
+  def self._rfc822: (String? str, ?limit: Integer?) -> parts
+  def self._httpdate: (String? str, ?limit: Integer?) -> parts
+  def self.__dmy_hash: (MatchData m, Integer year) -> parts
+  def self.__frag_kind: (parts h) -> Symbol?
+  def self.__hash_jd: (parts h) -> Integer?
+  def self.__complete: (parts h) -> parts
+  def self.__weeknum_jd: (Integer y, Integer w, Integer wday, Integer monday) -> Integer?
+  def self.__from_hash: (parts h) -> instance
+  def self.parse: (?String str, ?bool comp, ?untyped start, ?limit: Integer?) -> instance
+  def self.iso8601: (?String str, ?untyped start, ?limit: Integer?) -> instance
+  def self.rfc3339: (?String str, ?untyped start, ?limit: Integer?) -> instance
+  def self.xmlschema: (?String str, ?untyped start, ?limit: Integer?) -> instance
+  def self.rfc2822: (?String str, ?untyped start, ?limit: Integer?) -> instance
+  def self.rfc822: (?String str, ?untyped start, ?limit: Integer?) -> instance
+  def self.httpdate: (?String str, ?untyped start, ?limit: Integer?) -> instance
+  def self._strptime: (String str, ?String fmt) -> parts?
+  def self.__strptime: (parts h, String str, Integer si, String fmt) -> Integer?
+  def self.__strptime_number?: (String fmt, Integer fi) -> bool
+  def self.__digits: (String str, Integer si, Integer max) -> String
+  def self.__strptime_conv: (parts h, String str, Integer si, String conv, bool number_next) -> Integer?
+  def self.__strptime_signed: (parts h, String str, Integer si, String conv, bool number_next) -> Integer?
+  def self.__strptime_name: (parts h, Symbol key, Array[String] | Array[String?] names, String str, Integer si) -> Integer?
+  def self.strptime: (?String str, ?String fmt, ?untyped start) -> instance
+
   def initialize: (*untyped args) -> void
   private def __init_civil: (?untyped y, ?untyped m, ?untyped d, ?untyped start) -> void
   private def __init_jd: (Integer jd, ?Rational? fr) -> void

@@ -12,4 +12,6 @@ MRuby::Gem::Specification.new('picoruby-date') do |spec|
   spec.add_dependency 'mruby-bigint', gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-bigint"
   # Time, and Time::Strftime, which formats a Date too
   spec.add_dependency 'picoruby-time'
+  # Date._parse
+  spec.add_dependency 'picoruby-regexp'
 end
