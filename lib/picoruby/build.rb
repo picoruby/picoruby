@@ -50,7 +50,7 @@ module MRuby
       # generated its templates in place still holds them (ignored by git),
       # and those are from the Prism of that time.
       cc.include_paths << "#{build_root}/prism/include"
-      cc.include_paths << "#{MRUBY_ROOT}/mrbgems/mruby-compiler/lib/prism/include"
+      cc.include_paths << "#{MRUBY_ROOT}/mrbgems/mruby-compiler/vendor/prism/include"
       # Workaround: To avoid error in compiling gem_init.c
       cc.include_paths << "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/include"
       # Pass PICORUBY_VERSION to mruby-compiler
