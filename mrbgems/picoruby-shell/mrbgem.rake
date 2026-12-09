@@ -42,6 +42,8 @@ MRuby::Gem::Specification.new('picoruby-shell') do |spec|
       spec.rbfiles -= ["#{dir}/mrblib/kernel.rb"]
       # and with the terminal handed to the command while it runs
       spec.rbfiles << "#{dir}/mrblib_host/system.rb"
+      # File::Stat for ls, which mruby-io does not define
+      spec.rbfiles << "#{dir}/mrblib_host/file_stat.rb"
       spec.add_dependency 'mruby-process-spawn', gemdir: "#{mruby_gems}/mruby-process-spawn"
       spec.add_dependency 'mruby-process', gemdir: "#{mruby_gems}/mruby-process"
       spec.add_dependency 'mruby-signal', gemdir: "#{mruby_gems}/mruby-signal"
