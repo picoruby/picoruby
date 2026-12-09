@@ -544,6 +544,17 @@ sigint_service(mrb_state *mrb, void *ud)
   mrb_gc_arena_restore(mrb, ai);
 }
 
+static void
+install_on_sigint(void)
+{
+  struct sigaction sa;
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_handler = on_sigint;
+  sa.sa_flags = SA_RESTART;     /* a read in progress goes on */
+  sigemptyset(&sa.sa_mask);
+  sigaction(SIGINT, &sa, NULL);
+}
+
 /* Machine.__trap_sigint(on, runner = nil): catch SIGINT for a Ruby handler,
  * or stop. runner is the Proc a task runs for each SIGINT, of Ruby code. */
 static mrb_value
@@ -560,14 +571,9 @@ mrb_s__trap_sigint(mrb_state *mrb, mrb_value self)
     if (sigaction(SIGINT, NULL, &current) != 0 || current.sa_handler != SIG_DFL) {
       return mrb_false_value();   /* someone else handles SIGINT */
     }
-    struct sigaction sa;
-    memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = on_sigint;
-    sa.sa_flags = SA_RESTART;     /* a read in progress goes on */
-    sigemptyset(&sa.sa_mask);
     picorb_scheduler_service_add(mrb, sigint_service, NULL);
     sigint_pending = 0;
-    sigaction(SIGINT, &sa, NULL);
+    install_on_sigint();
     sigint_trapped = true;
   }
   else if (!on && sigint_trapped) {
@@ -589,13 +595,25 @@ mrb_s__sigint_pending_p(mrb_state *mrb, mrb_value self)
 }
 
 /* Machine.__host_terminal(to_host): hand the terminal to a command of the
- * host, or take it back (see Machine_host_terminal) */
+ * host, or take it back (see Machine_host_terminal). The handover puts a
+ * handler that does nothing in place of SIGINT's. A Ruby trap of SIGINT
+ * stays all the same: CRuby runs it for a Ctrl-C that the command gets too.
+ * A trap that a handler removed while the command ran stays removed. */
 static mrb_value
 mrb_s__host_terminal(mrb_state *mrb, mrb_value self)
 {
   mrb_bool to_host;
   mrb_get_args(mrb, "b", &to_host);
   Machine_host_terminal(to_host);
+  if (to_host) {
+    if (sigint_trapped) install_on_sigint();
+  }
+  else if (!sigint_trapped && !Machine_host_terminal_p()) {
+    struct sigaction current;
+    if (sigaction(SIGINT, NULL, &current) == 0 && current.sa_handler == on_sigint) {
+      signal(SIGINT, SIG_DFL);
+    }
+  }
   return mrb_nil_value();
 }
 #else
