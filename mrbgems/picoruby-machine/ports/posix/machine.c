@@ -268,7 +268,10 @@ static bool host_termios_given = false;
 static struct termios own_termios;
 static int own_flags;
 static bool own_termios_saved = false;
-static bool terminal_handed = false;
+/* How many commands hold the terminal: tasks run while a command does,
+ * so another task can start one too. The first takes the terminal from
+ * this process and the last gives it back. */
+static int terminal_holders = 0;
 static struct sigaction own_sigint;
 static struct sigaction own_sigquit;
 
@@ -293,7 +296,7 @@ void
 Machine_host_terminal(bool to_host)
 {
   if (to_host) {
-    if (terminal_handed) return;
+    if (0 < terminal_holders++) return;
     reader_pause();
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -310,10 +313,10 @@ Machine_host_terminal(bool to_host)
       t.c_cc[VSUSP] = _POSIX_VDISABLE;
       tcsetattr(STDIN_FILENO, TCSANOW, &t);
     }
-    terminal_handed = true;
   }
   else {
-    if (!terminal_handed) return;
+    if (terminal_holders <= 0) return;
+    if (0 < --terminal_holders) return;
     if (own_termios_saved) {
       /* What the command left unread, such as a Ctrl-Z typed to it, is
        * not input to this process */
@@ -324,8 +327,13 @@ Machine_host_terminal(bool to_host)
     sigaction(SIGINT, &own_sigint, NULL);
     sigaction(SIGQUIT, &own_sigquit, NULL);
     reader_resume();
-    terminal_handed = false;
   }
+}
+
+bool
+Machine_host_terminal_p(void)
+{
+  return 0 < terminal_holders;
 }
 
 static inline void

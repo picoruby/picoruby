@@ -41,8 +41,11 @@ void Machine_set_host_termios(const struct termios *settings);
  * Hand the terminal to a command of the host (true), and take it back
  * (false). While the command has it, the stdin reader thread reads
  * nothing, and the terminal has the settings above, Ctrl-Z disabled.
+ * Calls nest: the terminal comes back after the last command ends.
  */
 void Machine_host_terminal(bool to_host);
+/* Whether a command of the host has the terminal now */
+bool Machine_host_terminal_p(void);
 #else
 extern volatile int sigint_status;
 #endif

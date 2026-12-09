@@ -245,12 +245,24 @@ raise_sigtstp(mrb_state *mrb)
   mrb_raise(mrb, class_SignalException, "SIGTSTP");
 }
 
-static mrb_value
-mrb_machine_check_signal(mrb_state *mrb, mrb_value self)
+/* Let the console notice a Ctrl-C or Ctrl-Z. While a command of the host
+ * has the terminal, its mode is the command's: the terminal is left as
+ * it is, and this process gets no signal from it. */
+static void
+check_console(void)
 {
+#if defined(PICORB_PLATFORM_POSIX)
+  if (Machine_host_terminal_p()) return;
+#endif
   io_raw_bang(true);
   Machine_tud_task();
   io_cooked_bang();
+}
+
+static mrb_value
+mrb_machine_check_signal(mrb_state *mrb, mrb_value self)
+{
+  check_console();
   if (sigint_status == MACHINE_SIGINT_RECEIVED) {
     sigint_status = MACHINE_SIG_NONE;
     raise_interrupt(mrb);
@@ -269,9 +281,7 @@ mrb_machine_check_signal(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_machine_poll_signal(mrb_state *mrb, mrb_value self)
 {
-  io_raw_bang(true);
-  Machine_tud_task();
-  io_cooked_bang();
+  check_console();
   if (sigint_status == MACHINE_SIGINT_RECEIVED) {
     sigint_status = MACHINE_SIG_NONE;
     return mrb_symbol_value(MRB_SYM(INT));
