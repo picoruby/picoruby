@@ -95,6 +95,10 @@ mrb_sandbox_initialize(mrb_state *mrb, mrb_value self)
   mrb_iv_set(mrb, self, MRB_IVSYM(name), name);
 
   mrb_value task = mrc_create_task(ss->cc, ss->irep, name, mrb_nil_value(), mrb_obj_value(mrb->object_class));
+  /* mrc_create_task() has interned the irep's symbols: nothing reads the
+     compile context any more. Free it now rather than at the next compile
+     or when the Sandbox is collected. */
+  free_ccontext(ss);
 
   mrb_gc_register(mrb, task);
   ss->task = task;
@@ -124,8 +128,13 @@ sandbox_compile_sub(mrb_state *mrb, SandboxState *ss, const uint8_t *script, con
   if (ss->irep) mrc_resolve_intern(ss->cc, ss->irep);
   ss->options = ss->cc->options;
   ss->cc->options = NULL;
+  /* Nothing reads the compile context after this point: the symbols are
+     interned, the options are back in the sandbox and a failed compile
+     reports nothing from the diagnostics. Free it now; kept until the
+     next compile or the GC, it holds the parser's arena (the whole parse
+     tree) and constant pool for as long as the Sandbox lives. */
+  free_ccontext(ss);
   if (!ss->irep) {
-    free_ccontext(ss);
     return FALSE;
   }
 //  mrb_debug_info_alloc(mrb, ss->irep);
