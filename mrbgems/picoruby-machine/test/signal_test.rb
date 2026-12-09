@@ -127,4 +127,25 @@ class SignalTest < Picotest::Test
     assert_equal "from the handler", message
     assert_true unwound
   end
+
+  # The main program waits while the handler runs, as CRuby's main thread
+  # runs it: nothing of the main program comes between :h1 and :h2
+  def test_main_program_waits_while_the_handler_runs
+    skip "this process does not catch SIGINT" unless catches_sigint?
+    log = []
+    old = Signal.trap(:INT) { log << :h1; sleep 0.05; log << :h2 }
+    begin
+      interrupt_self
+      start = Machine.uptime_us
+      while !log.include?(:h2) && Machine.uptime_us - start < 2_000_000
+        log << :m
+        sleep 0.01
+      end
+    ensure
+      Signal.trap(:INT, old || "DEFAULT")
+    end
+    i = log.index(:h1)
+    assert_not_nil i
+    assert_equal :h2, log[i.to_i + 1]
+  end
 end

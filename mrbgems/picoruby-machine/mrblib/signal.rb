@@ -41,14 +41,24 @@ module Signal
     old_handler
   end
 
-  # The task of a caught SIGINT. What the handler raises (exit's SystemExit
-  # too) belongs to the program, as in CRuby, where the handler runs in the
-  # main thread: it is raised where the main task is.
+  # The task of a caught SIGINT. In CRuby the handler runs in the main
+  # thread, so the main task is suspended while it runs (its sleep or wait
+  # goes on after), and what the handler raises (exit's SystemExit too) is
+  # raised where the main task is. A main task suspended already, by a job
+  # control of the program, is left as it is.
   def self.__run_sigint
-    self.raise(:INT)
-  rescue Exception => e
-    # nil from a main task that has ended
-    Kernel.raise e unless Task.get("main")&.raise(e)
+    main = Task.get("main")
+    held = main if main && main.status != "SUSPENDED"
+    held&.suspend
+    begin
+      self.raise(:INT)
+    rescue Exception => e
+      # nil from a main task that has ended
+      Kernel.raise e unless main&.raise(e)
+    ensure
+      # a raise woke it already: then this does nothing
+      held&.resume
+    end
   end
 
   # Run the handler of a SIGINT the process caught since the last call, as
