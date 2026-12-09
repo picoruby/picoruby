@@ -445,6 +445,13 @@ class TimeTest < Picotest::Test
 
   # ---- strftime ----
 
+  # the sign of a negative number counts in the width
+  def test_strftime_of_a_negative_year
+    t = Time.utc(-5, 1, 2)
+    assert_equal("-0005|-00005|-5|   -5|    -5|-05", t.strftime("%Y|%6Y|%-Y|%_Y|%_6Y|%03Y"))
+    assert_equal("-12345", Time.utc(-12345, 1, 2).strftime("%Y"))
+  end
+
   def test_strftime_basic
     t = Time.utc(2025, 3, 4, 5, 6, 7)
     assert_equal("2025-03-04 05:06:07", t.strftime("%Y-%m-%d %H:%M:%S"))

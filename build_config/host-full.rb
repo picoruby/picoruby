@@ -77,4 +77,6 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-digest"
   # CRuby's StringScanner over picoruby-regexp
   conf.gem core: "picoruby-strscan"
+  # CRuby's Date (mruby VM only: Rational)
+  conf.gem core: "picoruby-date"
 end

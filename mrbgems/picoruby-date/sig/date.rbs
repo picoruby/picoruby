@@ -1,0 +1,155 @@
+class Date
+  include Comparable
+  include Time::Strftime
+
+  class Error < ArgumentError
+  end
+
+  MONTHNAMES: Array[String?]
+  ABBR_MONTHNAMES: Array[String?]
+  DAYNAMES: Array[String]
+  ABBR_DAYNAMES: Array[String]
+  ITALY: Integer
+  ENGLAND: Integer
+  JULIAN: Float
+  GREGORIAN: Float
+  UNIX_EPOCH_JD: Integer
+  MJD_EPOCH_JD: Integer
+  LD_EPOCH_JD: Integer
+
+  @jd: Integer
+  @civil: [Integer, Integer, Integer]?
+  @fr: Rational?
+
+  def self.__civil_to_jd: (Integer y, Integer m, Integer d) -> Integer
+  def self.__jd_to_civil: (Integer jd) -> [Integer, Integer, Integer]
+  def self.__float_r: (Float f, Integer unit) -> Rational
+  def self.__radd: (Integer | Rational a, Integer | Rational b) -> Rational
+  def self.gregorian_leap?: (Integer y) -> bool
+  def self.leap?: (Integer y) -> bool
+  def self.julian_leap?: (Integer y) -> bool
+  def self.__days_in_month: (Integer y, Integer m) -> Integer
+  def self.__days_in_year: (Integer y) -> Integer
+  def self.__split: (untyped v, String name, ?Integer per_day) -> [Integer, Rational?]
+  def self.__int: (untyped v, String name) -> Integer
+  def self.__civil_jd: (Integer y, Integer m, Integer d) -> Integer?
+  def self.__ordinal_jd: (Integer y, Integer yd) -> Integer?
+  def self.__commercial_jd: (Integer y, Integer w, Integer d) -> Integer?
+  def self.valid_civil?: (untyped y, untyped m, untyped d, ?untyped start) -> bool
+  def self.valid_date?: (untyped y, untyped m, untyped d, ?untyped start) -> bool
+  def self.valid_ordinal?: (untyped y, untyped yd, ?untyped start) -> bool
+  def self.valid_jd?: (untyped jd, ?untyped start) -> bool
+  def self.valid_commercial?: (untyped y, untyped w, untyped d, ?untyped start) -> bool
+  def self.__weeks_in_year: (Integer y) -> Integer
+  def self.__new_jd: (Integer? jd, ?Rational? fr) -> instance
+  def self.jd: (?untyped jd, ?untyped start) -> instance
+  def self.civil: (*untyped args) -> instance
+  def self.ordinal: (?untyped y, ?untyped yd, ?untyped start) -> instance
+  def self.commercial: (?untyped y, ?untyped w, ?untyped d, ?untyped start) -> instance
+  def self.today: (?untyped start) -> instance
+
+  def initialize: (*untyped args) -> void
+  private def __init_civil: (?untyped y, ?untyped m, ?untyped d, ?untyped start) -> void
+  private def __init_jd: (Integer jd, ?Rational? fr) -> void
+  def jd: () -> Integer
+  def ajd: () -> Rational
+  def amjd: () -> Rational
+  def mjd: () -> Integer
+  def ld: () -> Integer
+  def day_fraction: () -> (Rational | Integer)
+  def __civil: () -> [Integer, Integer, Integer]
+  def year: () -> Integer
+  def mon: () -> Integer
+  def month: () -> Integer
+  def mday: () -> Integer
+  def day: () -> Integer
+  def wday: () -> Integer
+  def yday: () -> Integer
+  def cwday: () -> Integer
+  def cweek: () -> Integer
+  def cwyear: () -> Integer
+  private def __commercial: () -> [Integer, Integer]
+  def leap?: () -> bool
+  def start: () -> Float
+  def new_start: (?untyped start) -> self
+  def italy: (?untyped start) -> self
+  def england: (?untyped start) -> self
+  def julian: (?untyped start) -> self
+  def gregorian: (?untyped start) -> self
+  def gregorian?: () -> bool
+  def julian?: () -> bool
+  def sunday?: () -> bool
+  def monday?: () -> bool
+  def tuesday?: () -> bool
+  def wednesday?: () -> bool
+  def thursday?: () -> bool
+  def friday?: () -> bool
+  def saturday?: () -> bool
+  def to_s: () -> String
+  def iso8601: () -> String
+  def xmlschema: () -> String
+  def to_date: () -> Date
+  def to_time: () -> Time
+  def strftime: (?String fmt) -> String
+  def rfc3339: () -> String
+  def rfc2822: () -> String
+  def rfc822: () -> String
+  def httpdate: () -> String
+  JISX0301_ERAS: Array[[Integer, String, Integer]]
+  def jisx0301: () -> String
+  private def __jisx0301_date: () -> String
+  def asctime: () -> String
+  def ctime: () -> String
+  private def __fraction_parts: () -> [Integer, Integer]
+  def inspect: () -> String
+  def marshal_dump: () -> [Integer, Integer, Integer, Integer, Integer, Integer]
+  def marshal_load: (Array[Integer] a) -> void
+  def infinite?: () -> bool
+  def deconstruct_keys: (Array[Symbol]? keys) -> Hash[Symbol, untyped]
+  private def __pick: (Hash[Symbol, untyped] h, untyped keys) -> Hash[Symbol, untyped]
+
+  def __plus_days: (Integer n) -> Date
+  def +: (Integer | Rational | Float other) -> Date
+  def __plus_fraction: (Rational frac) -> Date
+  def -: (Date other) -> Rational
+       | (Integer | Rational | Float other) -> Date
+  def >>: (Integer | Rational | Float n) -> Date
+  def <<: (Integer | Rational | Float n) -> Date
+  private def __shift_months: (untyped n) -> [Integer, Integer, Integer]
+  def next_day: (?(Integer | Rational | Float) n) -> Date
+  def prev_day: (?(Integer | Rational | Float) n) -> Date
+  def next_month: (?(Integer | Rational | Float) n) -> Date
+  def prev_month: (?(Integer | Rational | Float) n) -> Date
+  def next_year: (?(Integer | Rational | Float) n) -> Date
+  def prev_year: (?(Integer | Rational | Float) n) -> Date
+  def succ: () -> Date
+  def next: () -> Date
+  def <=>: (untyped other) -> Integer?
+  def ==: (untyped other) -> bool
+  def ===: (untyped other) -> bool?
+  def eql?: (untyped other) -> bool
+  def hash: () -> Integer
+  def step: (Date limit, ?(Integer | Rational | Float) by) { (Date) -> void } -> self
+          | (Date limit, ?(Integer | Rational | Float) by) -> Enumerator[Date, self]
+  def upto: (Date max) { (Date) -> void } -> self
+          | (Date max) -> Enumerator[Date, self]
+  def downto: (Date min) { (Date) -> void } -> self
+            | (Date min) -> Enumerator[Date, self]
+
+  # Private in mrblib/date.rb, as hour, min, minute, sec and second are in
+  # CRuby's Date; declared public here because a private method does not
+  # meet Time::_StrftimeFields, which Time::Strftime asks of its includer.
+  def hour: () -> Integer
+  def min: () -> Integer
+  def minute: () -> Integer
+  def sec: () -> Integer
+  def second: () -> Integer
+  def nsec: () -> Integer
+  def utc_offset: () -> Integer
+  def zone: () -> String
+  def to_i: () -> Integer
+end
+
+class Time
+  def to_date: () -> Date
+end

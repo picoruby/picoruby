@@ -173,8 +173,13 @@ class Time
       pad = default_pad if pad.nil?
       width = default_width if width.nil?
       s = value.abs.to_s
-      s = s.rjust(width - (value < 0 ? 1 : 0), pad) unless pad == :none
-      value < 0 ? "-" + s : s
+      if value < 0
+        # the sign counts in the width: before zeros, after spaces
+        return "-" + s if pad == :none
+        return ("-" + s).rjust(width, " ") if pad == " "
+        return "-" + s.rjust(width - 1, pad)
+      end
+      pad == :none ? s : s.rjust(width, pad)
     end
 
     def __strftime_str(value, pad, width)
@@ -205,7 +210,7 @@ class Time
 
     def __strftime_conv(conv, pad, width, colons)
       case conv
-      when "Y" then __strftime_num(year, 4, "0", pad, width)
+      when "Y" then __strftime_num(year, year < 0 ? 5 : 4, "0", pad, width)
       when "C" then __strftime_num(year / 100, 2, "0", pad, width)
       when "y" then __strftime_num(year % 100, 2, "0", pad, width)
       when "m" then __strftime_num(mon, 2, "0", pad, width)
@@ -230,7 +235,7 @@ class Time
       when "a" then __strftime_str(Time::DAYNAMES[wday].to_s[0, 3].to_s, pad, width)
       when "u" then __strftime_num(wday == 0 ? 7 : wday, 1, "0", pad, width)
       when "w" then __strftime_num(wday, 1, "0", pad, width)
-      when "G" then __strftime_num(__cweek[0], 4, "0", pad, width)
+      when "G" then __strftime_num(__cweek[0], __cweek[0] < 0 ? 5 : 4, "0", pad, width)
       when "g" then __strftime_num(__cweek[0] % 100, 2, "0", pad, width)
       when "V" then __strftime_num(__cweek[1], 2, "0", pad, width)
       when "U" then __strftime_num((yday - 1 + 7 - wday) / 7, 2, "0", pad, width)
