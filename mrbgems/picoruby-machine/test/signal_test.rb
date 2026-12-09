@@ -58,4 +58,73 @@ class SignalTest < Picotest::Test
     end
     assert_raise(ArgumentError) { Signal.trap("NOSUCHSIGNAL") { } }
   end
+
+  # SIGINT to this process: the parent of the shell popen starts
+  def interrupt_self
+    IO.popen("kill -INT $PPID").read
+  end
+
+  # true where a trap(:INT) Proc gets this process's SIGINT: not on mruby/c,
+  # on wasm (which has no kill), nor where the process was started with
+  # SIGINT ignored
+  def catches_sigint?
+    return false if femtoruby? || wasm?
+    old = Signal.trap(:INT) { }
+    caught = Machine.__trap_sigint(true)
+    Signal.trap(:INT, old || "DEFAULT")
+    caught
+  end
+
+  def test_trapped_sigint_runs_during_sleep
+    skip "this process does not catch SIGINT" unless catches_sigint?
+    count = 0
+    old = Signal.trap(:INT) { count += 1 }
+    begin
+      interrupt_self
+      sleep 0.1
+      assert_equal 1, count
+      interrupt_self
+      sleep 0.1
+      assert_equal 2, count
+    ensure
+      Signal.trap(:INT, old || "DEFAULT")
+    end
+  end
+
+  def test_trapped_sigint_runs_during_a_busy_loop
+    skip "this process does not catch SIGINT" unless catches_sigint?
+    called = false
+    old = Signal.trap(:INT) { called = true }
+    begin
+      interrupt_self
+      start = Machine.uptime_us
+      while !called && Machine.uptime_us - start < 2_000_000
+      end
+      assert_true called
+    ensure
+      Signal.trap(:INT, old || "DEFAULT")
+    end
+  end
+
+  # What the handler raises is raised in the main program, where it is
+  def test_exception_from_a_sigint_handler_reaches_the_main_program
+    skip "this process does not catch SIGINT" unless catches_sigint?
+    old = Signal.trap(:INT) { raise ArgumentError, "from the handler" }
+    message = nil
+    unwound = false
+    begin
+      begin
+        interrupt_self
+        sleep 2
+      ensure
+        unwound = true
+      end
+    rescue ArgumentError => e
+      message = e.message
+    ensure
+      Signal.trap(:INT, old || "DEFAULT")
+    end
+    assert_equal "from the handler", message
+    assert_true unwound
+  end
 end

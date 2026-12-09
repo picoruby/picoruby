@@ -12,9 +12,11 @@ module Signal
 
   HANDLERS: Hash[Integer | String, handler_t]
   LIST: Hash[String, Integer]
+  SIGINT_RUNNER: Proc?
 
   def self.raise: (signal_t signal) -> void
   def self.__dispatch_pending: () -> void
+  def self.__run_sigint: () -> void
   private def self.signum: (signal_t signal) -> Integer
   def self.__trap_key: (signal_t signal) -> (Integer | String)
 end
