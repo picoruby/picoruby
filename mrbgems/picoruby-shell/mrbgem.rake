@@ -46,6 +46,13 @@ MRuby::Gem::Specification.new('picoruby-shell') do |spec|
       spec.add_dependency 'mruby-process', gemdir: "#{mruby_gems}/mruby-process"
       spec.add_dependency 'mruby-signal', gemdir: "#{mruby_gems}/mruby-signal"
       spec.add_dependency 'mruby-struct', gemdir: "#{mruby_gems}/mruby-struct"
+      # The other tasks run while the command does: mruby-task-thread makes
+      # Process.waitpid wait as a thread does, where mruby-process was
+      # initialized before it, so it is named after mruby-process. It
+      # brings Thread, Mutex and Queue too, and its Kernel#sleep and
+      # IO.select.
+      spec.add_dependency 'mruby-task-thread', gemdir: "#{mruby_gems}/mruby-task-thread"
+      spec.add_dependency 'mruby-fiber', gemdir: "#{mruby_gems}/mruby-fiber"
     end
   end
 
