@@ -1,0 +1,140 @@
+module OpenSSL
+  class OpenSSLError < StandardError
+  end
+
+  def self.fixed_length_secure_compare: (String a, String b) -> bool
+  def self.secure_compare: (String a, String b) -> bool
+
+  module Random
+    def self.random_bytes: (Integer n) -> String
+  end
+
+  class Digest < ::Digest::Class
+    class DigestError < OpenSSLError
+    end
+
+    ALGORITHMS: Hash[String, singleton(::Digest::Base)]
+
+    @name: String
+    @md: ::Digest::Base
+
+    def self.digest: (*untyped args) -> String
+    def self.hexdigest: (*untyped args) -> String
+    def self.base64digest: (*untyped args) -> String
+    def self.__new_for: (Array[untyped] args) -> Digest
+    def self.__name: (untyped name) -> String
+
+    attr_reader name: String
+
+    def initialize: (String | Digest name, ?String? data) -> void
+    def initialize_copy: (Digest other) -> void
+    def update: (String str) -> self
+    def reset: () -> self
+    def digest_length: () -> Integer
+    def block_length: () -> Integer
+
+    private def finish: () -> String
+
+    class MD5 < Digest
+      def initialize: (?String? data) -> void
+    end
+
+    class SHA1 < Digest
+      def initialize: (?String? data) -> void
+    end
+
+    class SHA256 < Digest
+      def initialize: (?String? data) -> void
+    end
+
+    class SHA384 < Digest
+      def initialize: (?String? data) -> void
+    end
+
+    class SHA512 < Digest
+      def initialize: (?String? data) -> void
+    end
+  end
+
+  class HMAC
+    @digest_name: String
+    @ipad: String
+    @opad: String
+    @inner: Digest
+
+    def self.digest: (String | Digest digest, String key, String data) -> String
+    def self.hexdigest: (String | Digest digest, String key, String data) -> String
+    def self.base64digest: (String | Digest digest, String key, String data) -> String
+    def self.__xor_pad: (String key, Integer pad) -> String
+
+    def initialize: (String key, String | Digest digest) -> void
+    def initialize_copy: (HMAC other) -> void
+    def reset: () -> self
+    def update: (String data) -> self
+    def <<: (String data) -> self
+    def digest: () -> String
+    def hexdigest: () -> String
+    def to_s: () -> String
+    def inspect: () -> String
+    def base64digest: () -> String
+    def ==: (untyped other) -> bool
+  end
+
+  module PKCS5
+    def self.pbkdf2_hmac: (String pass, String salt, Integer iter, Integer keylen, String | Digest digest) -> String
+    def self.pbkdf2_hmac_sha1: (String pass, String salt, Integer iter, Integer keylen) -> String
+    def self.__be32: (Integer n) -> String
+    def self.__xor: (String a, String b) -> String
+  end
+
+  module KDF
+    class KDFError < OpenSSLError
+    end
+
+    def self.pbkdf2_hmac: (String pass, salt: String, iterations: Integer, length: Integer, hash: String | Digest) -> String
+  end
+
+  class Cipher
+    class CipherError < OpenSSLError
+    end
+
+    class AuthTagError < CipherError
+    end
+
+    @name: String
+    @gcm: bool
+    @key_len: Integer
+    @iv_len: Integer
+    @encrypt: bool
+    @key: String?
+    @iv: String?
+    @data: String
+    @auth_data: String
+    @auth_tag: String?
+    @tag: String?
+
+    def self.ciphers: () -> Array[String]
+
+    attr_reader name: String
+    attr_reader key_len: Integer
+    attr_reader iv_len: Integer
+
+    def initialize: (String name) -> void
+    def block_size: () -> Integer
+    def authenticated?: () -> bool
+    def encrypt: () -> self
+    def decrypt: () -> self
+    def reset: () -> self
+    def key=: (String key) -> String
+    def iv=: (String iv) -> String
+    def random_key: () -> String
+    def random_iv: () -> String
+    def auth_data=: (String data) -> String
+    def auth_tag=: (String tag) -> String
+    def auth_tag: (?Integer len) -> String
+    def padding=: (Integer pad) -> Integer
+    def update: (String data) -> String
+    def <<: (String data) -> String
+    def final: () -> String
+  end
+end
