@@ -3,9 +3,9 @@
  *
  * TWIM shares its hardware with SPIM and TWIS of the same index -- TWIM0
  * with SPIM0/TWIS0, and so on -- so a board can have I2C or SPI on unit
- * 0, not both. Nothing here can enforce that across gems; the SDK's PRS
- * arbitration only covers drivers that opt into it, and this port talks
- * to the HAL directly. Documented in the gem README instead.
+ * 0, not both. The SDK's PRS arbitration only covers drivers that opt
+ * into it, and this port talks to the HAL directly, so I2C_gpio_init
+ * reads ENABLE back instead and refuses a unit that SPI already drives.
  */
 
 #include <stdint.h>

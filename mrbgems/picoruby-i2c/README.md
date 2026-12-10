@@ -50,8 +50,9 @@ i2c.scan  # Prints addresses of connected devices
 - Any pin can carry SDA or SCL: the peripheral selects pins from its own
   side, so there is no fixed pin table as on RP2040.
 - TWIM0 shares its hardware with SPIM0 and TWIS0 (and likewise for unit
-  1), so one unit cannot serve I2C and SPI at the same time. Nothing
-  detects the clash; give I2C and SPI different unit numbers.
+  1), so one unit cannot serve I2C and SPI at the same time. `I2C.new`
+  fails on a unit that SPI already drives. Give I2C and SPI different
+  unit numbers.
 - Only 100 kHz, 250 kHz and 400 kHz exist. A request is rounded down to
   one of those where it can be, so 300 kHz gives 250 kHz. 100 kHz is the
   floor -- a slower request still runs at 100 kHz because the hardware has
