@@ -125,6 +125,8 @@ class Sandbox
             puts "Watchdog disabled"
           rescue NameError
             # ignore. maybe POSIX
+          rescue NotImplementedError
+            # ignore. The watchdog cannot be stopped once started (nRF52)
           end
           puts "^C"
           Signal.raise(:INT)
