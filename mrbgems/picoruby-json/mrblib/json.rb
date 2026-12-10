@@ -478,8 +478,6 @@ module JSON
   end
 
   class Generator
-    include JSON::Common
-
     # state: nil for the compact output, or a State with the indent, the
     # separators and allow_nan
     def initialize(obj, state = nil)

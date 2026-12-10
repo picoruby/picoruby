@@ -102,8 +102,6 @@ module JSON
   end
 
   class Generator
-    include JSON::Common
-
     HEX_CHARS: String
     INFINITY: Float
 
