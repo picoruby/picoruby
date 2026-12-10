@@ -139,6 +139,7 @@ module PicorubyAot
       @in_block = false  # emitting a block literal's body
       @inline = nil      # the inline loop being emitted (inline_loop): its next label and value
       @inline_seq = 0
+      @while_seq = 0     # while/until loops so far (names their arena slots)
       @begins = 0        # begin blocks so far (names their C functions)
       @regions = {}.compare_by_identity # BeginNode -> the locals its body and its clauses own
       @ud = nil          # the userdata C variable while emitting a begin's function
@@ -1186,9 +1187,19 @@ module PicorubyAot
       end
     end
 
+    # The GC arena is restored at the head of each turn, as the VM's
+    # frame does at every instruction: what a turn made and dropped is
+    # garbage from the next turn on, instead of staying until the method
+    # returns. The locals and parameters are C variables, which the GC
+    # does not see, so each turn protects again the ones the loop writes
+    # (loop_protects) before anything else.
     def loop(node, negate)
       unsupported("do-while loop", node) if node.respond_to?(:begin_modifier?) && node.begin_modifier?
+      a = "wlA#{@while_seq += 1}"
+      emit "int #{a} = mrb_gc_arena_save(mrb);"
       emit "for (;;) {"
+      emit "mrb_gc_arena_restore(mrb, #{a});"
+      loop_protects(node).each { |c| emit "aot_protect(mrb, #{c});" }
       c = expr(node.predicate)
       cond = truthy(c)
       cond = negate ? strip_parens(cond) : "!(#{cond})"
@@ -1200,6 +1211,28 @@ module PicorubyAot
       @loop_depth -= 1
       emit "}"
       Val.new("mrb_nil_value()", :nil)
+    end
+
+    # The boxed C variables a loop's turns must keep alive across the
+    # arena restore: the locals and parameters that the loop (its
+    # predicate or its body) writes. A value set before the loop sits
+    # below the saved index, and the restore keeps it; a cell holds its
+    # slot from the method's entry; a block's writes to the method's
+    # locals go to cells (collect_writes stops at a block); an unboxed
+    # local or parameter is no object; no temporary lives across a
+    # statement.
+    def loop_protects(node)
+      writes = []
+      collect_writes(node.predicate, writes)
+      collect_writes(node.statements, writes)
+      writes.map(&:first).uniq.filter_map do |name|
+        if (l = @locals[name])
+          c, kind, cell = l
+          kind == :value && cell != :cell ? c : nil
+        elsif (p = @params.find { |q| q[:name] == name })
+          p[:kind] == :value && !p[:block] ? p[:c] : nil
+        end
+      end
     end
 
     def logical(node, op)

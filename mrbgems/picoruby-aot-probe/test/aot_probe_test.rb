@@ -301,4 +301,40 @@ class AOTProbeTest < Picotest::Test
     assert_equal(200, clock.observe((1 << 31) + 100))
     assert_equal((1 << 31) + 100, clock.last_us)
   end
+
+  def test_while_loop_keeps_a_local_through_thousands_of_turns
+    assert_equal("turn 0", AOTProbe.churn(3000))
+  end
+
+  def test_while_loop_keeps_a_parameter_written_in_the_loop
+    assert_equal("turn 0", AOTProbe.churn_param("none", 3000))
+  end
+
+  # The turns of a while loop make 3000 Strings and drop them: the memory
+  # in use must not grow with the turns.
+  def test_while_loop_lets_go_of_what_its_turns_made
+    require "picorubyvm"
+    skip "no memory statistics with this allocator" unless PicoRubyVM.memory_statistics[:used]
+    before, after = memory_around { AOTProbe.churn(3000) }
+    assert_equal(before, after)
+  end
+
+  # The used size before and after one more round of the block, once the
+  # block has run until two rounds in a row leave the same size (at most
+  # 5 rounds), as picoruby-data's tests measure. Both sizes are taken in
+  # this frame, so the block and this method's registers count in both.
+  def memory_around
+    last = nil
+    before = nil
+    round = 0
+    while round < 5
+      yield
+      before = PicoRubyVM.memory_statistics[:used]
+      break if before == last
+      last = before
+      round += 1
+    end
+    yield
+    [before, PicoRubyVM.memory_statistics[:used]]
+  end
 end
