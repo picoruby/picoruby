@@ -43,7 +43,7 @@ module YAML
   def self.load_tags: () -> Hash[String, String]
   def self.dump_tags: () -> Hash[untyped, String]
   def self.add_tag: (String tag, Class klass) -> String
-  def self.remove_type: (String type_tag) -> String?
+  def self.remove_type: (String type_tag) -> nil
 
   private def self.read_text: (String | _Reader) -> String
   private def self.read_file: (String) -> String

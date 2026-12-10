@@ -169,8 +169,10 @@ class YAMLPsychAPITest < Picotest::Test
     YAML.add_tag("!picoruby_test", String)
     assert_equal("String", YAML.load_tags["!picoruby_test"])
     assert_equal("!picoruby_test", YAML.dump_tags[String])
-    assert_equal("String", YAML.remove_type("!picoruby_test"))
-    assert_equal(nil, YAML.load_tags["!picoruby_test"])
+    # As CRuby's: remove_type removes a domain type, not a tag
+    assert_equal(nil, YAML.remove_type("!picoruby_test"))
+    assert_equal("String", YAML.load_tags["!picoruby_test"])
+    YAML.load_tags.delete("!picoruby_test")
     YAML.dump_tags.delete(String)
   end
 end

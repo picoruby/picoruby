@@ -109,8 +109,10 @@ module YAML
     dump_tags[klass] = tag
   end
 
+  # CRuby's remove_type removes a domain type (add_domain_type), not a tag
+  # of load_tags. YAML has no domain types, so there is nothing to remove.
   def self.remove_type(type_tag)
-    load_tags.delete(type_tag)
+    nil
   end
 
   # The text of a String, or of what an IO-like object reads
