@@ -130,9 +130,9 @@ module PicorubyAot
       File.rename(tmp, path)
     end
 
-    # A require_relative target as a path relative to the requiring file.
-    # Spinel 2026.09.12 joins even an absolute target onto the requiring
-    # file's directory, so an absolute path is not portable across releases.
+    # A require_relative target as a path relative to the requiring file,
+    # so the workspace still works when its directory moves. (Spinel
+    # 2026.09.12 also joined an absolute target onto that directory.)
     def rel(target, from_file)
       Pathname.new(target).relative_path_from(Pathname.new(File.dirname(from_file))).to_s
     end

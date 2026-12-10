@@ -84,7 +84,7 @@ module MRuby
 
     # Spinel-typed AOT of mrblib methods into mruby cfuncs (mrbgems/picoruby-aot).
     # This is the per-target switch; a gem still has to opt in with
-    # `conf.gem(core: 'x') { |g| g.aot = true }`. Without this call nothing
+    # `spec.aot = true` in its mrbgem.rake. Without this call nothing
     # about the build changes.
     #
     #   conf.aot                              # the Spinel submodule, built in place
