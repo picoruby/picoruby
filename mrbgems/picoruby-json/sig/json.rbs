@@ -17,6 +17,9 @@ module JSON
   end
 
   module Common
+    @json: String
+    @index: Integer
+
     private def expect: (Integer) -> void
     private def skip_whitespace: () -> void
     private def parse_true: () -> true
