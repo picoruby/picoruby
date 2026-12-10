@@ -81,4 +81,6 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-date"
   # CRuby's BigDecimal (mruby VM only: Integer of any size, Rational)
   conf.gem core: "picoruby-bigdecimal"
+  # CRuby's Pathname
+  conf.gem core: "picoruby-pathname"
 end
