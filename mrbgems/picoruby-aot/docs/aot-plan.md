@@ -266,6 +266,11 @@ share is larger.
 - `SystemStackError#message` prints the class name, not "stack level
   too deep" (mruby follow-up).
 - Spinel: rest parameter typing (1.3).
+- Spinel: a mark on the `--emit-types` records of each includer's copy
+  of a module method. With it, the generator can join the copies and
+  leave out the module's own analysis. Then `@index` in
+  `JSON::Common#expect`, `skip_whitespace` and `expect_sequence` is an
+  unboxed Integer again, as it was before the join.
 
 ## 2. Candidate gems
 

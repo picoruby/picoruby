@@ -208,6 +208,19 @@ value (`Marshal.dump(obj)`) is widened whatever the RBS says, and a call
 of one kind narrows it to that kind. `aot_include_widened` is the way
 to compile such defs.
 
+Spinel analyzes some bodies more than once and writes each analysis at
+the same positions. Two examples:
+
+- a module's method, for the module and for each class that includes it
+- an inherited singleton method that calls `new`, for each subclass
+
+One cfunc serves all of them, so the generator joins the records of a
+node. The joined type is the one type when all records agree, else
+poly. The node can be nil when any record allows nil.
+`JSON::Common#expect` reads `@index` as `Integer?`: the module's own
+analysis allows nil, and the analyses for `JSON::Parser` and
+`JSON::Digger` do not.
+
 ### 3.1 Supported syntax
 
 Literals (Array and Hash without a splat), locals, instance and global
