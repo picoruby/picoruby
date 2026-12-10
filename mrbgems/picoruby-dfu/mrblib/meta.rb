@@ -56,7 +56,8 @@ module DFU
       unless File.exist?(meta_path)
         save(deep_copy(DEFAULT))
       end
-      meta_data = YAML.load_file(meta_path)
+      # An empty file loads as nil
+      meta_data = YAML.load_file(meta_path) || {}
       # @type var meta_data: Hash[String, untyped]
       return meta_data
     end
