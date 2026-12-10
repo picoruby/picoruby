@@ -68,8 +68,8 @@ end
   corrupts its transmit data, and the workaround has to lock RAM blocks
   through an undocumented register around every transfer.
 - SPIM0/1/2 share hardware with TWIM and TWIS of the same index, so a
-  given unit number serves either SPI or I2C, never both. Nothing detects
-  the clash; assign different unit numbers.
+  given unit number serves either SPI or I2C, never both. `SPI.new`
+  fails on a unit that I2C already drives. Assign different unit numbers.
 - Any pin can carry any signal: the peripheral selects pins from its own
   side, so there is no fixed pin table as on RP2040.
 - `cipo_pin:` may be omitted for a write-only device. `sck_pin:` and
