@@ -1,5 +1,7 @@
 #include "esp_task_wdt.h"
 
+#include "../../include/watchdog.h"
+
 static bool subscribed = false;
 
 int

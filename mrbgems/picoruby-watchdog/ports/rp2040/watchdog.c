@@ -1,5 +1,7 @@
 #include "hardware/watchdog.h"
 
+#include "../../include/watchdog.h"
+
 int
 Watchdog_enable(uint32_t delay_ms, bool pause_on_debug)
 {
