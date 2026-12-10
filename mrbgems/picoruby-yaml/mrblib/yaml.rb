@@ -8,23 +8,232 @@
 #
 
 module YAML
-  def self.load(yaml_string)
-    parse(yaml_string)
+  # The errors of CRuby's YAML (Psych)
+  class Exception < ::RuntimeError; end
+  class SyntaxError < Exception; end
+  class BadAlias < Exception; end
+  class AliasesNotEnabled < BadAlias; end
+  class AnchorNotDefined < BadAlias; end
+  class DisallowedClass < Exception; end
+
+  ALIASES_NOT_ENABLED = "Alias parsing was not enabled. To enable it, pass `aliases: true` to `Psych::load` or `Psych::safe_load`."
+
+  # load, safe_load and unsafe_load, and their _file forms, as CRuby's:
+  # load takes a Symbol, safe_load only what permitted_classes names, and
+  # both take an alias only with aliases: true. filename: is taken for
+  # CRuby's sake; no error here names the file.
+  def self.load(yaml, permitted_classes: [Symbol], permitted_symbols: [], aliases: false,
+                filename: nil, fallback: nil, symbolize_names: false, freeze: false)
+    safe_load(yaml, permitted_classes: permitted_classes, permitted_symbols: permitted_symbols,
+              aliases: aliases, filename: filename, fallback: fallback,
+              symbolize_names: symbolize_names, freeze: freeze)
   end
 
-  def self.load_file(file_path)
-    File.open(file_path, "r") do |file|
-      parse(file.read)
+  def self.safe_load(yaml, permitted_classes: [], permitted_symbols: [], aliases: false,
+                     filename: nil, fallback: nil, symbolize_names: false, freeze: false)
+    doc = parse(read_text(yaml), aliases)
+    # nil: the document is empty
+    return fallback if doc.nil?
+    check_classes(doc, false, permitted_classes, permitted_symbols, true, false)
+    finish(doc, symbolize_names, freeze)
+  end
+
+  def self.unsafe_load(yaml, filename: nil, fallback: false, symbolize_names: false, freeze: false)
+    doc = parse(read_text(yaml), true)
+    return fallback if doc.nil?
+    finish(doc, symbolize_names, freeze)
+  end
+
+  def self.load_file(filename, permitted_classes: [Symbol], permitted_symbols: [], aliases: false,
+                     fallback: nil, symbolize_names: false, freeze: false)
+    load(read_file(filename), permitted_classes: permitted_classes,
+         permitted_symbols: permitted_symbols, aliases: aliases, filename: filename,
+         fallback: fallback, symbolize_names: symbolize_names, freeze: freeze)
+  end
+
+  def self.safe_load_file(filename, permitted_classes: [], permitted_symbols: [], aliases: false,
+                          fallback: nil, symbolize_names: false, freeze: false)
+    safe_load(read_file(filename), permitted_classes: permitted_classes,
+              permitted_symbols: permitted_symbols, aliases: aliases, filename: filename,
+              fallback: fallback, symbolize_names: symbolize_names, freeze: freeze)
+  end
+
+  def self.unsafe_load_file(filename, fallback: false, symbolize_names: false, freeze: false)
+    unsafe_load(read_file(filename), filename: filename, fallback: fallback,
+                symbolize_names: symbolize_names, freeze: freeze)
+  end
+
+  # dump(o, io = nil, options = {}), as CRuby's: written to io, if one is
+  # given, and io returned. The options (in place of io, too) are taken
+  # and not used.
+  def self.dump(o, io = nil, options = nil)
+    io = nil if io.is_a?(Hash)
+    yaml = serialize(o)
+    return yaml unless io
+    io.write(yaml)
+    io
+  end
+
+  # dump, except that it dumps no class but what YAML has (Hash, Array,
+  # String, Integer, Float, true, false, nil) and permitted_classes:, and
+  # no object twice unless aliases: true
+  def self.safe_dump(o, io = nil, options = nil)
+    if io.is_a?(Hash)
+      options = io
+      io = nil
+    end
+    options ||= {} #: Hash[Symbol, untyped]
+    check_classes(o, true, options[:permitted_classes] || [], options[:permitted_symbols] || [],
+                  options[:aliases] || false, options[:stringify_names] || false)
+    # A Symbol key is dumped as its name, which is what stringify_names: asks
+    dump(o, io)
+  end
+
+  # The tag tables of CRuby's YAML, for code that registers its classes in
+  # them. Tags in a document are not read: a tagged value loads as the
+  # value it tags. Constants, as a module of mruby/c holds no instance
+  # variable.
+  LOAD_TAGS = {} #: Hash[String, String]
+  DUMP_TAGS = {} #: Hash[untyped, String]
+
+  def self.load_tags
+    LOAD_TAGS
+  end
+
+  def self.dump_tags
+    DUMP_TAGS
+  end
+
+  def self.add_tag(tag, klass)
+    load_tags[tag] = klass.to_s
+    dump_tags[klass] = tag
+  end
+
+  def self.remove_type(type_tag)
+    load_tags.delete(type_tag)
+  end
+
+  # The text of a String, or of what an IO-like object reads
+  def self.read_text(yaml)
+    case yaml
+    when String
+      yaml
+    else
+      yaml.read
     end
   end
 
-  def self.dump(ruby_object)
-    serialize(ruby_object)
+  def self.read_file(filename)
+    File.open(filename, "r") do |file|
+      file.read
+    end
+  end
+
+  # Raises DisallowedClass for an object that safe_load (dumping false) or
+  # safe_dump (dumping true) does not take, and, dumping without aliases,
+  # BadAlias for a Hash or an Array met twice. A Hash or an Array met again
+  # is not looked into again: an alias can make a document a cycle.
+  def self.check_classes(root, dumping, permitted_classes, permitted_symbols, aliases, stringify_names)
+    seen = {} #: Hash[Integer, bool]
+    stack = [root] #: Array[untyped]
+    while !stack.empty?
+      obj = stack.pop
+      if obj.is_a?(Hash) || obj.is_a?(Array)
+        id = obj.object_id
+        if seen[id]
+          raise BadAlias, "Tried to dump an aliased object" if dumping && !aliases
+          next
+        end
+        seen[id] = true
+        if obj.is_a?(Hash)
+          keys = obj.keys
+          keys_size = keys.size
+          i = 0
+          while i < keys_size
+            key = keys[i]
+            stack.push(key) unless stringify_names && key.is_a?(Symbol)
+            stack.push(obj[key])
+            i += 1
+          end
+        else
+          obj_size = obj.size
+          i = 0
+          while i < obj_size
+            stack.push(obj[i])
+            i += 1
+          end
+        end
+      elsif obj.is_a?(Symbol)
+        unless permitted_classes.include?(Symbol) &&
+               (permitted_symbols.empty? || permitted_symbols.include?(obj))
+          raise DisallowedClass, dumping ? "Tried to dump unspecified class: Symbol(#{obj.inspect})" :
+                                           "Tried to load unspecified class: Symbol"
+        end
+      elsif dumping
+        unless obj.is_a?(String) || obj.is_a?(Integer) || obj.is_a?(Float) ||
+               obj == true || obj == false || obj.nil? || permitted_classes.include?(obj.class)
+          raise DisallowedClass, "Tried to dump unspecified class: #{obj.class}"
+        end
+      end
+    end
+  end
+
+  # symbolize_names: turns the String keys of each Hash into Symbols, in
+  # place and in order; freeze: freezes every Hash, Array and String (mruby/c
+  # has no frozen objects, so there it leaves them as they are)
+  def self.finish(doc, symbolize_names, freeze)
+    return doc unless symbolize_names || freeze
+    seen = {} #: Hash[Integer, bool]
+    stack = [doc] #: Array[untyped]
+    while !stack.empty?
+      obj = stack.pop
+      if obj.is_a?(Hash)
+        next if seen[obj.object_id]
+        seen[obj.object_id] = true
+        keys = obj.keys
+        values = obj.values
+        size = keys.size
+        if symbolize_names
+          obj.clear
+          i = 0
+          while i < size
+            key = keys[i]
+            key = key.to_sym if key.is_a?(String)
+            obj[key] = values[i]
+            i += 1
+          end
+          keys = obj.keys
+        end
+        i = 0
+        while i < size
+          stack.push(values[i])
+          key = keys[i]
+          key.freeze if freeze && key.is_a?(String) && key.respond_to?(:freeze)
+          i += 1
+        end
+        obj.freeze if freeze && obj.respond_to?(:freeze)
+      elsif obj.is_a?(Array)
+        next if seen[obj.object_id]
+        seen[obj.object_id] = true
+        size = obj.size
+        i = 0
+        while i < size
+          stack.push(obj[i])
+          i += 1
+        end
+        obj.freeze if freeze && obj.respond_to?(:freeze)
+      elsif freeze && obj.is_a?(String) && obj.respond_to?(:freeze)
+        obj.freeze
+      end
+    end
+    doc
   end
 
 #  private
 
-  def self.parse(yaml_string)
+  # The document, or nil when it has no node. With aliases false, an alias
+  # raises AliasesNotEnabled.
+  def self.parse(yaml_string, aliases = true)
     # &name: the node each anchor names, for *name and << to refer to
     anchors = {} #: Hash[String, untyped]
     lines = yaml_string.split("\n")
@@ -32,6 +241,7 @@ module YAML
     stack = [root] #: Array[untyped]
     indent_stack = [-1]
     prev_indent = -1
+    empty = true
 
     li = 0
     while li < lines.size
@@ -39,6 +249,7 @@ module YAML
       li += 1
       line_strip = line.strip
       next if line_strip.empty? || line_strip.start_with?('#')
+      empty = false
 
       indent = count_leading_spaces(line)
       is_list_item = line_strip.start_with?('-')
@@ -98,10 +309,10 @@ module YAML
             stack.push(nested)
             indent_stack.push(indent + line_strip.length - value.length)
           else
-            assign(new_item, item_key, parse_value(item_value, anchors))
+            assign(new_item, item_key, parse_value(item_value, anchors, aliases))
           end
         else
-          current_object << parse_value(value, anchors)
+          current_object << parse_value(value, anchors, aliases)
         end
       else
         anchor = anchor_only(value)
@@ -112,13 +323,14 @@ module YAML
           stack.push(new_item)
           indent_stack.push(indent)
         else
-          assign(current_object, key, parse_value(value, anchors))
+          assign(current_object, key, parse_value(value, anchors, aliases))
         end
       end
 
       prev_indent = indent
     end
 
+    return nil if empty
     # A document whose first line is a list item replaced the root Hash.
     stack[0]
   end
@@ -167,22 +379,24 @@ module YAML
   # A scalar, a quoted string ("..." with escapes, '...' with ''), a flow
   # sequence or mapping, ~ (nil) or a :symbol, as Psych reads them; a
   # # comment after a plain value is not part of it. `anchors` holds the
-  # nodes *name and &name refer to, while a document is parsed.
-  def self.parse_value(value, anchors = nil)
+  # nodes *name and &name refer to, while a document is parsed; with
+  # aliases false, *name raises AliasesNotEnabled.
+  def self.parse_value(value, anchors = nil, aliases = true)
     value = value.strip
     first = value.getbyte(0)
     if first == 42 && anchors # *alias: the very node the anchor names
+      raise AliasesNotEnabled, ALIASES_NOT_ENABLED unless aliases
       name = strip_comment(value)
       name = name.byteslice(1, name.bytesize - 1).to_s
       unless anchors.has_key?(name)
-        raise ArgumentError, "An alias referenced an unknown anchor: #{name}"
+        raise AnchorNotDefined, "An alias referenced an unknown anchor: #{name}"
       end
       return anchors[name]
     elsif first == 38 && anchors # &anchor value
       parts = value.split(" ", 2)
       name = parts[0].byteslice(1, parts[0].bytesize - 1).to_s
       rest = parts[1]
-      node = rest.nil? || rest.empty? ? nil : parse_value(rest, anchors)
+      node = rest.nil? || rest.empty? ? nil : parse_value(rest, anchors, aliases)
       anchors[name] = node
       return node
     end
@@ -193,10 +407,10 @@ module YAML
       r = parse_single_quoted(value)
       return r if r
     elsif first == 91 # [
-      r = parse_flow(value, 93, anchors)
+      r = parse_flow(value, 93, anchors, aliases)
       return r if r
     elsif first == 123 # {
-      r = parse_flow(value, 125, anchors)
+      r = parse_flow(value, 125, anchors, aliases)
       return r if r
     end
     value = strip_comment(value)
@@ -449,7 +663,7 @@ module YAML
 
   # [a, b] or {k: v}, items split at commas outside quotes and brackets;
   # nil when nothing closes it
-  def self.parse_flow(value, close, anchors)
+  def self.parse_flow(value, close, anchors, aliases = true)
     items = [] #: Array[String]
     depth = 0
     quote = 0
@@ -489,7 +703,7 @@ module YAML
       while j < items.size
         item = items[j].strip
         # [] and the empty item after a trailing comma are no item
-        list << parse_value(item, anchors) unless item.empty? && j == items.size - 1
+        list << parse_value(item, anchors, aliases) unless item.empty? && j == items.size - 1
         j += 1
       end
       list
@@ -500,7 +714,7 @@ module YAML
         item = items[j].strip
         unless item.empty?
           k, v = split_key_value(item)
-          assign(hash, k, v.nil? || v.empty? ? nil : parse_value(v, anchors))
+          assign(hash, k, v.nil? || v.empty? ? nil : parse_value(v, anchors, aliases))
         end
         j += 1
       end
