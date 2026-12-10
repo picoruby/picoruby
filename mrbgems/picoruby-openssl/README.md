@@ -68,6 +68,8 @@ OpenSSL::Random.random_bytes(16)
   the same.
 - `Cipher#padding = 0` raises `CipherError`: Mbed TLS pads CBC here, and
   there is no way to turn it off. `Cipher#iv_len=` is not there.
+- A GCM tag of 1 to 3 bytes fails the check, also when it is right. Mbed
+  TLS checks a tag of 4 to 16 bytes only. OpenSSL checks 1 to 16 bytes.
 - The deprecated cipher classes (`OpenSSL::Cipher::AES`, `AES256`, ...)
   are not there; name the cipher.
 - The error messages name the cause in a few words, without OpenSSL's

@@ -108,6 +108,8 @@ module OpenSSL
     @encrypt: bool
     @key: String?
     @iv: String?
+    @set_iv: String?
+    @spent: bool
     @data: String
     @auth_data: String
     @auth_tag: String?
@@ -135,6 +137,7 @@ module OpenSSL
     def padding=: (Integer pad) -> Integer
     def update: (String data) -> String
     def <<: (String data) -> String
+    def __check_iv: () -> void
     def final: () -> String
   end
 end

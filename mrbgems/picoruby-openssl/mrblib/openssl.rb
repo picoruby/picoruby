@@ -235,6 +235,8 @@ module OpenSSL
     # keylen bytes from pass and salt, with iter rounds of HMAC-digest;
     # digest is an algorithm name or an OpenSSL::Digest
     def self.pbkdf2_hmac(pass, salt, iter, keylen, digest)
+      raise KDF::KDFError, "PKCS5_PBKDF2_HMAC: invalid iteration count" if iter < 1
+      raise ArgumentError, "negative string size (or size too big)" if keylen < 0
       h = HMAC.new(pass, digest)
       out = ""
       block = 1
@@ -323,7 +325,11 @@ module OpenSSL
       @iv_len = @gcm ? 12 : 16
       @encrypt = true
       @key = nil
+      # @iv: the IV of the next final; @set_iv: the one iv= gave, for reset
       @iv = nil
+      @set_iv = nil
+      # A GCM final used the IV, and no other IV is set yet
+      @spent = false
       @data = ""
       @auth_data = ""
       @auth_tag = nil
@@ -349,9 +355,11 @@ module OpenSSL
       self
     end
 
-    # Back to no input; the key and the IV stay
+    # Back to no input and to the IV that iv= gave; the key stays. A GCM
+    # IV that a final used stays used, as in OpenSSL.
     def reset
       @data = ""
+      @iv = @set_iv
       self
     end
 
@@ -362,6 +370,8 @@ module OpenSSL
 
     def iv=(iv)
       raise ArgumentError, "iv must be #{@iv_len} bytes" unless iv.bytesize == @iv_len
+      @set_iv = iv
+      @spent = false
       @iv = iv
     end
 
@@ -380,9 +390,12 @@ module OpenSSL
       @auth_data = data
     end
 
-    # GCM decryption: the tag of the encryption, which final checks
+    # GCM decryption: the tag of the encryption, which final checks; 1 to
+    # 16 bytes, as OpenSSL takes
     def auth_tag=(tag)
       raise CipherError, "AEAD not supported by this cipher" unless @gcm
+      size = tag.bytesize
+      raise CipherError, "unable to set AEAD tag: invalid tag" if size < 1 || 16 < size
       @auth_tag = tag
     end
 
@@ -402,13 +415,22 @@ module OpenSSL
 
     # Collects the input for final and answers ""
     def update(data)
+      __check_iv
       @data << data
       ""
     end
     alias << update
 
-    # The whole output
+    # A GCM IV serves one message: after a final, another IV must be set,
+    # as OpenSSL asks. A reused GCM IV gives away the plaintexts.
+    def __check_iv
+      raise CipherError, "cipher operation failed: the IV is used; set another IV" if @spent
+    end
+
+    # The whole output. CBC goes on from its last block, as in OpenSSL: the
+    # next final takes the last block of the ciphertext as its IV.
     def final
+      __check_iv
       key = @key
       raise CipherError, "key not set" unless key
       c = MbedTLS::Cipher.new(@name) # steep:ignore ArgumentTypeMismatch
@@ -429,8 +451,19 @@ module OpenSSL
           @tag = c.write_tag
         else
           tag = @auth_tag
-          raise AuthTagError, "AEAD authentication tag verification failed" unless tag && c.check_tag(tag)
+          ok = begin
+            tag && c.check_tag(tag)
+          rescue RuntimeError
+            # Mbed TLS takes no tag shorter than 4 bytes
+            false
+          end
+          raise AuthTagError, "AEAD authentication tag verification failed" unless ok
         end
+        @spent = true
+      else
+        last = @encrypt ? out : data
+        size = last.bytesize
+        @iv = last.byteslice(size - 16, 16) if 16 <= size
       end
       out
     end

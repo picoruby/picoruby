@@ -144,6 +144,14 @@ class OpenSSLTest < Picotest::Test
                  hex(OpenSSL::KDF.pbkdf2_hmac("password", salt: "salt", iterations: 2, length: 32, hash: "sha256"))
     assert_equal "0c60c80f961f0e71f3a9b524af6012062fe037a6",
                  hex(OpenSSL::KDF.pbkdf2_hmac("password", salt: "salt", iterations: 1, length: 20, hash: OpenSSL::Digest.new("SHA1")))
+    assert_equal "", OpenSSL::PKCS5.pbkdf2_hmac("password", "salt", 1, 0, "SHA1")
+  end
+
+  def test_pbkdf2_arguments
+    assert_raise(OpenSSL::KDF::KDFError, "PKCS5_PBKDF2_HMAC: invalid iteration count") { OpenSSL::PKCS5.pbkdf2_hmac("password", "salt", 0, 20, "SHA1") }
+    assert_raise(OpenSSL::KDF::KDFError) { OpenSSL::PKCS5.pbkdf2_hmac("password", "salt", -1, 20, "SHA1") }
+    assert_raise(OpenSSL::KDF::KDFError) { OpenSSL::KDF.pbkdf2_hmac("password", salt: "salt", iterations: 0, length: 20, hash: "SHA1") }
+    assert_raise(ArgumentError) { OpenSSL::PKCS5.pbkdf2_hmac("password", "salt", 1, -1, "SHA1") }
   end
 
   def test_pbkdf2_with_many_rounds
@@ -315,6 +323,67 @@ class OpenSSLTest < Picotest::Test
     c.update("dropped")
     assert_equal c, c.reset
     assert_equal a, c.update("abc") + c.final
+  end
+
+  # As OpenSSL: the next final takes the last ciphertext block as its IV
+  def test_cbc_goes_on_from_the_last_block
+    c = OpenSSL::Cipher.new("aes-128-cbc").encrypt
+    c.key = "k" * 16
+    c.iv = "i" * 16
+    a = c.update("abc") + c.final
+    b = c.update("abc") + c.final
+    m = c.update("0123456789abcdef") + c.final
+    assert_equal "3af95fdd095462c5b21fa213d28a8d37", hex(a)
+    assert_equal "f47a75dac3c82ddabd45ea70e0613734", hex(b)
+    assert_equal "235893ece164276426f0b7cf787a4991b169d164947d384280967d7eccc2cd56", hex(m)
+    d = OpenSSL::Cipher.new("aes-128-cbc").decrypt
+    d.key = "k" * 16
+    d.iv = "i" * 16
+    assert_equal "abc", d.update(a) + d.final
+    assert_equal "abc", d.update(b) + d.final
+    assert_equal "0123456789abcdef", d.update(m) + d.final
+  end
+
+  # A GCM IV serves one message, as OpenSSL asks
+  def test_gcm_needs_another_iv_after_final
+    e = OpenSSL::Cipher.new("aes-128-gcm").encrypt
+    e.key = "k" * 16
+    e.iv = "i" * 12
+    assert_equal "728a43", hex(e.update("one") + e.final)
+    assert_raise(OpenSSL::Cipher::CipherError) { e.update("two") }
+    assert_raise(OpenSSL::Cipher::CipherError) { e.final }
+    e.reset
+    assert_raise(OpenSSL::Cipher::CipherError) { e.update("two") }
+    e.iv = "j" * 12
+    assert_equal "11fd76", hex(e.update("two") + e.final)
+    assert_equal "fb8b7a06091828396fb1907e7e2da2fa", hex(e.auth_tag)
+    d = OpenSSL::Cipher.new("aes-128-gcm").decrypt
+    d.key = "k" * 16
+    d.iv = "j" * 12
+    d.auth_tag = unhex("fb8b7a06091828396fb1907e7e2da2fa")
+    assert_equal "two", d.update(unhex("11fd76")) + d.final
+    assert_raise(OpenSSL::Cipher::CipherError) { d.update(unhex("11fd76")) }
+    d.random_iv
+    assert_equal "", d.update("x")
+  end
+
+  def test_gcm_tag_lengths
+    d = OpenSSL::Cipher.new("aes-128-gcm").decrypt
+    assert_raise(OpenSSL::Cipher::CipherError, "unable to set AEAD tag: invalid tag") { d.auth_tag = "" }
+    assert_raise(OpenSSL::Cipher::CipherError, "unable to set AEAD tag: invalid tag") { d.auth_tag = "x" * 17 }
+    d.key = "k" * 16
+    # a truncated tag of 4 bytes or more is checked
+    d.iv = "j" * 12
+    d.auth_tag = unhex("fb8b7a06")
+    assert_equal "two", d.update(unhex("11fd76")) + d.final
+    # a tag of 1 to 3 bytes fails, right or wrong: Mbed TLS takes none
+    d.iv = "j" * 12
+    d.auth_tag = unhex("fb")
+    d.update(unhex("11fd76"))
+    assert_raise(OpenSSL::Cipher::AuthTagError) { d.final }
+    d.auth_tag = unhex("00")
+    d.update(unhex("11fd76"))
+    assert_raise(OpenSSL::Cipher::AuthTagError) { d.final }
   end
 
   def test_cipher_arguments
