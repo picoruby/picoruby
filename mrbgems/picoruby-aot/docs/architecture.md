@@ -475,6 +475,8 @@ calls are in `include/picoruby_aot.h` and `src/picoruby_aot.c`.
   restore keeps it, but a write in the loop goes to the local's or the
   parameter's own C variable, above the index. A cell holds its slot
   from the method's entry, and no temporary lives across a statement.
+  `aot_protect` is always inlined (`-Os` left it a call), so a local
+  that holds an immediate costs one test per turn.
   An inline iteration restores the arena at the end of each turn the
   same way; its body's writes to the method's locals go to cells, so it
   has nothing to protect.
