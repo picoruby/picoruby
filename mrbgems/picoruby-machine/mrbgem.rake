@@ -6,12 +6,6 @@ MRuby::Gem::Specification.new('picoruby-machine') do |spec|
   spec.add_dependency 'picoruby-require'
   spec.add_dependency 'picoruby-io-console'
 
-  # Signal.raise calls the handler the program gave to trap, and
-  # __dispatch_pending calls Signal.raise. A handler may wait (sleep), and
-  # a block that a C frame calls cannot give the CPU to other tasks. Keep
-  # the two in the irep, so the handler runs with no C frame under it.
-  spec.aot_exclude = %w[Signal.raise Signal.__dispatch_pending]
-
   if build.posix?
     # The POSIX port runs a dedicated stdin reader thread to emulate the
     # UART/CDC RX interrupt used on bare-metal targets (see ports/posix/machine.c).

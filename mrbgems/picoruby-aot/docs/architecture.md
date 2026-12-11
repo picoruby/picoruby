@@ -60,6 +60,7 @@ author knows the gem's hot path and keeps the tests the twin runs:
 spec.aot = true                 # the typed methods
 spec.aot_include_widened = true # the widened ones as well
 spec.aot_exclude = %w[PSG::Driver#debug_dump]   # these stay in the irep
+spec.aot_procs_do_not_wait = %w[Keyboard#handle_mt_key]   # its Procs never wait
 ```
 
 A target turns the machinery on. Without `conf.aot` a declaration
@@ -152,6 +153,23 @@ A `def` becomes a cfunc when all of these hold:
   `unless`, a `when K` of `case x`, and the right side of `x.is_a?(K)
   && ...`, unless the name is written again between the guard and the
   call. The innermost guard names the class.
+- The method does not run a Proc it did not write. A Proc that a cfunc
+  calls runs under the C frame, and a wait in it cannot give the CPU
+  to other tasks. The search above sees the build's gems only, so it
+  cannot tell whether such a Proc waits.
+  - The Proc the caller gives: `yield`, a call on the `&blk` or on a
+    parameter (`block.call(m)`), or the `&blk` passed on. The callers
+    do not follow: a block that a caller writes is searched as part of
+    the caller's body.
+  - Another value's `call` (`@callback.call`), a Proc stored by code
+    the search does not see. Every method that reaches it stays in the
+    irep too, through a bare call or a receiver the source settles. A
+    call on an untyped receiver does not follow, as a search by name
+    would take in most of a gem (`gsub`, `+`).
+
+  `spec.aot_procs_do_not_wait` names the methods whose Procs the gem
+  knows never to wait (the block given to `Keyboard#start` sends a
+  report). Those compile as before.
 - The method is not a hook the VM calls while the irep loads:
   `inherited`, `included`, `extended`, `prepended`, `method_added`,
   `singleton_method_added`. The gem's own `include` runs the hook
@@ -564,8 +582,8 @@ GC, the method lookups before the direct calls and the DOM calls.
 ## 6. Tools and layout
 
 - `tools/aot-gen --gem GEM --out-c FILE --out-rb DIR [--manifest FILE]
-  [--exclude A#b,C.d] [--include-widened] [--deps-file JSON]
-  [--types JSON]`: the generator the build calls. It runs Spinel itself
+  [--exclude A#b,C.d] [--include-widened] [--procs-do-not-wait A#b,C.d]
+  [--deps-file JSON] [--types JSON]`: the generator the build calls. It runs Spinel itself
   unless `--types` is given (`SPINEL=/path/to/spinel`, or `spinel` on
   PATH). The build passes
   `--deps-file build/<target>/mrbgems/GEM/aot/deps.json`: its gems with
