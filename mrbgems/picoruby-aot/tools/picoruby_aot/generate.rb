@@ -24,6 +24,8 @@ module PicorubyAot
       @exclude = exclude
       @include_widened = include_widened
       @depth_cuts = 0    # how often declared_type hit its depth bound (see its cache)
+      @declared_open = {}.compare_by_identity # declared_type's nodes in progress -> their depth in the search
+      @declared_low = 0  # the outermost node in progress that the current answer met again
       @entries = []
       @aliased = []   # [name, singleton, scopes] named when the irep loads
       # Every class and module the gem and its dependencies define, with
@@ -200,11 +202,33 @@ module PicorubyAot
       # value, each value for its receiver... and the same nodes come up
       # again from every read. An answer cut short by the depth bound is
       # not kept; a full one asked from another depth would differ.
+      #
+      # A node asked again while its own answer is being worked out is a
+      # cycle (`x = x + 1` reads x through its own write): it declares
+      # nothing there. An answer that met a node further out holds only
+      # inside that node's search and is not kept either; the node the
+      # cycle started from keeps its answer. Without that, every node of
+      # a cycle ran to the depth bound again from every read, and the wait
+      # search over a build's gems took 18 s per gem.
       @declared_cache ||= {}.compare_by_identity
       return @declared_cache[node] if @declared_cache.key?(node)
+      if (at = @declared_open[node])
+        @declared_low = at if at < @declared_low
+        return nil
+      end
+      at = @declared_open.size
+      @declared_open[node] = at
+      outer_low = @declared_low
+      @declared_low = at
       cut = @depth_cuts
-      t = declared_type_uncached(node, def_node, self_singleton, scope, depth)
-      @declared_cache[node] = t if @depth_cuts == cut
+      begin
+        t = declared_type_uncached(node, def_node, self_singleton, scope, depth)
+      ensure
+        @declared_open.delete(node)
+        low = @declared_low
+        @declared_low = low < outer_low ? low : outer_low
+      end
+      @declared_cache[node] = t if @depth_cuts == cut && low >= at
       t
     end
 
