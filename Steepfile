@@ -42,6 +42,10 @@ target :mrbgems do
   # R2P2 uses IO.new without arguments (embedded environment)
   ignore "mrbgems/picoruby-r2p2/mrblib/main_task.rb"
 
+  # CRuby's time.rb (time gem 0.5.0) copied as it is; its RBS is in
+  # mrbgems/picoruby-date/sig/time.rbs
+  ignore "mrbgems/picoruby-date/mrblib/time.rb"
+
   # mrubyc submodule files that cannot be modified
   ignore "mrbgems/picoruby-mrubyc/lib/mrubyc/mrblib/object.rb"
   ignore "mrbgems/picoruby-mrubyc/lib/mrubyc/mrblib/global.rb"

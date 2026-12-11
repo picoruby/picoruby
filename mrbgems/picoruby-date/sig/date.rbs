@@ -61,6 +61,8 @@ class Date
   PARSE_MY: Regexp
   PARSE_WEEK: Regexp
   PARSE_YDAY: Regexp
+  PARSE_SLA2: Regexp
+  PARSE_BC: Regexp
   ISO_EXTENDED: Regexp
   ISO_BASIC: Regexp
   ISO_TIME: Regexp
@@ -82,12 +84,12 @@ class Date
   type parts = Hash[Symbol, untyped]
   def self.__zone_to_offset: (String zone) -> Integer?
   def self.__name_index: (Array[String] | Array[String?] names, String word) -> Integer?
-  def self.__year: (String s, ?bool comp) -> Integer
+  def self.__year: (String s, ?bool comp, ?bool bc) -> Integer
   def self.__set_time: (parts h, String? hour, String? min, String? sec, String? frac, String? zone) -> parts
   def self.__check_str: (untyped str, ?Integer? limit) -> String
   def self._parse: (String str, ?bool comp, ?limit: Integer?) -> parts
   def self.__around_time: (String pre, String post) -> String?
-  def self.__parse_date: (parts h, String s, bool comp) -> parts?
+  def self.__parse_date: (parts h, String s, bool comp, ?bool bc) -> parts?
   def self._iso8601: (String? str, ?limit: Integer?) -> parts
   def self._rfc3339: (String? str, ?limit: Integer?) -> parts
   def self._xmlschema: (String? str, ?limit: Integer?) -> parts

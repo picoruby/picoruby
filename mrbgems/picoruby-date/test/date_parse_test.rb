@@ -16,6 +16,30 @@ class DateParseTest < Picotest::Test
     assert_equal({year: 2024, mon: 1, mday: 15}, Date._parse("20240115"))
   end
 
+  def test_parse_slashes_month_and_day
+    assert_equal({mon: 11, mday: 29}, Date._parse("11/29"))
+    assert_equal({mon: 1, mday: 2}, Date._parse("1/2"))
+    assert_equal({year: 2001, mon: 11}, Date._parse("2001/11"))
+    assert_equal({year: 2001, mon: 11}, Date._parse("11/2001"))
+    assert_equal({year: 2002, mday: 2001}, Date._parse("2001/2002"))
+  end
+
+  def test_parse_bc
+    assert_equal({year: -1199, mon: 2, mday: 15}, Date._parse("1200-02-15 BC"))
+    assert_equal({hour: 14, min: 13, sec: 20, year: -1199, mon: 2, mday: 15}, Date._parse("1200-02-15 BC 14:13:20"))
+    assert_equal({year: -1199, mon: 2, mday: 15}, Date._parse("15 Feb 1200 BC"))
+    assert_equal({year: -1199, mon: 2, mday: 15}, Date._parse("Feb 15 1200 B.C."))
+    assert_equal({year: -1199, mon: 2, mday: 15}, Date._parse("BC 1200-02-15"))
+    assert_equal({year: -1199, mon: 2, mday: 15}, Date._parse("1200-02-15 bc."))
+    assert_equal({year: -2000, mon: 11}, Date._parse("2001/11 BC"))
+    assert_equal({cwyear: -2023, cweek: 1, cwday: 1}, Date._parse("2024-W01-1 BC"))
+    # the era flips the year before a two-digit one is completed
+    assert_equal({year: -49, mon: 1, mday: 1}, Date._parse("Jan 1 50 BC"))
+    assert_equal({year: 2001, mon: 1, mday: 1}, Date._parse("Jan 1 0 BC"))
+    assert_equal({year: 2000, mon: 1, mday: 1}, Date._parse("Jan 1 1 BC"))
+    assert_equal({year: 0, mon: 1, mday: 1}, Date._parse("Jan 1 0001 BC"))
+  end
+
   def test_parse_slashes
     assert_equal({year: 2024, mon: 1, mday: 15}, Date._parse("2024/01/15"))
     assert_equal({zone: "JST", hour: 10, min: 20, year: 2024, mon: 1, mday: 5, offset: 32400},

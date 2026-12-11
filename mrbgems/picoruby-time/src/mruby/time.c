@@ -7,6 +7,7 @@
 #include "picoruby/nocopy.h"
 
 #include <string.h>
+#include <ctype.h>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -222,6 +223,25 @@ usec_arg(mrb_state *mrb, mrb_value v)
 
 /* Time.local, Time.utc and Time.new share the fields; Time.new takes
  * a 7th zone argument, Time.local and Time.utc a 7th microseconds one */
+
+/* A month argument: a number, or its name of three letters as CRuby
+ * takes ("Nov", "nov"); anything else goes through Integer() */
+static int
+month_arg(mrb_state *mrb, mrb_value v)
+{
+  if (mrb_string_p(v) && RSTRING_LEN(v) == 3) {
+    static const char names[] = "janfebmaraprmayjunjulaugsepoctnovdec";
+    const char *s = RSTRING_PTR(v);
+    for (int i = 0; i < 12; i++) {
+      const char *n = names + i * 3;
+      if (tolower((unsigned char)s[0]) == n[0] && tolower((unsigned char)s[1]) == n[1] && tolower((unsigned char)s[2]) == n[2]) {
+        return i + 1;
+      }
+    }
+  }
+  return Integer(v);
+}
+
 static mrb_value
 time_from_fields(mrb_state *mrb, mrb_value klass, mrb_value *argv, mrb_int argc, bool utc, bool with_zone)
 {
@@ -251,7 +271,7 @@ time_from_fields(mrb_state *mrb, mrb_value klass, mrb_value *argv, mrb_int argc,
   tm.tm_year = Integer(argv[0]) - 1900;
 
   if (1 < argc) {
-    int mon = Integer(argv[1]);
+    int mon = month_arg(mrb, argv[1]);
     if (mon < 1 || 12 < mon) mrb_raise(mrb, E_ARGUMENT_ERROR, "mon out of range");
     tm.tm_mon = mon - 1;
   } else {
@@ -361,6 +381,15 @@ mrb_s_at(mrb_state *mrb, mrb_value klass)
   int64_t us;
   if (mrb_float_p(arg)) {
     us = (int64_t)(mrb_float(arg) * USEC + (mrb_float(arg) < 0 ? -0.5 : 0.5));
+  } else if (!mrb_integer_p(arg) && mrb_respond_to(mrb, arg, MRB_SYM(denominator))) {
+    /* a Rational, as Time.strptime("...", "%Q") passes: exact to the
+       microsecond, where a double is not at the magnitude of a timestamp */
+    int64_t num = mrb_as_int64(mrb, mrb_funcall_id(mrb, arg, MRB_SYM(numerator), 0));
+    int64_t den = mrb_as_int64(mrb, mrb_funcall_id(mrb, arg, MRB_SYM(denominator), 0));
+    if (den <= 0) mrb_raise(mrb, E_ZERODIV_ERROR, "divided by 0");
+    int64_t sec = num / den, rem = num % den;
+    if (rem < 0) { rem += den; sec--; }
+    us = sec * USEC + (den <= INT64_MAX / USEC ? rem * USEC / den : (int64_t)((double)rem * USEC / den));
   } else {
     /* mrb_as_int64() accepts a Bignum, which a timestamp past the fixnum
        range becomes under MRB_INT32 */

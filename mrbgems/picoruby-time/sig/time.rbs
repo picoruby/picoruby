@@ -5,6 +5,19 @@ class Time
   def self.unixtime_offset: () -> Integer
   def self.time_methods: () -> Time::TimeMethods
 
+  # time.rb's parsers: stubs here, the methods in picoruby-date
+  self.@__date_handed_off: bool?
+  private def self.__require_date: (Symbol name) -> nil
+  def self.parse: (String date, ?Time now, ?zone: String?) ?{ (Integer) -> Integer } -> Time
+  def self.strptime: (String date, String format, ?Time now) ?{ (Integer) -> Integer } -> Time
+  def self.rfc2822: (String date) -> Time
+  def self.rfc822: (String date) -> Time
+  def self.httpdate: (String date) -> Time
+  def self.xmlschema: (String time) -> Time
+  def self.iso8601: (String time) -> Time
+  def self.rfc3339: (String time) -> Time
+  def self.zone_offset: (String zone, ?Integer? year) -> Integer?
+
   MONTHNAMES: Array[String?]
   DAYNAMES: Array[String]
 
@@ -16,6 +29,10 @@ class Time
   def succ: () -> Time
   def to_time: () -> Time
   def __adjust: (untyped digits, Symbol how) -> Time
+  def rfc3339: (?Integer digits) -> String
+  def rfc2822: () -> String
+  def rfc822: () -> String
+  def httpdate: () -> String
 
   # what Strftime reads from its receiver
   interface _StrftimeFields

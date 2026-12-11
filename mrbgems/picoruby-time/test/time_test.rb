@@ -66,6 +66,10 @@ class TimeTest < Picotest::Test
     assert_equal(32400, t.utc_offset)
     assert_equal(1793847600, t.to_i)
     assert_true(Time.new("2026-11-05 12:00:00 UTC").utc?)
+    # a signed year, as CRuby takes
+    assert_equal(-1, Time.new("-0001-01-01 00:00:00 UTC").year)
+    assert_equal(-62198755200, Time.new("-0001-01-01 00:00:00 UTC").to_i)
+    assert_equal(2024, Time.new("+2024-01-01 00:00:00 UTC").year)
     assert_equal(1793880000, Time.new("2026-11-05 12:00:00 UTC").to_i)
     assert_true(Time.new("2026-11-05T12:00:00Z").utc?)
     assert_equal(1793880000, Time.new("2026-11-05T12:00:00+09:00").to_i + 9 * 3600)
@@ -515,6 +519,50 @@ class TimeTest < Picotest::Test
     assert_equal("2025-03-04T05:06:07Z", Time.utc(2025, 3, 4, 5, 6, 7).iso8601)
     assert_equal("2025-03-04T05:06:07.500Z", Time.at(1741064767, 500000).utc.iso8601(3))
     assert_equal("2025-03-04T05:06:07+09:00", Time.new(2025, 3, 4, 5, 6, 7, "+09:00").xmlschema)
+  end
+
+  # The expected values are CRuby's (time gem 0.5.0)
+  def test_httpdate
+    assert_equal("Mon, 15 Jan 2024 10:20:30 GMT", Time.utc(2024, 1, 15, 10, 20, 30).httpdate)
+    assert_equal("Mon, 15 Jan 2024 10:20:30 GMT", Time.new(2024, 1, 15, 19, 20, 30, "+09:00").httpdate)
+  end
+
+  def test_rfc2822
+    assert_equal("Mon, 15 Jan 2024 10:20:30 -0000", Time.utc(2024, 1, 15, 10, 20, 30).rfc2822)
+    assert_equal("Mon, 15 Jan 2024 19:20:30 +0900", Time.new(2024, 1, 15, 19, 20, 30, "+09:00").rfc2822)
+    assert_equal(Time.utc(2024, 1, 15, 10, 20, 30).rfc2822, Time.utc(2024, 1, 15, 10, 20, 30).rfc822)
+  end
+
+  def test_rfc2822_offset_zero_not_utc
+    assert_equal("Mon, 15 Jan 2024 10:20:30 +0000", Time.new(2024, 1, 15, 10, 20, 30, "+00:00").rfc2822)
+  end
+
+  def test_rfc3339
+    assert_equal("2024-01-15T10:20:30Z", Time.utc(2024, 1, 15, 10, 20, 30).rfc3339)
+    assert_equal("2024-01-15T19:20:30+09:00", Time.new(2024, 1, 15, 19, 20, 30, "+09:00").rfc3339)
+  end
+
+  # The parsers are picoruby-date's; without it, Time.parse says so
+  def test_parse_without_picoruby_date
+    skip "no parser stubs on mruby/c" if femtoruby?
+    skip "picoruby-date is built" if Object.const_defined?(:Date) || Time.singleton_class.const_defined?(:ZoneOffset, false)
+    assert_false(Time.singleton_class.const_defined?(:ZoneOffset, false))
+    assert_raise(NotImplementedError, "Time.parse needs picoruby-date") { Time.parse("2024-01-15 10:20:30 UTC") }
+    assert_raise(NotImplementedError, "Time.httpdate needs picoruby-date") { Time.httpdate("Mon, 15 Jan 2024 10:20:30 GMT") }
+    # a second call raises again instead of looping
+    assert_raise(NotImplementedError) { Time.parse("2024-01-15") }
+  end
+
+  # A month may be its name, as CRuby's Time.utc("Nov") and Time.local take
+  def test_month_name_argument
+    assert_equal(784080000, Time.utc(1994, "Nov", 6).to_i)
+    assert_equal(11, Time.utc(1994, "nov", 6).mon)
+    assert_equal(11, Time.utc(1994, "NOV", 6).mon)
+    assert_equal(12, Time.local(2001, "Dec", 1).mon)
+    assert_equal(12, Time.new(2001, "Dec", 1).mon)
+    assert_equal(11, Time.utc(1994, "11", 6).mon)
+    assert_raise(ArgumentError) { Time.utc(1994, "Foo", 6) }
+    assert_raise(ArgumentError) { Time.utc(1994, "November", 6) }
   end
 
   def test_round_floor_ceil

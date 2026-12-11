@@ -122,12 +122,18 @@ picorb_parse_time_string(const char *s, size_t len, struct tm *tm, int *usec,
   *offset_east = 0;
 
   long year = 0;
+  bool neg = false;
+  if (i < len && (s[i] == '-' || s[i] == '+')) {  /* a signed year, as CRuby takes */
+    neg = s[i] == '-';
+    i++;
+  }
   size_t start = i;
   while (i < len && '0' <= s[i] && s[i] <= '9') {
     year = year * 10 + (s[i] - '0');
     i++;
   }
   if (i == start) return "can't parse";
+  if (neg) year = -year;
   tm->tm_year = (int)(year - 1900);
   if (i == len) return NULL;                    /* a year alone */
   if (s[i] != '-') return "can't parse";

@@ -1,4 +1,5 @@
 #include <mrubyc.h>
+#include <ctype.h>
 #include "picoruby/nocopy.h"
 
 typedef struct
@@ -51,6 +52,24 @@ error:
 }
 
 #define Integer(n) mrbc_Integer(vm, n)
+
+/* A month argument: a number, or its name of three letters as CRuby
+ * takes ("Nov", "nov"); anything else goes through Integer() */
+static mrbc_int_t
+month_arg(struct VM *vm, mrbc_value v)
+{
+  if (v.tt == MRBC_TT_STRING && v.string->size == 3) {
+    static const char names[] = "janfebmaraprmayjunjulaugsepoctnovdec";
+    const uint8_t *s = v.string->data;
+    for (int i = 0; i < 12; i++) {
+      const char *n = names + i * 3;
+      if (tolower(s[0]) == n[0] && tolower(s[1]) == n[1] && tolower(s[2]) == n[2]) {
+        return i + 1;
+      }
+    }
+  }
+  return Integer(v);
+}
 
 static time_t unixtime_offset = 0;
 
@@ -209,7 +228,7 @@ time_from_fields(struct VM *vm, mrbc_value v[], int argc, bool utc, bool with_zo
   tm = (struct tm){0};
   tm.tm_year = Integer(GET_ARG(1)) - 1900;
   if (1 < argc) {
-    int mon = Integer(GET_ARG(2));
+    int mon = month_arg(vm, GET_ARG(2));
     if (mon < 1 || 12 < mon) mrbc_raise(vm, MRBC_CLASS(ArgumentError), "mon out of range");
     tm.tm_mon = mon - 1;
   } else tm.tm_mon = 0;
