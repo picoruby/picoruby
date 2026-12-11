@@ -76,7 +76,11 @@ there, which fetches the vendored parsers (prism, rbs) from
 rubygems.org once, then `make`. A later build rebuilds Spinel only when
 the submodule's checkout moved. A build without `conf.aot` never
 touches the submodule. `SPINEL=/path/to/spinel` in the environment
-overrides the submodule; `path:` overrides both.
+overrides the submodule; `path:` overrides both. Spinel reads the RBS
+through `spinel_rbs_extract`, which `make` puts beside the binary;
+without it Spinel types from the gem's own calls only, so the generator
+stops when Spinel reports it missing. A copy of Spinel takes its whole
+`bin/`.
 
 The R2P2 configs build with AOT when `PICORB_AOT=1` is set. FemtoRuby
 (mruby/c) ignores `aot`. A gem without an mrblib keeps the plain path.

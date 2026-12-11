@@ -155,6 +155,15 @@ module PicorubyAot
              "--rbs", entry.sig_dir, "--emit-types", "-o", out_json, "--force"]
       log = IO.popen(cmd, err: [:child, :out], &:read)
       status = $?.exitstatus
+      # Spinel reads the RBS through spinel_rbs_extract, a helper make puts
+      # beside the binary. Without it Spinel warns and goes on with no RBS:
+      # the types then come from the gem's own calls only, and the C would
+      # take a value a caller may pass by the RBS (a Float where the gem
+      # passes an Integer) for a wrong one. Stop instead.
+      if log.include?("spinel_rbs_extract was not found")
+        abort "picoruby-aot: #{@binary} cannot read the RBS: spinel_rbs_extract " \
+              "is not beside it. Build Spinel with make, or copy its whole bin/."
+      end
       json = File.exist?(out_json) ? JSON.parse(File.read(out_json)) : nil
       # Spinel read the folded copies; every record names the source instead,
       # in the file too, so what is kept under out/ reads as the generator did.
