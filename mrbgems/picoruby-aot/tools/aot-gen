@@ -50,7 +50,12 @@ json =
       warn "aot-gen: spinel produced no types for #{gem.name} (exit #{status}); every def stays in the irep"
       warn log.lines.last(3).join
       j = { "types" => [], "diagnostics" => [] }
-    elsif (j["types"] || []).none? { |r| r.key?("kind") && r.key?("end_line") }
+    elsif (j["types"] || []).empty? && (err = (j["diagnostics"] || []).find { |d| d["severity"] == "error" })
+      # Spinel stopped at an error (a syntax error in the folded copy) and
+      # typed nothing
+      warn "aot-gen: spinel stopped at #{err["file"]}:#{err["line"]}: #{err["message"]}; every def of #{gem.name} stays in the irep"
+      j = { "types" => [], "diagnostics" => j["diagnostics"] }
+    elsif !(j["types"] || []).empty? && j["types"].none? { |r| r.key?("kind") && r.key?("end_line") }
       # The 2026.09.12 release writes {file,line,col,type,rbs} only; the
       # spans, kinds and signatures this generator keys on came later.
       warn "aot-gen: this spinel's --emit-types carries no node spans or kinds (a release before the emit-types contract); every def stays in the irep. Use a newer spinel (SPINEL=/path/to/spinel)."
