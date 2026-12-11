@@ -757,13 +757,18 @@ EM_JS(void, setup_promise_handler, (int promise_id, uintptr_t callback_id, uintp
  *           APIs gated on transient user activation.
  * capture / once : DOM listener options.
  * passive : -1 leaves it to the browser default, 0 / 1 set it explicitly.
+ * stop_propagation : call event.stopPropagation() here, in the dispatch.
+ *           The block of an asynchronous listener runs as a task after the
+ *           dispatch, so a stopPropagation in the block is too late: the
+ *           listeners of the ancestors have their events queued by then.
  */
 EM_JS(void, js_add_event_listener,
       (int ref_id, uintptr_t callback_id, const char* event_type, int event_type_len,
-       int sync, int capture, int once, int passive), {
+       int sync, int capture, int once, int passive, int stop_propagation), {
   const target = globalThis.picorubyRefs[ref_id];
   const type = UTF8ToString(event_type, event_type_len, true);
   const isSync = !!sync;
+  const stopsPropagation = !!stop_propagation;
   const isOnce = !!once;
   const isCapture = !!capture;
 
@@ -793,6 +798,9 @@ EM_JS(void, js_add_event_listener,
     if (!isSync && passive !== 1 &&
         (type === 'submit' || (type === 'click' && target.tagName === 'A'))) {
       event.preventDefault();
+    }
+    if (stopsPropagation) {
+      event.stopPropagation();
     }
     const eventRefId = globalThis.picorubyRefs.push(event) - 1;
     if (isSync) {
@@ -2425,12 +2433,13 @@ mrb_object__add_event_listener(mrb_state *mrb, mrb_value self)
   mrb_int callback_id;
   const char* event_type;
   mrb_int event_type_len;
-  mrb_bool sync, capture, once;
+  mrb_bool sync, capture, once, stop_propagation;
   mrb_int passive;  /* -1: browser default, 0 / 1: explicit */
-  mrb_get_args(mrb, "isbbbi", &callback_id, &event_type, &event_type_len,
-               &sync, &capture, &once, &passive);
+  mrb_get_args(mrb, "isbbbib", &callback_id, &event_type, &event_type_len,
+               &sync, &capture, &once, &passive, &stop_propagation);
   js_add_event_listener(obj->ref_id, (uintptr_t)callback_id, event_type, (int)event_type_len,
-                        sync ? 1 : 0, capture ? 1 : 0, once ? 1 : 0, (int)passive);
+                        sync ? 1 : 0, capture ? 1 : 0, once ? 1 : 0, (int)passive,
+                        stop_propagation ? 1 : 0);
   return mrb_nil_value();
 }
 
@@ -2913,7 +2922,7 @@ mrb_js_init(mrb_state *mrb)
   mrb_define_method_id(mrb, class_JS_Object, MRB_SYM(inspect), mrb_object_inspect, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_JS_Object, MRB_SYM(to_f), mrb_object_to_f, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_JS_Object, MRB_SYM(to_i), mrb_object_to_i, MRB_ARGS_NONE());
-  mrb_define_method_id(mrb, class_JS_Object, MRB_SYM(_add_event_listener), mrb_object__add_event_listener, MRB_ARGS_REQ(6));
+  mrb_define_method_id(mrb, class_JS_Object, MRB_SYM(_add_event_listener), mrb_object__add_event_listener, MRB_ARGS_REQ(7));
   mrb_define_class_method_id(mrb, class_JS_Object, MRB_SYM(_register_callback), mrb_object_s__register_callback, MRB_ARGS_REQ(2));
   mrb_define_method_id(mrb, class_JS_Object, MRB_SYM(_fetch_and_suspend), mrb_object__fetch_and_suspend, MRB_ARGS_REQ(2));
   mrb_define_method_id(mrb, class_JS_Object, MRB_SYM(_fetch_with_options_and_suspend), mrb_object__fetch_with_options_and_suspend, MRB_ARGS_REQ(3));
