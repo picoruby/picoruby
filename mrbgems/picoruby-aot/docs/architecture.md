@@ -21,7 +21,8 @@ For one gem the build does these steps:
 1. The workspace prepares the input for Spinel: an entry file, the
    gem's mrblib files with their `RUBY_ENGINE == "..."` branches folded
    for mruby (Spinel answers "spinel" and would keep the mruby/c side;
-   lines and columns do not move), and Ruby stubs for the C-implemented
+   lines and columns do not move; a ternary keeps its live value
+   alone), and Ruby stubs for the C-implemented
    methods of the dependencies, generated from their RBS. A class or a
    method that a bare CRuby (`ruby --disable=gems`) defines gets no
    stub: Spinel has it as a builtin. A library the generator itself
@@ -29,7 +30,9 @@ For one gem the build does these steps:
 2. Spinel writes the types. The generator keys on the node spans, kinds,
    signatures and `nullable` fields of the emit-types contract. An
    older Spinel builds and runs, but every def then stays in the irep,
-   and the build says so.
+   and the build says so. A Spinel that stops at an error (a syntax
+   error in the folded copy) writes no types: every def stays in the
+   irep, and the build names the error.
 3. The generator classifies every def and writes one C file,
    `build/<target>/mrbgems/<gem>/aot/aot_<gem>.c`, and a copy of each
    mrblib file with the compiled defs blanked out (the line numbers do
