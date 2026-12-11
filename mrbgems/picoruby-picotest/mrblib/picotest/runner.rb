@@ -154,21 +154,10 @@ module Picotest
           end
         end
         if $?.exitstatus != 0
-          raise "Crash in running #{klass.to_s} tests. See #{error_file} for details."
-
-          if FileTest.size?(error_file)
-            @result[klass.to_s] = {
-              "success_count" => 0,
-              "failures" => [],
-              "exceptions" => [],
-              "crashes" => [],
-              "skipped_count" => 0,
-              "skipped" => []
-            }
-            File.open(error_file) do |error|
-              @result[klass.to_s]["crashes"] << error.read
-            end
-          end
+          # the stderr of the crashed run and its status go into the CI log:
+          # error_file stays on the machine that ran the tests
+          stderr = FileTest.size?(error_file) ? File.open(error_file) { |e| e.read } : nil
+          raise "Crash in running #{klass.to_s} tests (#{$?}).#{stderr ? "\n" + stderr : ""}"
         end
       end
     end
