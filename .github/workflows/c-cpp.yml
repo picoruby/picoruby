@@ -31,7 +31,6 @@ jobs:
       uses: actions/checkout@v7
       with:
         submodules: recursive
-        fetch-depth: 0
 
     - name: Setup Ruby
       uses: ruby/setup-ruby@v1
@@ -53,7 +52,6 @@ jobs:
       uses: actions/checkout@v7
       with:
         submodules: recursive
-        fetch-depth: 0
 
     - name: Setup Ruby
       uses: ruby/setup-ruby@v1
@@ -75,7 +73,6 @@ jobs:
       uses: actions/checkout@v7
       with:
         submodules: recursive
-        fetch-depth: 0
 
     - name: Setup Ruby
       uses: ruby/setup-ruby@v1
@@ -87,14 +84,27 @@ jobs:
       id: spinel
       run: echo "sha=$(git -C mrbgems/picoruby-aot/lib/spinel rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-    # The vendored parsers `make deps` fetches from rubygems.org, once per
-    # Spinel commit. The build itself is not cached: a checkout gives every
-    # source a new mtime, so make would rebuild anyway.
-    - name: Cache the Spinel parsers
+    # Spinel and the vendored parsers `make deps` fetches from
+    # rubygems.org, built once per Spinel commit. A restored binary is
+    # older than the files the checkout wrote, so the build would make it
+    # again: $SPINEL names it instead, and the build takes it as it is.
+    - name: Cache Spinel
+      id: spinel-cache
       uses: actions/cache@v4
       with:
-        path: mrbgems/picoruby-aot/lib/spinel/vendor
-        key: spinel-vendor-${{ steps.spinel.outputs.sha }}
+        path: |
+          mrbgems/picoruby-aot/lib/spinel/vendor
+          mrbgems/picoruby-aot/lib/spinel/bin/spinel
+        key: spinel-${{ runner.os }}-${{ steps.spinel.outputs.sha }}
+
+    - name: Build Spinel
+      if: steps.spinel-cache.outputs.cache-hit != 'true'
+      run: |
+        make -C mrbgems/picoruby-aot/lib/spinel deps
+        make -C mrbgems/picoruby-aot/lib/spinel -j"$(nproc)"
+
+    - name: Use the cached Spinel
+      run: echo "SPINEL=$PWD/mrbgems/picoruby-aot/lib/spinel/bin/spinel" >> "$GITHUB_ENV"
 
     # Every gem test:gems:picoruby runs, each compiled with picoruby-aot.
     - name: Test PicoRuby AOT twin (irep, AOT, AOT with widened defs)
@@ -113,7 +123,6 @@ jobs:
       uses: actions/checkout@v7
       with:
         submodules: recursive
-        fetch-depth: 0
 
     - name: Setup Ruby
       uses: ruby/setup-ruby@v1
@@ -130,11 +139,23 @@ jobs:
       id: spinel
       run: echo "sha=$(git -C mrbgems/picoruby-aot/lib/spinel rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-    - name: Cache the Spinel parsers
+    - name: Cache Spinel
+      id: spinel-cache
       uses: actions/cache@v4
       with:
-        path: mrbgems/picoruby-aot/lib/spinel/vendor
-        key: spinel-vendor-${{ steps.spinel.outputs.sha }}
+        path: |
+          mrbgems/picoruby-aot/lib/spinel/vendor
+          mrbgems/picoruby-aot/lib/spinel/bin/spinel
+        key: spinel-${{ runner.os }}-${{ steps.spinel.outputs.sha }}
+
+    - name: Build Spinel
+      if: steps.spinel-cache.outputs.cache-hit != 'true'
+      run: |
+        make -C mrbgems/picoruby-aot/lib/spinel deps
+        make -C mrbgems/picoruby-aot/lib/spinel -j"$(nproc)"
+
+    - name: Use the cached Spinel
+      run: echo "SPINEL=$PWD/mrbgems/picoruby-aot/lib/spinel/bin/spinel" >> "$GITHUB_ENV"
 
     - name: Test PicoRuby AOT twin on the 32-bit build
       run: rake test:gems:aot_twin32
@@ -152,7 +173,6 @@ jobs:
       uses: actions/checkout@v7
       with:
         submodules: recursive
-        fetch-depth: 0
 
     - name: Setup Ruby
       uses: ruby/setup-ruby@v1
@@ -174,11 +194,23 @@ jobs:
       id: spinel
       run: echo "sha=$(git -C mrbgems/picoruby-aot/lib/spinel rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-    - name: Cache the Spinel parsers
+    - name: Cache Spinel
+      id: spinel-cache
       uses: actions/cache@v4
       with:
-        path: mrbgems/picoruby-aot/lib/spinel/vendor
-        key: spinel-vendor-${{ steps.spinel.outputs.sha }}
+        path: |
+          mrbgems/picoruby-aot/lib/spinel/vendor
+          mrbgems/picoruby-aot/lib/spinel/bin/spinel
+        key: spinel-${{ runner.os }}-${{ steps.spinel.outputs.sha }}
+
+    - name: Build Spinel
+      if: steps.spinel-cache.outputs.cache-hit != 'true'
+      run: |
+        make -C mrbgems/picoruby-aot/lib/spinel deps
+        make -C mrbgems/picoruby-aot/lib/spinel -j"$(nproc)"
+
+    - name: Use the cached Spinel
+      run: echo "SPINEL=$PWD/mrbgems/picoruby-aot/lib/spinel/bin/spinel" >> "$GITHUB_ENV"
 
     - name: Test PicoRuby AOT twin on the wasm build
       run: rake test:gems:aot_twin_wasm
@@ -194,7 +226,6 @@ jobs:
       uses: actions/checkout@v7
       with:
         submodules: recursive
-        fetch-depth: 0
 
     - name: Setup Ruby
       uses: ruby/setup-ruby@v1
@@ -221,7 +252,6 @@ jobs:
       uses: actions/checkout@v7
       with:
         submodules: recursive
-        fetch-depth: 0
 
     - name: Setup Ruby
       uses: ruby/setup-ruby@v1
@@ -243,7 +273,6 @@ jobs:
       uses: actions/checkout@v7
       with:
         submodules: recursive
-        fetch-depth: 0
 
     - name: Setup Ruby
       uses: ruby/setup-ruby@v1
