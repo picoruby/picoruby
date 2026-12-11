@@ -23,8 +23,11 @@ module MRuby
       # ("Klass#meth", "Klass.meth") that stay in the irep regardless.
       # `aot_include_widened = true` compiles the methods Spinel widened to
       # untyped as well: their values stay boxed and go through the guarded
-      # helpers, so only the VM's decode and dispatch is saved.
-      attr_accessor :aot, :aot_exclude, :aot_include_widened
+      # helpers, so only the VM's decode and dispatch is saved. A method
+      # that runs a Proc it did not write (`yield`, `@callback.call`) stays
+      # in the irep, as a wait in the Proc could not give the CPU away;
+      # `aot_procs_do_not_wait` names the methods whose Procs never wait.
+      attr_accessor :aot, :aot_exclude, :aot_include_widened, :aot_procs_do_not_wait
 
       # A gem without mrblib has nothing to compile; it keeps the plain path.
       def aot?
@@ -55,6 +58,8 @@ module MRuby
         sigfiles = Dir.glob("#{dir}/sig/**/*.rbs").sort
         exclude = (aot_exclude || []).empty? ? "" : " --exclude #{(aot_exclude || []).join(',')}"
         exclude << " --include-widened" if aot_include_widened
+        procs = aot_procs_do_not_wait || []
+        exclude << " --procs-do-not-wait #{procs.join(',')}" unless procs.empty?
         workspace = "#{build.build_dir}/aot-workspace"
         manifest = "#{aot_dir}/manifest.json"
         # The gems of this build. The generator's wait search
@@ -78,8 +83,9 @@ module MRuby
         deps_task.define_singleton_method(:needed?) do
           !File.exist?(deps_file) || File.read(deps_file) != deps_text.call
         end
-        # mrbgem.rake is a prerequisite because aot_exclude and
-        # aot_include_widened live there: a changed flag regenerates.
+        # mrbgem.rake is a prerequisite because aot_exclude,
+        # aot_include_widened and aot_procs_do_not_wait live there: a
+        # changed flag regenerates.
         file aot_c => rbfiles + sigfiles + tool_srcs + ["#{dir}/mrbgem.rake", deps_file] + build.aot_spinel_prereqs do |t|
           _pp "AOT", aot_c.relative_path
           mkdir_p aot_dir
