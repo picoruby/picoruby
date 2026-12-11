@@ -266,11 +266,6 @@ share is larger.
 - `SystemStackError#message` prints the class name, not "stack level
   too deep" (mruby follow-up).
 - Spinel: rest parameter typing (1.3).
-- Spinel: a mark on the `--emit-types` records of each includer's copy
-  of a module method. With it, the generator can join the copies and
-  leave out the module's own analysis. Then `@index` in
-  `JSON::Common#expect`, `skip_whitespace` and `expect_sequence` is an
-  unboxed Integer again, as it was before the join.
 
 ## 2. Candidate gems
 
@@ -299,6 +294,15 @@ The measurements that keep them undeclared are in section 3.
   `method_missing`, `respond_to?` are C) gains nothing from it. No
   declaration for consistency's sake, and no declaration for a gem
   that merely passes the twin.
+- **The generator does not pick a record by its `owner`.** Spinel
+  names the analysis of each record that shares its place
+  (matz/spinel#14660). One cfunc serves every owner, so a record of
+  one owner alone would take another owner's value for a wrong one.
+  Without the module's own analysis, a class outside the gem that
+  includes the module would get that wrong value. A cfunc per owner
+  would cost code size. The RBS of `JSON::Common` declares `@index:
+  Integer`, and with it host `JSON.parse` runs as fast as before the
+  join.
 - **vfs, vram, vim and yaml are not declared.** Measured on pico2_w
   (prod, one irb line, the median of three runs): `File.expand_path` +
   `File.dirname` x200 ran 0.88x, because the compiled def's work is one
