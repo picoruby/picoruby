@@ -465,6 +465,19 @@ calls are in `include/picoruby_aot.h` and `src/picoruby_aot.c`.
   the outermost cfunc returns to the VM. An immediate needs nothing.
   `mrb_protect_error` restores the arena after the function it ran and
   protects only its result: hence the cells of a begin (4.3).
+- A `while` or `until` restores the arena at the head of each turn, as
+  the VM's frame does at every instruction, so what a turn made and
+  dropped is garbage from the next turn on instead of staying until the
+  method returns (a loop of thousands of turns, each making a few
+  Strings, ran out of memory). Right after the restore the turn
+  protects again the boxed locals and parameters that the loop writes:
+  a value set before the loop sits below the saved index and the
+  restore keeps it, but a write in the loop goes to the local's or the
+  parameter's own C variable, above the index. A cell holds its slot
+  from the method's entry, and no temporary lives across a statement.
+  An inline iteration restores the arena at the end of each turn the
+  same way; its body's writes to the method's locals go to cells, so it
+  has nothing to protect.
 - A direct call runs on the C stack, with no mruby frame: a backtrace
   does not list it, and deep recursion through compiled methods is
   bounded by the C stack. Each impl calls `mrb_c_stack_check` on entry.
