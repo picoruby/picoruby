@@ -222,7 +222,7 @@ the same positions. Two examples:
 - an inherited singleton method that calls `new`, for each subclass
 
 One cfunc serves all of them, so the generator joins the records of a
-node. The joined type is the one type when all records agree, else
+node and does not read their `owner`. The joined type is the one type when all records agree, else
 poly. The node can be nil when any record allows nil.
 `JSON::Common#expect` reads `@index` as `Integer?`: the module's own
 analysis allows nil, and the analyses for `JSON::Parser` and
