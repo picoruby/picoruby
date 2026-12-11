@@ -85,17 +85,20 @@ jobs:
       run: echo "sha=$(git -C mrbgems/picoruby-aot/lib/spinel rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
     # Spinel and the vendored parsers `make deps` fetches from
-    # rubygems.org, built once per Spinel commit. A restored binary is
-    # older than the files the checkout wrote, so the build would make it
-    # again: $SPINEL names it instead, and the build takes it as it is.
+    # rubygems.org, built once per Spinel commit. bin/ is kept whole:
+    # spinel runs the helpers beside it (spinel_rbs_extract reads the
+    # RBS), and without them it types less, silently. A restored binary
+    # is older than the files the checkout wrote, so the build would
+    # make it again: $SPINEL names it instead, and the build takes it as
+    # it is.
     - name: Cache Spinel
       id: spinel-cache
       uses: actions/cache@v4
       with:
         path: |
           mrbgems/picoruby-aot/lib/spinel/vendor
-          mrbgems/picoruby-aot/lib/spinel/bin/spinel
-        key: spinel-${{ runner.os }}-${{ steps.spinel.outputs.sha }}
+          mrbgems/picoruby-aot/lib/spinel/bin
+        key: spinel-bin-${{ runner.os }}-${{ steps.spinel.outputs.sha }}
 
     - name: Build Spinel
       if: steps.spinel-cache.outputs.cache-hit != 'true'
@@ -145,8 +148,8 @@ jobs:
       with:
         path: |
           mrbgems/picoruby-aot/lib/spinel/vendor
-          mrbgems/picoruby-aot/lib/spinel/bin/spinel
-        key: spinel-${{ runner.os }}-${{ steps.spinel.outputs.sha }}
+          mrbgems/picoruby-aot/lib/spinel/bin
+        key: spinel-bin-${{ runner.os }}-${{ steps.spinel.outputs.sha }}
 
     - name: Build Spinel
       if: steps.spinel-cache.outputs.cache-hit != 'true'
@@ -200,8 +203,8 @@ jobs:
       with:
         path: |
           mrbgems/picoruby-aot/lib/spinel/vendor
-          mrbgems/picoruby-aot/lib/spinel/bin/spinel
-        key: spinel-${{ runner.os }}-${{ steps.spinel.outputs.sha }}
+          mrbgems/picoruby-aot/lib/spinel/bin
+        key: spinel-bin-${{ runner.os }}-${{ steps.spinel.outputs.sha }}
 
     - name: Build Spinel
       if: steps.spinel-cache.outputs.cache-hit != 'true'
