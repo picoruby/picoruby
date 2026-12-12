@@ -1433,6 +1433,16 @@ ruby_value_to_js_ref(mrb_state *mrb, mrb_value value)
 extern mrb_state *global_mrb;
 extern mrb_value main_task;
 
+/*
+ * Ask the host loop to run now. A callback from JS makes a task ready, but
+ * the host loop of the browser (init.iife.js) sleeps on a timer when no
+ * task is ready. Without this call the task waits for the end of that
+ * timer. A host without picorubyWake (the Node runner) polls by itself.
+ */
+EM_JS(void, wake_host_loop, (void), {
+  if (Module.picorubyWake) Module.picorubyWake();
+});
+
 /* Push one event value into the Task::Queue registered for callback_id. */
 void
 push_event_to_callback_queue(mrb_state *mrb, uintptr_t callback_id, mrb_value event)
@@ -1443,6 +1453,7 @@ push_event_to_callback_queue(mrb_state *mrb, uintptr_t callback_id, mrb_value ev
   mrb_value q = mrb_hash_get(mrb, queues, mrb_int_value(mrb, (mrb_int)callback_id));
   if (mrb_nil_p(q)) return;
   mrb_funcall_id(mrb, q, mrb_intern_lit(mrb, "push"), 1, event);
+  wake_host_loop();
 }
 
 /* Close the Task::Queue for callback_id so its consumer task exits cleanly. */
@@ -1455,6 +1466,7 @@ close_event_queue(mrb_state *mrb, uintptr_t callback_id)
   mrb_value q = mrb_hash_get(mrb, queues, mrb_int_value(mrb, (mrb_int)callback_id));
   if (mrb_nil_p(q)) return;
   mrb_funcall_id(mrb, q, mrb_intern_lit(mrb, "close"), 0);
+  wake_host_loop();
 }
 
 /*
@@ -1675,6 +1687,7 @@ resume_promise_task(uintptr_t mrb_ptr, uintptr_t task_ptr, uintptr_t callback_id
 
   mrb_value task = mrb_obj_value((struct RBasic *)task_ptr);
   mrb_resume_task(mrb, task);
+  wake_host_loop();
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -1697,6 +1710,7 @@ resume_promise_error_task(uintptr_t mrb_ptr, uintptr_t task_ptr, uintptr_t callb
 
   mrb_value task = mrb_obj_value((struct RBasic *)task_ptr);
   mrb_resume_task(mrb, task);
+  wake_host_loop();
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -1719,6 +1733,7 @@ resume_binary_task(uintptr_t mrb_ptr, uintptr_t task_ptr, uintptr_t callback_id,
 
   mrb_value task = mrb_obj_value((struct RBasic *)task_ptr);
   mrb_resume_task(mrb, task);
+  wake_host_loop();
 }
 
 /*
