@@ -15,6 +15,20 @@ d.jisx0301           # => "R06.01.31"
 Time.now.to_date     # => today
 ```
 
+## Time's parsers
+
+Requiring `date` also gives Time the parsers of CRuby's `time.rb`:
+`Time.parse`, `strptime`, `httpdate`, `rfc2822` (`rfc822`), `xmlschema`
+(`iso8601`), `rfc3339` and `zone_offset`. `mrblib/time.rb` is the time gem's
+file (0.5.0), copied as it is, over this gem's `Date._parse` and its
+siblings. Their formatting counterparts (`Time#httpdate`...) are
+picoruby-time's, so `require 'time'` alone has them; its `Time.parse` loads
+`date` first. The one difference from CRuby that the time gem's own tests find: a fraction
+of a second parsed into a Time keeps microseconds, not nanoseconds or a
+Rational (`Time.parse("2000-01-01T00:00:00.123456789Z").nsec` is
+123456000), since picoruby-time's `Time.at` and `Time.utc` take a whole
+microsecond.
+
 ## API
 
 As CRuby's (date 3.x):

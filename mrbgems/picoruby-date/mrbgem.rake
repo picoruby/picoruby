@@ -1,5 +1,5 @@
 MRuby::Gem::Specification.new('picoruby-date') do |spec|
-  spec.license = 'MIT'
+  spec.license = ['MIT', 'BSD-2-Clause'] # BSD-2-Clause: mrblib/time.rb, from the time gem
   spec.author  = 'Akira Matsuda'
   spec.summary = 'Date and DateTime, as CRuby\'s date (mruby VM only)'
 

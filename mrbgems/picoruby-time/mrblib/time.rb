@@ -111,6 +111,95 @@ class Time
     s << (utc? ? "Z" : strftime("%:z"))
   end
   alias xmlschema iso8601
+  alias rfc3339 iso8601
+
+  # The parsers of CRuby's time.rb (Time.parse, httpdate, rfc2822...) live
+  # in picoruby-date, over Date._parse. These stubs stand in until it is
+  # required: each loads date, which redefines them all, then calls again.
+  # Without picoruby-date in the build they say what is missing.
+  #
+  # Not on mruby/c: its class has one method table, so `def self.httpdate`
+  # would replace `def httpdate` below. picoruby-date is mruby VM only.
+  unless RUBY_ENGINE == "mruby/c"
+  def self.__require_date(name)
+    # a stub called again after the hand-off: the method was not redefined
+    raise NotImplementedError, "Time.#{name} needs picoruby-date" if @__date_handed_off
+    # ZoneOffset comes with picoruby-date's time.rb, on Time's singleton
+    # class as `class << Time` puts it (self may be a subclass); without it
+    # the method is still this stub, so calling again would loop
+    sc = Time.singleton_class
+    unless sc.const_defined?(:ZoneOffset, false)
+      begin
+        require "date"
+      rescue => e # LoadError, or no require on this VM
+        e
+      end
+    end
+    raise NotImplementedError, "Time.#{name} needs picoruby-date" unless sc.const_defined?(:ZoneOffset, false)
+    @__date_handed_off = true
+    nil
+  end
+  private_class_method :__require_date
+
+  def self.parse(date, now = self.now, zone: nil, &block)
+    __require_date(:parse)
+    parse(date, now, zone: zone, &block)
+  end
+
+  def self.strptime(date, format, now = self.now, &block)
+    __require_date(:strptime)
+    strptime(date, format, now, &block)
+  end
+
+  def self.rfc2822(date)
+    __require_date(:rfc2822)
+    rfc2822(date)
+  end
+
+  def self.rfc822(date)
+    __require_date(:rfc822)
+    rfc822(date)
+  end
+
+  def self.httpdate(date)
+    __require_date(:httpdate)
+    httpdate(date)
+  end
+
+  def self.xmlschema(time)
+    __require_date(:xmlschema)
+    xmlschema(time)
+  end
+
+  def self.iso8601(time)
+    __require_date(:iso8601)
+    iso8601(time)
+  end
+
+  def self.rfc3339(time)
+    __require_date(:rfc3339)
+    rfc3339(time)
+  end
+
+  def self.zone_offset(zone, year = nil)
+    __require_date(:zone_offset)
+    zone_offset(zone, year)
+  end
+
+  end
+
+  # The formatters of CRuby's time.rb; the parsers are picoruby-date's.
+  # "Mon, 15 Jan 2024 10:20:30 -0000"; a UTC time writes -0000, as RFC 2822
+  # spells an offset that says nothing about the local zone
+  def rfc2822
+    strftime("%a, %d %b %Y %T ") << (utc? ? "-0000" : strftime("%z"))
+  end
+  alias rfc822 rfc2822
+
+  # "Mon, 15 Jan 2024 10:20:30 GMT"
+  def httpdate
+    getutc.strftime("%a, %d %b %Y %T GMT")
+  end
 
   # ---- strftime ----
   # The conversions of CRuby's strftime with the flags - _ 0 ^ # and a

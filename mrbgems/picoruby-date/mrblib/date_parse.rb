@@ -72,10 +72,13 @@ class Date
     nil
   end
 
-  # a year of one or two digits is one from 1969 to 2068, unless comp is false
-  def self.__year(s, comp = true)
+  # a year of one or two digits is one from 1969 to 2068, unless comp is
+  # false. An era mark (bc) flips the year first, as CRuby's parse_bc: 1 BC
+  # is the year 0, and 50 BC is -49, which no longer completes
+  def self.__year(s, comp = true, bc = false)
     y = s.to_i
-    return y if !comp || 2 < s.size || s.start_with?("-") || s.start_with?("+")
+    y = 1 - y if bc
+    return y if !comp || y < 0 || 2 < s.size || s.start_with?("-") || s.start_with?("+")
     y >= 69 ? y + 1900 : y + 2000
   end
 
@@ -115,6 +118,8 @@ class Date
   PARSE_MY = /\A([A-Z]{3,})\.?\s+(\d{4})\z/i
   PARSE_WEEK = /\A(\d{4})-W(\d{2})(?:-(\d))?\z/i
   PARSE_YDAY = /\A(\d{4})-(\d{3})\z/
+  PARSE_SLA2 = /\A(\d+)\/(\d+)\z/
+  PARSE_BC = /\b(?:bce?\b\.?|b\.c\.(?:e\.)?)/i
 
   # The parts of str as a Hash (:year, :mon, :mday, :hour, :min, :sec,
   # :sec_fraction, :offset, :zone, :wday, and :yday, :cwyear, :cweek and
@@ -137,12 +142,18 @@ class Date
       ampm = m[5] || m[6]
       h[:hour] = h[:hour] % 12 + (ampm.downcase == "p" ? 12 : 0) if ampm
     end
+    # An era mark, as CRuby's parse_bc: 1 BC is the year 0 (see __year)
+    bc = false
+    if (m = PARSE_BC.match(s))
+      bc = true
+      s = "#{m.pre_match} #{m.post_match}".strip
+    end
     if (m = PARSE_WDAY.match(s)) && (wday = __name_index(DAYNAMES, m[1].to_s))
       h[:wday] = wday
       s = m.post_match
     end
-    return h if s.empty?
-    __parse_date(h, s, comp) || {}
+    h = __parse_date(h, s, comp, bc) || {} unless s.empty?
+    h
   end
 
   # What stands before and after a time, as the date to read; nil when the
@@ -162,9 +173,9 @@ class Date
     post.empty? ? pre : "#{pre} #{post}"
   end
 
-  def self.__parse_date(h, s, comp)
+  def self.__parse_date(h, s, comp, bc = false)
     if (m = PARSE_YMD.match(s))
-      h[:year] = (m[1] || m[4] || m[7]).to_i
+      h[:year] = __year((m[1] || m[4] || m[7]).to_s, false, bc)
       h[:mon] = (m[2] || m[5] || m[8]).to_i
       h[:mday] = (m[3] || m[6] || m[9]).to_i
       return h
@@ -179,20 +190,41 @@ class Date
     elsif (m = PARSE_MY.match(s))
       mon = m[1]
       year = m[2]
+    elsif (m = PARSE_SLA2.match(s))
+      # two numbers with a slash: a year and a month when one has more than
+      # two digits, a month and a day otherwise (CRuby's parse_sla); when
+      # both have, its s3e lands on the second as the year, the first as
+      # the day
+      a = m[1].to_s
+      b = m[2].to_s
+      if 2 < a.size && 2 < b.size
+        h[:year] = __year(b, false, bc)
+        h[:mday] = a.to_i
+      elsif 2 < a.size
+        h[:year] = __year(a, false, bc)
+        h[:mon] = b.to_i
+      elsif 2 < b.size
+        h[:year] = __year(b, false, bc)
+        h[:mon] = a.to_i
+      else
+        h[:mon] = a.to_i
+        h[:mday] = b.to_i
+      end
+      return h
     elsif h.empty? && (m = PARSE_WEEK.match(s))
-      h[:cwyear] = m[1].to_i
+      h[:cwyear] = __year(m[1].to_s, false, bc)
       h[:cweek] = m[2].to_i
       h[:cwday] = m[3].to_i if m[3]
       return h
     elsif h.empty? && (m = PARSE_YDAY.match(s))
-      h[:year] = m[1].to_i
+      h[:year] = __year(m[1].to_s, false, bc)
       h[:yday] = m[2].to_i
       return h
     else
       return nil
     end
     h[:mon] = __name_index(MONTHNAMES, mon.to_s) or return nil
-    h[:year] = __year(year, comp) if year
+    h[:year] = __year(year, comp, bc) if year
     h
   end
 
