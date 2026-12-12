@@ -1,3 +1,5 @@
+# Deprecated. Use picoruby-random (Random.urandom, Kernel#rand).
+# @ignore
 module RNG
   def self.random_int: () -> Integer
   def self.random_string: (Integer length) -> String
