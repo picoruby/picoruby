@@ -836,7 +836,10 @@ module PicorubyAot
         c, k = local(node.name)
         v = expr(node.value)
         check_plain_write(node)
-        emit "#{c} = #{coerce(v, k)};"
+        # `x = x #: untyped` gives steep a type and changes nothing at run
+        # time. The C compiler warns about `p_x = p_x;` (-Wself-assign).
+        rhs = coerce(v, k)
+        emit "#{c} = #{rhs};" unless rhs == c
         Val.new(c, k)
       when Prism::LocalVariableOperatorWriteNode
         if cell?(node.name)
