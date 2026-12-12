@@ -28,7 +28,9 @@ spec.aot_procs_do_not_wait = %w[Keyboard#handle_mt_key]   # its Procs never wait
 
 A method that runs a Proc it did not write (`yield`, `@callback.call`)
 stays in the irep: a wait in the Proc cannot give the CPU away under a
-C frame. `aot_procs_do_not_wait` compiles the named methods anyway.
+C frame. The same holds for a method that calls a method of the
+application behind `respond_to?` (a lifecycle hook).
+`aot_procs_do_not_wait` compiles the named methods anyway.
 
 A target turns the machinery on. Without `conf.aot` a declaration
 changes nothing:

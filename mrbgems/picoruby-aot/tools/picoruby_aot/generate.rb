@@ -879,27 +879,39 @@ module PicorubyAot
     #   receiver does not follow, or a search by name would take in most
     #   of the gem (`gsub`, `+`).
     #
-    # The defs the gem names in `aot_procs_do_not_wait` run their Procs as
-    # cfuncs: the gem knows that the Procs given there do not wait.
+    # A method that the application defines is the same case: the gem
+    # calls it, and the build does not have its code (see
+    # application_method_call). A def that calls one stays in the irep, and
+    # so does every def that reaches it, as for a stored Proc.
+    #
+    # The defs the gem names in `aot_procs_do_not_wait` run their Procs
+    # and call the application's methods as cfuncs: the gem knows that
+    # the code given there does not wait.
     #
     # `resolved` is the wait search's: def -> [call, targets, known].
     def exclude_proc_runners(all, resolved)
+      def_names = {}
+      all.each { |e| def_names[e.name] = true }
       runs = {}.compare_by_identity
       all.each do |e|
         next if @procs_do_not_wait.include?(label_of(e))
         found = proc_run(e)
+        unless found && found[0] == :stored
+          app = application_method_call(resolved[e], def_names)
+          found = [:application, app] if app
+        end
         runs[e] = found if found
       end
-      # def -> [the call, true when the def calls the stored Proc itself]
+      # def -> [the call, true when the def makes the call itself]
       stored = {}.compare_by_identity
-      runs.each { |e, (kind, node)| stored[e] = [node, true] if kind == :stored }
+      runs.each { |e, (kind, node)| stored[e] = [node, true, kind] if kind == :stored || kind == :application }
       loop do
         changed = false
         all.each do |e|
           next if stored[e]
           hit = resolved[e].find { |_, deps, known| known && deps.any? { |o| stored[o] } }
           next unless hit
-          stored[e] = [hit[0], false]
+          stored[e] = [hit[0], false, stored[hit[1].find { |o| stored[o] }][2]]
           changed = true
         end
         break unless changed
@@ -911,11 +923,53 @@ module PicorubyAot
           e.status = :irep
           e.reason = "runs its caller's block (#{proc_call_name(node)} at line #{node.location.start_line}); a block that a cfunc calls cannot yield to other tasks"
         elsif (s = stored[e])
-          node, direct = s
+          node, direct, kind = s
           e.status = :irep
-          e.reason = "#{direct ? 'runs' : 'reaches'} a Proc it did not write (#{proc_call_name(node)} at line #{node.location.start_line}); a Proc that a cfunc calls cannot yield to other tasks"
+          e.reason =
+            if kind == :application
+              "#{direct ? 'calls' : 'reaches'} a method of the application (#{proc_call_name(node)} at line #{node.location.start_line}); a method that a cfunc calls cannot yield to other tasks"
+            else
+              "#{direct ? 'runs' : 'reaches'} a Proc it did not write (#{proc_call_name(node)} at line #{node.location.start_line}); a Proc that a cfunc calls cannot yield to other tasks"
+            end
         end
       end
+    end
+
+    # The first call in a def to a method that the application defines,
+    # else nil. The gem calls such a method (a lifecycle hook) but the
+    # build has no code for it, so the wait search cannot tell whether it
+    # waits. Three things name one:
+    #
+    # - the def asks the same receiver `respond_to?(:name)`: the method
+    #   may be absent, so the gem does not define it;
+    # - the RBS of the build declares a `def name`: the gem expects it;
+    # - no def of the build has this name.
+    #
+    # A duck test of a core method (`list.include?` behind
+    # `list.respond_to?(:include?)`) has no declaration in the RBS of the
+    # build, and a method of a dependency has a def.
+    #
+    # `calls` are the def's calls as the wait search resolved them
+    # ([call, targets, known]); `def_names` has the name of every def of
+    # the gem and its dependencies.
+    def application_method_call(calls, def_names)
+      asked = {}
+      calls.each do |call, _, _|
+        next unless call.name == :respond_to?
+        arg = call.arguments&.arguments&.first
+        next unless arg.is_a?(Prism::SymbolNode)
+        name = arg.unescaped
+        next if def_names[name] || !@rbs.declares_def?(name)
+        asked[[receiver_key(call.receiver), name]] = true
+      end
+      return nil if asked.empty?
+      found = calls.find { |call, _, _| asked[[receiver_key(call.receiver), call.name.to_s]] }
+      found && found[0]
+    end
+
+    # A receiver as a key: nil for a bare call and for self.
+    def receiver_key(recv)
+      recv.nil? || recv.is_a?(Prism::SelfNode) ? nil : recv.slice
     end
 
     def label_of(e)

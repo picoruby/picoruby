@@ -757,13 +757,18 @@ EM_JS(void, setup_promise_handler, (int promise_id, uintptr_t callback_id, uintp
  *           APIs gated on transient user activation.
  * capture / once : DOM listener options.
  * passive : -1 leaves it to the browser default, 0 / 1 set it explicitly.
+ * stop_propagation : call event.stopPropagation() here, in the dispatch.
+ *           The block of an asynchronous listener runs as a task after the
+ *           dispatch, so a stopPropagation in the block is too late: the
+ *           listeners of the ancestors have their events queued by then.
  */
 EM_JS(void, js_add_event_listener,
       (int ref_id, uintptr_t callback_id, const char* event_type, int event_type_len,
-       int sync, int capture, int once, int passive), {
+       int sync, int capture, int once, int passive, int stop_propagation), {
   const target = globalThis.picorubyRefs[ref_id];
   const type = UTF8ToString(event_type, event_type_len, true);
   const isSync = !!sync;
+  const stopsPropagation = !!stop_propagation;
   const isOnce = !!once;
   const isCapture = !!capture;
 
@@ -793,6 +798,9 @@ EM_JS(void, js_add_event_listener,
     if (!isSync && passive !== 1 &&
         (type === 'submit' || (type === 'click' && target.tagName === 'A'))) {
       event.preventDefault();
+    }
+    if (stopsPropagation) {
+      event.stopPropagation();
     }
     const eventRefId = globalThis.picorubyRefs.push(event) - 1;
     if (isSync) {
@@ -1268,10 +1276,11 @@ js_ref_to_ruby_value(mrb_state *mrb, int ref_id)
     }
     case JS_TYPE_STRING: {
       int str_len = get_string_value_length(ref_id);
-      char *buffer = (char *)mrb_malloc(mrb, str_len + 1);
-      copy_string_value(ref_id, buffer, str_len + 1);
-      mrb_value str = mrb_str_new(mrb, buffer, str_len);
-      mrb_free(mrb, buffer);
+      /* The String first, then the bytes into it: mrb_str_new() can raise
+         (the length limit, no memory), and a buffer of our own would then
+         leak. A String of str_len bytes has room for the terminator too. */
+      mrb_value str = mrb_str_new(mrb, NULL, str_len);
+      copy_string_value(ref_id, RSTRING_PTR(str), str_len + 1);
       return str;
     }
     default:
@@ -1424,6 +1433,16 @@ ruby_value_to_js_ref(mrb_state *mrb, mrb_value value)
 extern mrb_state *global_mrb;
 extern mrb_value main_task;
 
+/*
+ * Ask the host loop to run now. A callback from JS makes a task ready, but
+ * the host loop of the browser (init.iife.js) sleeps on a timer when no
+ * task is ready. Without this call the task waits for the end of that
+ * timer. A host without picorubyWake (the Node runner) polls by itself.
+ */
+EM_JS(void, wake_host_loop, (void), {
+  if (Module.picorubyWake) Module.picorubyWake();
+});
+
 /* Push one event value into the Task::Queue registered for callback_id. */
 void
 push_event_to_callback_queue(mrb_state *mrb, uintptr_t callback_id, mrb_value event)
@@ -1434,6 +1453,7 @@ push_event_to_callback_queue(mrb_state *mrb, uintptr_t callback_id, mrb_value ev
   mrb_value q = mrb_hash_get(mrb, queues, mrb_int_value(mrb, (mrb_int)callback_id));
   if (mrb_nil_p(q)) return;
   mrb_funcall_id(mrb, q, mrb_intern_lit(mrb, "push"), 1, event);
+  wake_host_loop();
 }
 
 /* Close the Task::Queue for callback_id so its consumer task exits cleanly. */
@@ -1446,6 +1466,7 @@ close_event_queue(mrb_state *mrb, uintptr_t callback_id)
   mrb_value q = mrb_hash_get(mrb, queues, mrb_int_value(mrb, (mrb_int)callback_id));
   if (mrb_nil_p(q)) return;
   mrb_funcall_id(mrb, q, mrb_intern_lit(mrb, "close"), 0);
+  wake_host_loop();
 }
 
 /*
@@ -1567,6 +1588,87 @@ call_ruby_callback_sync_event(uintptr_t callback_id, int event_ref_id, int once)
 }
 
 
+/*
+ * What a settled promise leaves for the task that waits for it.
+ *
+ * JS calls the resume_*_task functions below when a promise settles. That
+ * call comes from the JS event loop, outside the VM: no handler is
+ * installed, so an exception raised while the Ruby value is made (a String
+ * past MRB_STR_LENGTH_MAX, NoMemoryError) would abort the whole VM.
+ * store_promise_outcome() makes the value under mrb_protect_error(). On an
+ * exception it stores the exception object in $promise_errors, and
+ * JS::Object#_raise_pending_promise_error raises it in the waiting task.
+ */
+typedef enum {
+  PROMISE_OUTCOME_JS_REF,   /* a resolved value: a JS ref to convert     */
+  PROMISE_OUTCOME_BYTES,    /* a resolved value: bytes for a String      */
+  PROMISE_OUTCOME_MESSAGE,  /* a rejection: the bytes of its message     */
+  PROMISE_OUTCOME_EXCEPTION /* the conversion itself raised this object  */
+} promise_outcome_kind;
+
+typedef struct {
+  promise_outcome_kind kind;
+  mrb_int callback_id;
+  int ref_id;
+  const char *bytes;
+  mrb_int length;
+  mrb_value exception;
+} promise_outcome;
+
+static mrb_value
+store_promise_outcome_body(mrb_state *mrb, void *userdata)
+{
+  promise_outcome *outcome = (promise_outcome *)userdata;
+  mrb_bool rejected = (outcome->kind == PROMISE_OUTCOME_MESSAGE ||
+                       outcome->kind == PROMISE_OUTCOME_EXCEPTION);
+  mrb_sym table_name = rejected ? MRB_GVSYM(promise_errors) : MRB_GVSYM(promise_responses);
+
+  mrb_value table = mrb_gv_get(mrb, table_name);
+  if (mrb_nil_p(table)) {
+    table = mrb_hash_new(mrb);
+    mrb_gv_set(mrb, table_name, table);
+  }
+
+  mrb_value value;
+  switch (outcome->kind) {
+    case PROMISE_OUTCOME_JS_REF:
+      value = js_ref_to_ruby_value(mrb, outcome->ref_id);
+      break;
+    case PROMISE_OUTCOME_BYTES:
+    case PROMISE_OUTCOME_MESSAGE:
+      value = mrb_str_new(mrb, outcome->bytes, outcome->length);
+      break;
+    default:
+      value = outcome->exception;
+      break;
+  }
+  mrb_hash_set(mrb, table, mrb_int_value(mrb, outcome->callback_id), value);
+  return mrb_nil_value();
+}
+
+static void
+store_promise_outcome(mrb_state *mrb, promise_outcome *outcome)
+{
+  int ai = mrb_gc_arena_save(mrb);
+  mrb_bool error = FALSE;
+  mrb_value result = mrb_protect_error(mrb, store_promise_outcome_body, outcome, &error);
+  if (error) {
+    /* The value could not be made: the task gets the exception instead. */
+    outcome->kind = PROMISE_OUTCOME_EXCEPTION;
+    outcome->exception = result;
+    error = FALSE;
+    mrb_protect_error(mrb, store_promise_outcome_body, outcome, &error);
+    if (error) {
+      /* Not even the exception could be stored. The task resumes and
+         reads nil; say so, because nothing else will. */
+      fprintf(stderr, "Promise %ld: the result was lost (no memory to store its error)\n",
+              (long)outcome->callback_id);
+    }
+  }
+  if (mrb->exc) mrb->exc = NULL;
+  mrb_gc_arena_restore(mrb, ai);
+}
+
 EMSCRIPTEN_KEEPALIVE
 void
 resume_promise_task(uintptr_t mrb_ptr, uintptr_t task_ptr, uintptr_t callback_id, int result_id)
@@ -1577,18 +1679,15 @@ resume_promise_task(uintptr_t mrb_ptr, uintptr_t task_ptr, uintptr_t callback_id
     return;
   }
 
-  mrb_value responses = mrb_gv_get(mrb, MRB_GVSYM(promise_responses));
-  if (mrb_nil_p(responses)) {
-    responses = mrb_hash_new(mrb);
-    mrb_gv_set(mrb, MRB_GVSYM(promise_responses), responses);
-  }
-
-  mrb_value response = js_ref_to_ruby_value(mrb, result_id);
-
-  mrb_hash_set(mrb, responses, mrb_int_value(mrb, callback_id), response);
+  promise_outcome outcome = {0};
+  outcome.kind = PROMISE_OUTCOME_JS_REF;
+  outcome.callback_id = (mrb_int)callback_id;
+  outcome.ref_id = result_id;
+  store_promise_outcome(mrb, &outcome);
 
   mrb_value task = mrb_obj_value((struct RBasic *)task_ptr);
   mrb_resume_task(mrb, task);
+  wake_host_loop();
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -1601,17 +1700,17 @@ resume_promise_error_task(uintptr_t mrb_ptr, uintptr_t task_ptr, uintptr_t callb
     return;
   }
 
-  mrb_value errors = mrb_gv_get(mrb, MRB_GVSYM(promise_errors));
-  if (mrb_nil_p(errors)) {
-    errors = mrb_hash_new(mrb);
-    mrb_gv_set(mrb, MRB_GVSYM(promise_errors), errors);
-  }
-
-  mrb_hash_set(mrb, errors, mrb_int_value(mrb, callback_id), mrb_str_new(mrb, errmsg, errmsg_len));
+  promise_outcome outcome = {0};
+  outcome.kind = PROMISE_OUTCOME_MESSAGE;
+  outcome.callback_id = (mrb_int)callback_id;
+  outcome.bytes = errmsg;
+  outcome.length = errmsg_len;
+  store_promise_outcome(mrb, &outcome);
   free(errmsg);
 
   mrb_value task = mrb_obj_value((struct RBasic *)task_ptr);
   mrb_resume_task(mrb, task);
+  wake_host_loop();
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -1624,18 +1723,17 @@ resume_binary_task(uintptr_t mrb_ptr, uintptr_t task_ptr, uintptr_t callback_id,
     return;
   }
 
-  mrb_value responses = mrb_gv_get(mrb, MRB_GVSYM(promise_responses));
-  if (mrb_nil_p(responses)) {
-    responses = mrb_hash_new(mrb);
-    mrb_gv_set(mrb, MRB_GVSYM(promise_responses), responses);
-  }
-
-  mrb_value str = mrb_str_new(mrb, (const char *)binary, length);
-  mrb_hash_set(mrb, responses, mrb_int_value(mrb, callback_id), str);
+  promise_outcome outcome = {0};
+  outcome.kind = PROMISE_OUTCOME_BYTES;
+  outcome.callback_id = (mrb_int)callback_id;
+  outcome.bytes = (const char *)binary;
+  outcome.length = length;
+  store_promise_outcome(mrb, &outcome);
   free(binary);
 
   mrb_value task = mrb_obj_value((struct RBasic *)task_ptr);
   mrb_resume_task(mrb, task);
+  wake_host_loop();
 }
 
 /*
@@ -2350,12 +2448,13 @@ mrb_object__add_event_listener(mrb_state *mrb, mrb_value self)
   mrb_int callback_id;
   const char* event_type;
   mrb_int event_type_len;
-  mrb_bool sync, capture, once;
+  mrb_bool sync, capture, once, stop_propagation;
   mrb_int passive;  /* -1: browser default, 0 / 1: explicit */
-  mrb_get_args(mrb, "isbbbi", &callback_id, &event_type, &event_type_len,
-               &sync, &capture, &once, &passive);
+  mrb_get_args(mrb, "isbbbib", &callback_id, &event_type, &event_type_len,
+               &sync, &capture, &once, &passive, &stop_propagation);
   js_add_event_listener(obj->ref_id, (uintptr_t)callback_id, event_type, (int)event_type_len,
-                        sync ? 1 : 0, capture ? 1 : 0, once ? 1 : 0, (int)passive);
+                        sync ? 1 : 0, capture ? 1 : 0, once ? 1 : 0, (int)passive,
+                        stop_propagation ? 1 : 0);
   return mrb_nil_value();
 }
 
@@ -2838,7 +2937,7 @@ mrb_js_init(mrb_state *mrb)
   mrb_define_method_id(mrb, class_JS_Object, MRB_SYM(inspect), mrb_object_inspect, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_JS_Object, MRB_SYM(to_f), mrb_object_to_f, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_JS_Object, MRB_SYM(to_i), mrb_object_to_i, MRB_ARGS_NONE());
-  mrb_define_method_id(mrb, class_JS_Object, MRB_SYM(_add_event_listener), mrb_object__add_event_listener, MRB_ARGS_REQ(6));
+  mrb_define_method_id(mrb, class_JS_Object, MRB_SYM(_add_event_listener), mrb_object__add_event_listener, MRB_ARGS_REQ(7));
   mrb_define_class_method_id(mrb, class_JS_Object, MRB_SYM(_register_callback), mrb_object_s__register_callback, MRB_ARGS_REQ(2));
   mrb_define_method_id(mrb, class_JS_Object, MRB_SYM(_fetch_and_suspend), mrb_object__fetch_and_suspend, MRB_ARGS_REQ(2));
   mrb_define_method_id(mrb, class_JS_Object, MRB_SYM(_fetch_with_options_and_suspend), mrb_object__fetch_with_options_and_suspend, MRB_ARGS_REQ(3));
