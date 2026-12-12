@@ -167,9 +167,21 @@ A `def` becomes a cfunc when all of these hold:
     call on an untyped receiver does not follow, as a search by name
     would take in most of a gem (`gsub`, `+`).
 
+  - A method that the application defines (a lifecycle hook:
+    `child.component_mounted if child.respond_to?(:component_mounted)`).
+    The build has no code for it, as for a stored Proc, and every method
+    that reaches the call stays in the irep in the same way. Three
+    things name such a call: the def asks the same receiver
+    `respond_to?(:name)`, the RBS of the build declares a `def name`,
+    and no def of the build has this name. A duck test of a core method
+    (`list.include?` behind `list.respond_to?(:include?)`) has no
+    declaration in the RBS of the build, and a method of a dependency
+    has a def, so both compile.
+
   `spec.aot_procs_do_not_wait` names the methods whose Procs the gem
   knows never to wait (the block given to `Keyboard#start` sends a
-  report). Those compile as before.
+  report). Those compile as before. The same list covers a method that
+  calls a method of the application.
 - The method is not a hook the VM calls while the irep loads:
   `inherited`, `included`, `extended`, `prepended`, `method_added`,
   `singleton_method_added`. The gem's own `include` runs the hook
