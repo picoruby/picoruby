@@ -79,7 +79,7 @@ ruby tls_client_embedded.rb
 
 **Features:**
 - Shows how to use CA certificates on embedded systems
-- Memory-efficient certificate loading
+- Certificate verification with a PEM file on the device
 - Platform-specific considerations
 
 ## TLS Certificate Verification
