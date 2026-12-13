@@ -112,21 +112,15 @@ ssl.connect
 
 #### On RP2040/Microcontrollers
 
-Use ROM-based certificates with physical memory addresses:
+Use the path of a PEM file on the device:
 
 ```ruby
 require 'socket'
 
-# Open CA certificate file from flash
-file = FAT::File.new("/flash/ca-bundle.crt", "r")
-addr = file.physical_address  # Get ROM address
-size = file.size
-file.close
-
-# Create SSL context with ROM certificate
+# Create SSL context
 ctx = SSLContext.new
-ctx.set_ca(addr, size)  # Load certificate from ROM address
-ctx.verify_mode = SSLContext::VERIFY_PEER
+ctx.ca_file = "/etc/ssl/ca.pem"            # PEM file on the device
+ctx.verify_mode = SSLContext::VERIFY_PEER  # Enable verification (default)
 
 # Connect to HTTPS server (direct mode, recommended for RP2040)
 ssl = SSLSocket.open('example.com', 443, ctx)
@@ -138,7 +132,11 @@ response = ssl.read(1024)
 ssl.close
 ```
 
-**Note**: On RP2040 and ESP32, `ctx.ca_file=` is not supported. Use `ctx.set_ca(addr, size)` instead to load certificates directly from ROM/flash memory.
+`ca_file=` reads the whole file into RAM. Use a file that contains only the necessary CA certificates.
+
+**Note**: If the firmware contains the PEM data at a known address, use `ctx.set_ca(addr, size)`. The byte after the data must be NUL, because MbedTLS reads `size + 1` bytes.
+
+**Security Warning**: On RP2040 and RP2350, always set a CA certificate. Without a CA certificate, `VERIFY_PEER` does not verify the server certificate, and the connection continues.
 
 #### Disable Certificate Verification (Not Recommended)
 
@@ -241,8 +239,8 @@ The values are the platform's on POSIX and lwIP's elsewhere.
 
 #### Instance Methods
 
-- `ca_file=(path)` - Set CA certificate file path (POSIX only)
-- `set_ca(addr, size)` - Set CA certificate from ROM address (RP2040 and ESP32)
+- `ca_file=(path)` - Set CA certificate from a PEM file (all platforms; the embedded ports read the file into RAM)
+- `set_ca(addr, size)` - Set CA certificate from a memory address (RP2040 and ESP32)
 - `verify_mode=(mode)` - Set verification mode (VERIFY_NONE or VERIFY_PEER)
 - `verify_mode` - Get current verification mode
 
@@ -315,7 +313,7 @@ The IO-like methods (`gets`, `puts`, `print`, `read`, `write`, `eof?`, `peeraddr
 - ✅ Raspberry Pi Pico (RP2040/RP2350)
 - Uses LwIP TCP/IP stack
 - MbedTLS for SSL/TLS
-- ROM-based CA certificates via `FAT::File#physical_address`
+- CA certificates from a PEM file (`ca_file=`) or a memory address (`set_ca`)
 - Supports both mruby and mruby/c VMs
 
 ## Architecture
