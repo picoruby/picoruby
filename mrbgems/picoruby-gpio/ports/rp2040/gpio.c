@@ -15,6 +15,9 @@ void
 GPIO_init(uint8_t pin)
 {
   gpio_init(pin);
+  // gpio_init keeps the pulls from the chip reset or from the R2P2 startup.
+  // Start without pulls, so that IN floats.
+  gpio_disable_pulls(pin);
 }
 
 void
