@@ -31,4 +31,12 @@ class SocketTest < Picotest::Test
     assert_equal(6, Socket::IPPROTO_TCP)
     assert_equal(17, Socket::IPPROTO_UDP)
   end
+
+# The UNIX family, where the sockets are IO (the POSIX host build)
+def test_af_unix
+  skip "no UNIX sockets on this build" unless Object.const_defined?(:IO) && BasicSocket.ancestors.include?(IO)
+  assert_equal(1, Socket::AF_UNIX)
+  assert_equal(Socket::AF_UNIX, Socket::PF_UNIX)
+  assert_equal(Socket::Constants::AF_UNIX, Socket::AF_UNIX)
+end
 end

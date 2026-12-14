@@ -14,7 +14,9 @@
  */
 #include <string.h>
 #include <errno.h>
+#include <stddef.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
@@ -828,6 +830,222 @@ io_fallbacks_init(mrb_state *mrb)
   }
 }
 
+/*
+ * UNIX domain sockets, the same shape as the TCP helpers above with a
+ * path in place of host and port: a descriptor is handed over or looked
+ * up, and UNIXSocket and UNIXServer (mrblib_io/) are IO objects over it.
+ */
+
+/* Fills addr for path; ArgumentError, with CRuby's words, for a path too
+ * long for sun_path */
+static socklen_t
+unix_sockaddr(mrb_state *mrb, struct sockaddr_un *addr, mrb_value path)
+{
+  const char *p = RSTRING_CSTR(mrb, path);   /* refuses an embedded NUL */
+  mrb_int len = RSTRING_LEN(path);
+
+  memset(addr, 0, sizeof(*addr));
+  if ((size_t)len >= sizeof(addr->sun_path)) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "too long unix socket path (%ibytes given but %ibytes max)",
+               len, (mrb_int)(sizeof(addr->sun_path) - 1));
+  }
+  addr->sun_family = AF_UNIX;
+  memcpy(addr->sun_path, p, (size_t)len);
+  return (socklen_t)sizeof(*addr);
+}
+
+/* mrb_sys_fail with "<call> for <path>", the errno of the failed call kept */
+static void
+unix_sys_fail(mrb_state *mrb, const char *call, mrb_value path)
+{
+  int e = errno;
+  mrb_value mesg = mrb_format(mrb, "%s for %v", call, path);
+  errno = e;
+  mrb_sys_fail(mrb, RSTRING_CSTR(mrb, mesg));
+}
+
+/* UNIXSocket.__connect(path) -> fd, connected to the listener at path;
+ * Errno::ENOENT and the others of connect(2) otherwise */
+static mrb_value
+socket_io_s_unix_connect(mrb_state *mrb, mrb_value klass)
+{
+  mrb_value path;
+  struct sockaddr_un addr;
+  int fd, rc;
+
+  mrb_get_args(mrb, "S", &path);
+  socklen_t len = unix_sockaddr(mrb, &addr, path);
+  fd = socket(AF_UNIX, SOCK_STREAM, 0);
+  if (fd < 0) {
+    mrb_sys_fail(mrb, "socket(2)");
+  }
+  rc = connect(fd, (struct sockaddr *)&addr, len);
+  if (rc < 0 && errno == EINTR) {
+    /* A signal (the VM's tick) interrupted the call while the connection
+     * was pending. POSIX has it go on asynchronously, and a second
+     * connect(2) does not restart it: it fails with EALREADY, or EISCONN
+     * once the connection is through. So wait for the descriptor to be
+     * writable, which it becomes either way, and read the outcome from
+     * SO_ERROR. */
+    struct pollfd pfd;
+    int err = 0;
+    socklen_t elen = sizeof(err);
+    pfd.fd = fd;
+    pfd.events = POLLOUT;
+    do {
+      rc = poll(&pfd, 1, -1);
+    } while (rc < 0 && errno == EINTR);
+    if (0 <= rc) {
+      if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &elen) < 0) {
+        err = errno;
+      }
+      rc = (err == 0) ? 0 : -1;
+      errno = err;
+    }
+  }
+  if (rc < 0) {
+    int e = errno;
+    close(fd);
+    errno = e;
+    unix_sys_fail(mrb, "connect(2)", path);
+  }
+  return mrb_int_value(mrb, fd);
+}
+
+/* UNIXServer.__listen(path, backlog) -> fd, listening at path;
+ * Errno::EADDRINUSE and the others of bind(2) otherwise */
+static mrb_value
+socket_io_s_unix_listen(mrb_state *mrb, mrb_value klass)
+{
+  mrb_value path;
+  mrb_int backlog;
+  struct sockaddr_un addr;
+  int fd;
+
+  mrb_get_args(mrb, "Si", &path, &backlog);
+  if (backlog <= 0) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "backlog must be positive");
+  }
+  socklen_t len = unix_sockaddr(mrb, &addr, path);
+  fd = socket(AF_UNIX, SOCK_STREAM, 0);
+  if (fd < 0) {
+    mrb_sys_fail(mrb, "socket(2)");
+  }
+  if (bind(fd, (struct sockaddr *)&addr, len) < 0) {
+    int e = errno;
+    close(fd);
+    errno = e;
+    unix_sys_fail(mrb, "bind(2)", path);
+  }
+  if (listen(fd, (int)backlog) < 0) {
+    int e = errno;
+    close(fd);
+    errno = e;
+    mrb_sys_fail(mrb, "listen(2)");
+  }
+  return mrb_int_value(mrb, fd);
+}
+
+/* UNIXServer.__accept(fd) -> fd of a pending connection, nil when there is
+ * none; the listening descriptor is non-blocking for the call only, and
+ * the accepted one blocks, as TCPServer_accept_nonblock arranges */
+static mrb_value
+socket_io_s_unix_accept(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int fd;
+  int flags, client, e, cflags;
+
+  mrb_get_args(mrb, "i", &fd);
+  flags = fcntl((int)fd, F_GETFL, 0);
+  if (flags < 0) {
+    mrb_sys_fail(mrb, "fcntl(2)");
+  }
+  fcntl((int)fd, F_SETFL, flags | O_NONBLOCK);
+  client = accept((int)fd, NULL, NULL);
+  e = errno;
+  fcntl((int)fd, F_SETFL, flags);
+  if (client < 0) {
+    /* Nothing to accept: no pending connection, an interrupted call, or
+     * one whose client closed before it was accepted (ECONNABORTED, or
+     * EPROTO on some systems), which is no error of the listener's */
+    if (e == EAGAIN || e == EWOULDBLOCK || e == EINTR || e == ECONNABORTED
+#ifdef EPROTO
+        || e == EPROTO
+#endif
+        ) {
+      return mrb_nil_value();
+    }
+    errno = e;
+    mrb_sys_fail(mrb, "accept(2)");
+  }
+  cflags = fcntl(client, F_GETFL, 0);
+  if (0 <= cflags && (cflags & O_NONBLOCK)) {
+    fcntl(client, F_SETFL, cflags & ~O_NONBLOCK);
+  }
+  return mrb_int_value(mrb, client);
+}
+
+/* UNIXSocket.__socketpair(type) -> [fd, fd], two connected sockets */
+static mrb_value
+socket_io_s_unix_socketpair(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int type;
+  int fds[2];
+
+  mrb_get_args(mrb, "i", &type);
+  if (socketpair(AF_UNIX, (int)type, 0, fds) < 0) {
+    mrb_sys_fail(mrb, "socketpair(2)");
+  }
+  mrb_value pair = mrb_ary_new_capa(mrb, 2);
+  mrb_ary_push(mrb, pair, mrb_int_value(mrb, fds[0]));
+  mrb_ary_push(mrb, pair, mrb_int_value(mrb, fds[1]));
+  return pair;
+}
+
+/* The path of one end of a UNIX socket, "" for an end with none (a
+ * connected client, or either end of a pair) */
+static mrb_value
+unix_path_of(mrb_state *mrb, int fd,
+             int (*name)(int, struct sockaddr *, socklen_t *), const char *what)
+{
+  struct sockaddr_un addr;
+  socklen_t len = sizeof(addr);
+
+  memset(&addr, 0, sizeof(addr));
+  if (name(fd, (struct sockaddr *)&addr, &len) < 0) {
+    mrb_sys_fail(mrb, what);
+  }
+  if (len <= (socklen_t)offsetof(struct sockaddr_un, sun_path) || addr.sun_path[0] == '\0') {
+    return mrb_str_new_lit(mrb, "");
+  }
+  /* A peer bound from C or CRuby can fill sun_path to the last byte, and
+   * then the kernel adds no NUL: read no further than the address goes
+   * (and no further than the buffer, should the kernel report more) */
+  size_t room = (size_t)len - offsetof(struct sockaddr_un, sun_path);
+  if (sizeof(addr.sun_path) < room) {
+    room = sizeof(addr.sun_path);
+  }
+  return mrb_str_new(mrb, addr.sun_path, (mrb_int)strnlen(addr.sun_path, room));
+}
+
+/* BasicSocket.__unix_sockname(fd) -> this end's path */
+static mrb_value
+socket_io_s_unix_sockname(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int fd;
+  mrb_get_args(mrb, "i", &fd);
+  return unix_path_of(mrb, (int)fd, getsockname, "getsockname");
+}
+
+/* BasicSocket.__unix_peername(fd) -> the peer's path */
+static mrb_value
+socket_io_s_unix_peername(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int fd;
+  mrb_get_args(mrb, "i", &fd);
+  return unix_path_of(mrb, (int)fd, getpeername, "getpeername");
+}
+
 void
 socket_io_init(mrb_state *mrb, struct RClass *basic_socket_class)
 {
@@ -865,6 +1083,15 @@ socket_io_init(mrb_state *mrb, struct RClass *basic_socket_class)
   mrb_define_class_method_id(mrb, udp_socket_class, MRB_SYM(__connect), socket_io_s_udp_connect, MRB_ARGS_REQ(3));
   mrb_define_class_method_id(mrb, udp_socket_class, MRB_SYM(__send), socket_io_s_udp_send, MRB_ARGS_REQ(5));
   mrb_define_class_method_id(mrb, udp_socket_class, MRB_SYM(__recvfrom), socket_io_s_udp_recvfrom, MRB_ARGS_REQ(3));
+
+struct RClass *unix_socket_class = mrb_define_class_id(mrb, MRB_SYM(UNIXSocket), basic_socket_class);
+mrb_define_class_method_id(mrb, unix_socket_class, MRB_SYM(__connect), socket_io_s_unix_connect, MRB_ARGS_REQ(1));
+mrb_define_class_method_id(mrb, unix_socket_class, MRB_SYM(__socketpair), socket_io_s_unix_socketpair, MRB_ARGS_REQ(1));
+struct RClass *unix_server_class = mrb_define_class_id(mrb, MRB_SYM(UNIXServer), unix_socket_class);
+mrb_define_class_method_id(mrb, unix_server_class, MRB_SYM(__listen), socket_io_s_unix_listen, MRB_ARGS_REQ(2));
+mrb_define_class_method_id(mrb, unix_server_class, MRB_SYM(__accept), socket_io_s_unix_accept, MRB_ARGS_REQ(1));
+mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__unix_sockname), socket_io_s_unix_sockname, MRB_ARGS_REQ(1));
+mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__unix_peername), socket_io_s_unix_peername, MRB_ARGS_REQ(1));
 }
 
 void

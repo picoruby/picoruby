@@ -276,6 +276,15 @@ mrb_init_socket_constants(mrb_state *mrb, struct RClass *basic_socket_class)
   SOCKET_CONST(IPPROTO_IP);
   SOCKET_CONST(IPPROTO_TCP);
   SOCKET_CONST(IPPROTO_UDP);
+#ifdef AF_UNIX
+  /* the UNIX family, where the platform has it (POSIX); UNIXSocket lives
+   * in the IO build */
+# ifndef PF_UNIX
+#  define PF_UNIX AF_UNIX
+# endif
+  SOCKET_CONST(AF_UNIX);
+  SOCKET_CONST(PF_UNIX);
+#endif
   SOCKET_CONST(SHUT_RD);
   SOCKET_CONST(SHUT_WR);
   SOCKET_CONST(SHUT_RDWR);

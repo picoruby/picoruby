@@ -39,6 +39,19 @@ class AddrinfoTest < Picotest::Test
     assert_false(ai.unix?)
   end
 
+def test_unix
+  ai = Addrinfo.unix("/tmp/sock")
+  assert_true(ai.unix?)
+  assert_false(ai.ip?)
+  assert_equal("/tmp/sock", ai.unix_path)
+  # AF_UNIX is 1 on every POSIX platform; the builds without the constant
+  # (lwIP, where there is no such socket) answer the same number
+  assert_equal(Socket.const_defined?(:AF_UNIX) ? Socket::AF_UNIX : 1, ai.afamily)
+  assert_equal(Socket::SOCK_STREAM, ai.socktype)
+  assert_equal("#<Addrinfo: /tmp/sock SOCK_STREAM>", ai.inspect)
+  assert_equal("/tmp/sock", ai.inspect_sockaddr)
+end
+
   def test_a_port_given_as_a_string
     assert_equal(443, Addrinfo.tcp("127.0.0.1", "443").ip_port)
   end
