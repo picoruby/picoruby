@@ -87,4 +87,6 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-zlib"
   # CRuby's Pathname
   conf.gem core: "picoruby-pathname"
+  # CRuby's RbConfig: the running interpreter's path and the CONFIG table
+  conf.gem core: "picoruby-rbconfig"
 end
