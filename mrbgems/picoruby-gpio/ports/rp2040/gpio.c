@@ -26,12 +26,18 @@ GPIO_set_dir(uint8_t pin, uint8_t dir)
   switch (dir) {
     case (IN):
       gpio_set_dir(pin, false);
+      gpio_set_input_enabled(pin, true);
       break;
     case (OUT):
+      gpio_set_input_enabled(pin, true);
       gpio_set_dir(pin, true);
       break;
     case (HIGH_Z):
-      /* HIGH_Z is not supported */
+      // Also turn off the input buffer. On RP2350 A2 the pin leaks current
+      // while the buffer is on (erratum RP2350-E9).
+      gpio_set_dir(pin, false);
+      gpio_set_input_enabled(pin, false);
+      gpio_disable_pulls(pin);
       break;
   }
 }
