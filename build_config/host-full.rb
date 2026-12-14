@@ -65,6 +65,7 @@ MRuby::Build.new do |conf|
     mruby-process
     mruby-proc-binding
     mruby-io-ftype
+    mruby-io-copy-stream
     mruby-objectspace-weakmap
     mruby-objectspace-finalizer
     mruby-task-thread
