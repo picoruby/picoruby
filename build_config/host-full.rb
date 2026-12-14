@@ -89,4 +89,6 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-pathname"
   # CRuby's RbConfig: the running interpreter's path and the CONFIG table
   conf.gem core: "picoruby-rbconfig"
+  # CRuby's Etc: processor count, login name, uname, passwd and group lookups
+  conf.gem core: "picoruby-etc"
 end
