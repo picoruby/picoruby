@@ -1,6 +1,7 @@
 # The C side has encode64, strict_encode64, decode64 and strict_decode64;
-# this file adds the URL-safe pair, with CRuby's padding option.
-class Base64
+# this file adds the URL-safe pair, with CRuby's padding option. Base64 is
+# a module, as CRuby's is, so it can be mixed into a class.
+module Base64
   def self.urlsafe_encode64(string, padding: true)
     encoded = strict_encode64(string).tr("+/", "-_")
     padding ? encoded : encoded.tr("=", "")

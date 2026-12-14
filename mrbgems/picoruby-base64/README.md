@@ -35,6 +35,7 @@ The methods work as the methods of CRuby's base64 library do.
 
 ## Notes
 
+- `Base64` is a module, as in CRuby: `include Base64` gives a class the C-side methods.
 - Standard Base64 uses `+`, `/` and `=` characters.
 - URL-safe Base64 uses `-` and `_` instead of `+` and `/`.
 - Use `strict_encode64` for a value that must stay on one line, such as an HTTP header.

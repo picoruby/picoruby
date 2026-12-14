@@ -75,10 +75,10 @@ c_base64_strict_decode64(mrbc_vm *vm, mrbc_value *v, int argc)
 void
 mrbc_base64_init(mrbc_vm *vm)
 {
-  mrbc_class *class_Base64 = mrbc_define_class(vm, "Base64", mrbc_class_object);
+  mrbc_class *module_Base64 = mrbc_define_module(vm, "Base64");
 
-  mrbc_define_method(vm, class_Base64, "encode64", c_base64_encode64);
-  mrbc_define_method(vm, class_Base64, "strict_encode64", c_base64_strict_encode64);
-  mrbc_define_method(vm, class_Base64, "decode64", c_base64_decode64);
-  mrbc_define_method(vm, class_Base64, "strict_decode64", c_base64_strict_decode64);
+  mrbc_define_method(vm, module_Base64, "encode64", c_base64_encode64);
+  mrbc_define_method(vm, module_Base64, "strict_encode64", c_base64_strict_encode64);
+  mrbc_define_method(vm, module_Base64, "decode64", c_base64_decode64);
+  mrbc_define_method(vm, module_Base64, "strict_decode64", c_base64_strict_decode64);
 }
