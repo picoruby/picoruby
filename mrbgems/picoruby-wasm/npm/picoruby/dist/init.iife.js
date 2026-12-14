@@ -89,6 +89,20 @@
         clearTimeout(timerId);
         schedule(true);
       };
+      // The C side calls this when a task goes to sleep (sleep, sleep_ms,
+      // usleep). No tick comes while Ruby code runs, so the tick count is
+      // behind the clock by the time that code took. The wake-up time of
+      // the task is counted from the tick count: the late ticks come
+      // here, before the count is read. lastTick moves with them, so the
+      // next run() does not give them again. No cap: run() already cut a
+      // long gap (a tab in the background) before any Ruby code ran.
+      Module.picorubySyncTick = function() {
+        const now = performance.now();
+        while (now - lastTick >= MRB_TICK_UNIT) {
+          Module._mrb_tick_wasm();
+          lastTick += MRB_TICK_UNIT;
+        }
+      };
       function run() {
         running = true;
         pending = NONE;

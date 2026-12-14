@@ -2,6 +2,8 @@
 
 #include "mruby.h"
 #include "mruby/array.h"
+#include "mruby/class.h"
+#include "mruby/proc.h"
 #include "mruby/gc.h"
 #include "mruby/internal.h"
 #include "mruby/string.h"
@@ -389,9 +391,68 @@ picorb_create_task_from_mrb(const char *mrb_data, size_t data_len)
   return 0;
 }
 
+/*
+ * sleep, sleep_ms and usleep at the real time.
+ *
+ * A sleeping task wakes at "the tick count now + the ticks of the wait".
+ * The tick count is behind the clock here: the host loop of the browser
+ * (init.iife.js) gives the ticks between two runs of the scheduler, so no
+ * tick comes while Ruby code runs with no wait in it. The host loop then
+ * gives the late ticks all at once, and they went off the wait: after
+ * 40 ms of work, sleep_ms 50 took 8 ms and sleep_ms 30 took none.
+ *
+ * Each of the three methods first asks the host loop for the late ticks,
+ * then calls the function of mruby-task. The call is a plain C call in
+ * the frame of the method, so the task still parks as it did.
+ * A host without picorubySyncTick (the Node runner) changes nothing.
+ */
+EM_JS(void, sync_tick_with_host, (void), {
+  if (Module.picorubySyncTick) Module.picorubySyncTick();
+});
+
+static mrb_func_t task_sleep_func;
+static mrb_func_t task_sleep_ms_func;
+static mrb_func_t task_usleep_func;
+
+static mrb_value
+mrb_wasm_sleep(mrb_state *mrb, mrb_value self)
+{
+  sync_tick_with_host();
+  return task_sleep_func(mrb, self);
+}
+
+static mrb_value
+mrb_wasm_sleep_ms(mrb_state *mrb, mrb_value self)
+{
+  sync_tick_with_host();
+  return task_sleep_ms_func(mrb, self);
+}
+
+static mrb_value
+mrb_wasm_usleep(mrb_state *mrb, mrb_value self)
+{
+  sync_tick_with_host();
+  return task_usleep_func(mrb, self);
+}
+
+/* Put func in front of the C function that mruby-task defined for name.
+   The method keeps its function when that is not a C function. */
+static void
+wrap_sleep_method(mrb_state *mrb, const char *name, mrb_func_t *original, mrb_func_t func, mrb_aspec aspec)
+{
+  struct RClass *c = mrb->kernel_module;
+  mrb_method_t m = mrb_method_search_vm(mrb, &c, mrb_intern_cstr(mrb, name));
+  if (MRB_METHOD_UNDEF_P(m) || !MRB_METHOD_CFUNC_P(m)) return;
+  *original = MRB_METHOD_CFUNC(m);
+  mrb_define_module_function(mrb, mrb->kernel_module, name, func, aspec);
+}
+
 void
 mrb_picoruby_wasm_gem_init(mrb_state* mrb)
 {
+  wrap_sleep_method(mrb, "sleep", &task_sleep_func, mrb_wasm_sleep, MRB_ARGS_OPT(1));
+  wrap_sleep_method(mrb, "sleep_ms", &task_sleep_ms_func, mrb_wasm_sleep_ms, MRB_ARGS_REQ(1));
+  wrap_sleep_method(mrb, "usleep", &task_usleep_func, mrb_wasm_usleep, MRB_ARGS_REQ(1));
   mrb_js_init(mrb);
   mrb_websocket_init(mrb);
   mrb_ble_init(mrb);
