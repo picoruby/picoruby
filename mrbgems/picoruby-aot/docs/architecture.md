@@ -89,11 +89,10 @@ stops when Spinel reports it missing. A copy of Spinel takes its whole
 The R2P2 configs build with AOT when `PICORB_AOT=1` is set. FemtoRuby
 (mruby/c) ignores `aot`. A gem without an mrblib keeps the plain path.
 
-The gems that declare `spec.aot`: picoruby-json, picoruby-editor,
-picoruby-midibase-mml, picoruby-keyboard, picoruby-uri, picoruby-marshal,
-picoruby-shell and picoruby-funicular (marshal, shell and funicular with
-`aot_include_widened`). picoruby-aot-probe declares it for the twin only.
-Shell is not in the wasm build; funicular is only there.
+The `mrbgem.rake` of each gem is the only record of what it declares.
+To list the gems, run
+`grep -E 'spec\.aot(_include_widened)? = true' mrbgems/*/mrbgem.rake`.
+Only the twin (section 5) compiles a gem that does not declare `spec.aot`.
 
 ## 3. Which defs compile
 

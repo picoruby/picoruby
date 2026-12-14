@@ -277,7 +277,7 @@ measurement of the path that matters.
 
 | Gem | Compiled | Blocked by | Expected gain |
 |---|---|---|---|
-| picoruby-regexp | 4 / 6 of 10 | a rest parameter on `Regexp.union` (1.3); `Regexp#==`, `MatchData#[]`, `String#split` named at load (1.4) | Low: the engine is C; the wrappers are thin |
+| picoruby-regexp | 3 / 6 of 10 | a rest parameter on `Regexp.union` (1.3); `Regexp#==`, `MatchData#[]`, `String#split` named at load (1.4) | Low: the engine is C; the wrappers are thin |
 | picoruby-vfs | 28 / 40 of 71 | rest parameters on `gets`, `write`, `puts`, `printf`, `chmod`, `utime` (1.3); `Dir.open`, `VFS.sanitize` and more named at load (`alias`, `private :x`, `VFS.pwd`; 1.4); `VFS.split`, `sanitize_and_split`, `File.dirname` widened (a tuple return); `File.open`, `Dir.chdir`, `Dir#each`, `File#each_line` run the caller's block | Moderate: the file I/O is C, the path and mode logic is Ruby |
 | picoruby-vim | 3 / 4 of 6 | `start` and `_start` wait through `getch`; `exec_command` widened | Low here, high through editor, which is compiled already |
 | picoruby-vram | 5 / 5 of 5 | nothing | Low: `VRAM` itself is C; `Delegatable` forwards |
@@ -371,5 +371,4 @@ The measurements that keep them undeclared are in section 3.
 - After a device measurement: add the number to `architecture.md`
   section 5 for a declared gem, or to section 3 here for a decision
   against.
-- When a gem is declared with `spec.aot`: remove its row from section 2
-  and add it to `architecture.md` section 2.
+- When a gem is declared with `spec.aot`: remove its row from section 2.

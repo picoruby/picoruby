@@ -685,12 +685,6 @@ module Zlib
     def initialize(io, level = nil, strategy = nil)
       super(io, level)
       Zlib.__check_level(@level)
-      # Written here as well as in GzipFile#initialize: picoruby-aot proves
-      # an ivar's kinds from the writes in one class, not its ancestors, so
-      # without this write it takes @mtime for an Integer in GzipWriter and
-      # __write_header's test for nil for dead code. Delete once the
-      # compiler looks up the ancestors.
-      @mtime = nil
       @in = "".b
       @crc = 0
       @size = 0
