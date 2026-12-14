@@ -12,6 +12,11 @@ class NetHTTPTest < Picotest::Test
     assert_true http.is_a?(Net::HTTP)
   end
 
+  # Net::HTTP sits under Net::Protocol, as CRuby's does
+  def test_net_http_is_a_protocol
+    assert_true Net::HTTP.new('example.com', 80).is_a?(Net::Protocol)
+  end
+
   # Test 2: Net::HTTP can be instantiated
   def test_net_http_new
     http = Net::HTTP.new('example.com', 80)
