@@ -66,12 +66,12 @@ mrb_base64_s_strict_decode64(mrb_state *mrb, mrb_value klass)
 void
 mrb_picoruby_base64_gem_init(mrb_state* mrb)
 {
-  struct RClass *class_Base64 = mrb_define_class_id(mrb, MRB_SYM(Base64), mrb->object_class);
+  struct RClass *module_Base64 = mrb_define_module_id(mrb, MRB_SYM(Base64));
 
-  mrb_define_class_method_id(mrb, class_Base64, MRB_SYM(encode64), mrb_base64_s_encode64, MRB_ARGS_REQ(1));
-  mrb_define_class_method_id(mrb, class_Base64, MRB_SYM(strict_encode64), mrb_base64_s_strict_encode64, MRB_ARGS_REQ(1));
-  mrb_define_class_method_id(mrb, class_Base64, MRB_SYM(decode64), mrb_base64_s_decode64, MRB_ARGS_REQ(1));
-  mrb_define_class_method_id(mrb, class_Base64, MRB_SYM(strict_decode64), mrb_base64_s_strict_decode64, MRB_ARGS_REQ(1));
+  mrb_define_module_function_id(mrb, module_Base64, MRB_SYM(encode64), mrb_base64_s_encode64, MRB_ARGS_REQ(1));
+  mrb_define_module_function_id(mrb, module_Base64, MRB_SYM(strict_encode64), mrb_base64_s_strict_encode64, MRB_ARGS_REQ(1));
+  mrb_define_module_function_id(mrb, module_Base64, MRB_SYM(decode64), mrb_base64_s_decode64, MRB_ARGS_REQ(1));
+  mrb_define_module_function_id(mrb, module_Base64, MRB_SYM(strict_decode64), mrb_base64_s_strict_decode64, MRB_ARGS_REQ(1));
 }
 
 void

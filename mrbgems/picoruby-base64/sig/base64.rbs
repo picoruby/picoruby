@@ -1,4 +1,4 @@
-class Base64
+module Base64
   def self.encode64: (String) -> String
   def self.strict_encode64: (String) -> String
   def self.decode64: (String) -> String

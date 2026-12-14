@@ -1,3 +1,13 @@
+require "base64"
+
+# A class that mixes Base64 in, as CRuby's module allows
+class Base64TestMixin
+  include Base64
+  def enc(string)
+    encode64(string)
+  end
+end
+
 class Base64Test < Picotest::Test
   def setup
     # require the library to be tested using its absolute path
@@ -93,6 +103,11 @@ class Base64Test < Picotest::Test
     assert_equal fffe, Base64.urlsafe_decode64("__4")
     assert_equal "_w", Base64.urlsafe_encode64(ff, padding: false)
     assert_equal ff, Base64.urlsafe_decode64("_w")
+  end
+
+  # Base64 is a module, as CRuby's is, so a class can mix it in
+  def test_mixed_in
+    assert_equal "cGljb3J1Ynk=\n", Base64TestMixin.new.enc("picoruby")
   end
 
   def test_long_string
