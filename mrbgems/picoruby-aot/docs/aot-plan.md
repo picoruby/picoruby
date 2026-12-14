@@ -371,5 +371,4 @@ The measurements that keep them undeclared are in section 3.
 - After a device measurement: add the number to `architecture.md`
   section 5 for a declared gem, or to section 3 here for a decision
   against.
-- When a gem is declared with `spec.aot`: remove its row from section 2
-  and add it to `architecture.md` section 2.
+- When a gem is declared with `spec.aot`: remove its row from section 2.
