@@ -1,5 +1,8 @@
 module Net
-  class HTTP
+  class Protocol
+  end
+
+  class HTTP < Protocol
     attr_accessor address: String
     attr_accessor port: Integer
     attr_accessor open_timeout: Integer

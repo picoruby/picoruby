@@ -2,10 +2,16 @@ require 'socket'
 require 'uri'
 
 module Net
+  # The superclass of CRuby's Net::HTTP (net/protocol.rb), so code that
+  # reopens or inspects the class finds the same hierarchy. CRuby keeps its
+  # socket plumbing here; this client has its own.
+  class Protocol
+  end
+
   # --------------------------------------------------------------------------
   # HTTP - Main HTTP client class
   # --------------------------------------------------------------------------
-  class HTTP
+  class HTTP < Protocol
     attr_accessor :address, :port, :open_timeout, :read_timeout
     attr_accessor :use_ssl, :verify_mode, :ca_file, :ca_path
     attr_reader :started
