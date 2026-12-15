@@ -880,27 +880,15 @@ socket_io_s_unix_connect(mrb_state *mrb, mrb_value klass)
     mrb_sys_fail(mrb, "socket(2)");
   }
   rc = connect(fd, (struct sockaddr *)&addr, len);
-  if (rc < 0 && errno == EINTR) {
-    /* A signal (the VM's tick) interrupted the call while the connection
-     * was pending. POSIX has it go on asynchronously, and a second
-     * connect(2) does not restart it: it fails with EALREADY, or EISCONN
-     * once the connection is through. So wait for the descriptor to be
-     * writable, which it becomes either way, and read the outcome from
-     * SO_ERROR. */
-    struct pollfd pfd;
-    int err = 0;
-    socklen_t elen = sizeof(err);
-    pfd.fd = fd;
-    pfd.events = POLLOUT;
-    do {
-      rc = poll(&pfd, 1, -1);
-    } while (rc < 0 && errno == EINTR);
-    if (0 <= rc) {
-      if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &elen) < 0) {
-        err = errno;
-      }
-      rc = (err == 0) ? 0 : -1;
-      errno = err;
+  /* A signal without SA_RESTART can interrupt a connect that waits for
+   * room in the listener's backlog (Linux). The socket then stays
+   * unconnected, so connect again. EISCONN means that an earlier call
+   * completed the connection. BSD and macOS do not block here: they
+   * refuse at once when the backlog is full. */
+  while (rc < 0 && errno == EINTR) {
+    rc = connect(fd, (struct sockaddr *)&addr, len);
+    if (rc < 0 && errno == EISCONN) {
+      rc = 0;
     }
   }
   if (rc < 0) {
