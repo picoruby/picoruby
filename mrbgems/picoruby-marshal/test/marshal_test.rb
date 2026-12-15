@@ -256,4 +256,60 @@ class MarshalTest < Picotest::Test
     return if objects?
     assert_raise(ArgumentError) { Marshal.dump(Point.new(1, 2)) }
   end
+
+  # Integers of 64 bits on this VM: mruby/c can be built with 32-bit ones
+  def wide_ints?
+    (2147483647 + 1) > 0
+  rescue RangeError
+    false
+  end
+
+  # The 'i' record, byte for byte as CRuby writes it
+  def test_marshal_fixnum_bytes_as_cruby
+    assert_equal [4, 8, 105, 4, 255, 255, 255, 63], Marshal.dump(1073741823).bytes
+    assert_equal [4, 8, 105, 252, 0, 0, 0, 192], Marshal.dump(-1073741824).bytes
+    assert_equal [4, 8, 105, 255, 132], Marshal.dump(-124).bytes
+    assert_equal [4, 8, 105, 255, 0], Marshal.dump(-256).bytes
+    assert_equal [4, 8, 105, 254, 255, 254], Marshal.dump(-257).bytes
+    assert_equal [4, 8, 105, 253, 255, 255, 254], Marshal.dump(-65537).bytes
+  end
+
+  def test_marshal_negative_fixnum_boundaries_round_trip
+    [-123, -124, -125, -255, -256, -257, -65535, -65536, -65537, -16777216, -16777217, -1073741824].each do |n|
+      assert_equal n, Marshal.load(Marshal.dump(n))
+    end
+  end
+
+  # Beyond 30 bits CRuby writes an 'l' record: a sign, the length in
+  # 16-bit words, and the magnitude's bytes, least significant first
+  def test_marshal_bignum_bytes_as_cruby
+    assert_equal [4, 8, 108, 43, 7, 0, 0, 0, 64], Marshal.dump(1073741824).bytes
+    assert_equal [4, 8, 108, 45, 7, 1, 0, 0, 64], Marshal.dump(-1073741825).bytes
+    return unless wide_ints?
+    assert_equal [4, 8, 108, 43, 8, 0, 0, 0, 0, 1, 0], Marshal.dump(1 << 32).bytes
+    assert_equal [4, 8, 108, 43, 9, 255, 255, 255, 255, 255, 255, 255, 127], Marshal.dump((1 << 62) - 1 + (1 << 62)).bytes
+    assert_equal [4, 8, 108, 45, 9, 0, 0, 0, 0, 0, 0, 0, 128], Marshal.dump(-(1 << 62) - (1 << 62)).bytes
+  end
+
+  def test_marshal_bignum_round_trip
+    assert_equal 1073741824, Marshal.load(Marshal.dump(1073741824))
+    assert_equal(-1073741825, Marshal.load(Marshal.dump(-1073741825)))
+    return unless wide_ints?
+    [1 << 31, 1 << 32, 1 << 40, (1 << 62) - 1 + (1 << 62), -(1 << 31) - 1, -(1 << 40), -(1 << 62) - (1 << 62)].each do |n|
+      assert_equal n, Marshal.load(Marshal.dump(n))
+    end
+  end
+
+  def test_marshal_load_bignum_dumped_by_cruby
+    return unless wide_ints?
+    assert_equal 1 << 40, Marshal.load("\x04\x08l+\x08\x00\x00\x00\x00\x00\x01")
+    assert_equal(-(1 << 40), Marshal.load("\x04\x08l-\x08\x00\x00\x00\x00\x00\x01"))
+  end
+
+  def test_marshal_load_bignum_beyond_integer_raises_range_error
+    assert_raise(RangeError) { Marshal.load("\x04\x08l+\x0A\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00") }
+    return unless wide_ints?
+    assert_raise(RangeError) { Marshal.load("\x04\x08l+\x09\x00\x00\x00\x00\x00\x00\x00\x80") }
+    assert_raise(RangeError) { Marshal.load("\x04\x08l-\x09\x01\x00\x00\x00\x00\x00\x00\x80") }
+  end
 end

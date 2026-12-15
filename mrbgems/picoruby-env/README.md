@@ -31,7 +31,7 @@ end
 ### Methods
 
 - `ENV[key]` - Get environment variable value
-- `ENV[key] = value` - Set environment variable
+- `ENV[key] = value` - Set environment variable; `nil` removes it, as CRuby's does
 - `ENV.delete(key)` - Delete environment variable, returns old value or nil
 - `ENV.delete(key) { }` - Delete with block, called if key doesn't exist
 - `ENV.each { |key, value| }` - Iterate over all environment variables (also `each_pair`, `each_key`, `each_value`)
