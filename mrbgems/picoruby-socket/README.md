@@ -15,6 +15,7 @@ CRuby-compatible Socket implementation for PicoRuby.
 - ✅ **SSLSocket**: Secure TLS/SSL connections
 - ✅ **Certificate Verification**: VERIFY_PEER support on all platforms
 - ✅ **IO objects**: on POSIX (mruby) the sockets are IO subclasses, so `IO.select`, `fileno`, `to_io` and the rest of IO work on them; elsewhere they are IO-like
+- ✅ **UNIX domain sockets**: `UNIXSocket` and `UNIXServer` on POSIX (mruby), IO objects like the TCP ones
 - ✅ **POSIX support**: Native sockets on Linux/macOS/Unix with OpenSSL
 - ✅ **RP2040 support**: LwIP stack with MbedTLS for microcontrollers
 - ✅ **ROM Certificates**: Efficient certificate loading from flash memory
@@ -191,6 +192,33 @@ ctx.verify_mode = SSLContext::VERIFY_NONE  # Disable verification
 - `accept_nonblock(exception: true)` - The next connection or, with none pending, nil; `:wait_readable` with `exception: false`
 - `accept_loop { |client| }` - `accept` forever
 
+### UNIXSocket
+
+A UNIX domain socket, on POSIX builds of the mruby VM (the host build, where mruby-io is in): an IO object like TCPSocket. Absent on the lwIP ports, which have no such socket.
+
+- `UNIXSocket.new(path)`, `UNIXSocket.open(path) { |sock| ... }` - Connect to the server listening at `path`; `Errno::ENOENT` when none does. `open` is `IO.open`'s: with a block it yields the socket and closes it afterwards
+- `UNIXSocket.pair(type = Socket::SOCK_STREAM, protocol = 0)`, `UNIXSocket.socketpair` - Two connected sockets, as `socketpair(2)` makes them
+- `path` - This end's bound path, `""` for a connected client
+- `addr` - `["AF_UNIX", path]`
+- `peeraddr` - `["AF_UNIX", peer_path]`; `""` for a peer with no path
+- `local_address`, `remote_address` - The two ends as `Addrinfo` (`unix?`, `unix_path`)
+- `remote_host`, `remote_port` - nil: no IP at either end
+- `read`, `write`, `gets`, `close`, `fileno`, `IO.select`, `wait_readable` and the rest - IO's, waiting on the task as the TCP sockets do
+
+A path longer than the platform's `sun_path` raises `ArgumentError`, as in CRuby.
+
+### UNIXServer
+
+Subclass of UNIXSocket; the same build.
+
+- `UNIXServer.new(path, backlog = 5)`, `UNIXServer.open(path, backlog = 5) { |server| ... }` - Listen at `path`; `Errno::EADDRINUSE` when a file is there already
+- `accept` - The next connection as a UNIXSocket, waiting for it; Ctrl-C raises Interrupt, a close from another task IOError
+- `accept_nonblock(exception: true)` - The next connection or, with none pending, nil; `:wait_readable` with `exception: false`
+- `accept_loop { |client| }` - `accept` forever
+- `path`, `addr` - The listening path
+
+Closing the server leaves the file at `path`, as CRuby does; whoever made it unlinks it.
+
 ### BasicSocket
 
 Base class of the socket types. On POSIX builds of the mruby VM (the host, where mruby-io is in the build) it is a subclass of `IO`, and a socket is an IO stream over its descriptor: `close`, `fileno`, `IO.select` and the rest are IO's, and the reads and writes wait on their task (see below). On the lwIP ports (RP2040, ESP32) and on mruby/c it is a subclass of `Object`, with the IO-like methods written in Ruby (`BasicSocket::IOCompat`).
@@ -217,6 +245,7 @@ The gem also replaces `IO.select` for every IO, not only for sockets. mruby-io's
 Subclass of BasicSocket that holds the constants, as in CRuby. Each is also in `Socket::Constants`.
 
 - `Socket::AF_UNSPEC`, `Socket::AF_INET`, `Socket::AF_INET6` - Address families (`PF_*` aliases too)
+- `Socket::AF_UNIX`, `Socket::PF_UNIX` - The UNIX family, on POSIX
 - `Socket::SOCK_STREAM`, `Socket::SOCK_DGRAM`, `Socket::SOCK_RAW` - Socket types
 - `Socket::IPPROTO_IP`, `Socket::IPPROTO_TCP`, `Socket::IPPROTO_UDP` - Protocols
 - `Socket::SHUT_RD`, `Socket::SHUT_WR`, `Socket::SHUT_RDWR` - `shutdown` directions

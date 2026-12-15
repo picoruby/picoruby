@@ -2,7 +2,7 @@ MRuby::Gem::Specification.new('picoruby-socket') do |spec|
   spec.license = 'MIT'
   spec.author  = 'HASUMI Hitoshi'
   spec.summary = 'CRuby-compatible Socket implementation for PicoRuby'
-  spec.description = 'Provides TCPSocket, UDPSocket, and TCPServer classes compatible with CRuby'
+  spec.description = 'Provides TCPSocket, UDPSocket, TCPServer and, on POSIX, UNIXSocket and UNIXServer, compatible with CRuby'
 
   spec.require_name = 'socket'
 

@@ -3,11 +3,15 @@ class Addrinfo
   @port: Integer
   @socktype: Integer
   @protocol: Integer
+  @unix: bool
+
+  AF_UNIX: Integer
 
   def self.tcp: (String host, Integer | String port) -> Addrinfo
   def self.udp: (String host, Integer | String port) -> Addrinfo
+  def self.unix: (String path, ?Integer socktype) -> Addrinfo
 
-  def initialize: (String address, Integer | String port, Integer socktype, Integer protocol) -> void
+  def initialize: (String address, Integer | String port, Integer socktype, Integer protocol, ?bool unix) -> void
   attr_reader socktype: Integer
   attr_reader protocol: Integer
   def afamily: () -> Integer
@@ -16,6 +20,7 @@ class Addrinfo
   def ipv4?: () -> bool
   def ipv6?: () -> bool
   def unix?: () -> bool
+  def unix_path: () -> String
   def ip_address: () -> String
   def ip_port: () -> Integer
   def ip_unpack: () -> [String, Integer]
