@@ -5,6 +5,7 @@ module Marshal
   TYPE_TRUE: String
   TYPE_FALSE: String
   TYPE_FIXNUM: String
+  TYPE_BIGNUM: String
   TYPE_FLOAT: String
   TYPE_STRING: String
   TYPE_SYMBOL: String
@@ -18,6 +19,9 @@ module Marshal
   TYPE_CLASS: String
   TYPE_MODULE: String
   NO_IVAR_STATE: Array[String]
+  FIXNUM_MIN: Integer
+  FIXNUM_MAX: Integer
+  INT_BYTES: Integer
 
   self.@dumping: Array[Integer]?
 
@@ -26,6 +30,7 @@ module Marshal
   private def self.dump_object: (marshalable obj) -> String
   private def self.dump_integer: (Integer n) -> String
   private def self.encode_fixnum: (Integer n) -> String
+  private def self.dump_bignum: (Integer n) -> String
   private def self.dump_float: (Float f) -> String
   private def self.dump_string: (String s) -> String
   private def self.dump_symbol: (Symbol sym) -> String
@@ -34,6 +39,7 @@ module Marshal
   private def self.load_object: (String data, Integer pos, Array[Symbol] symbols) -> [marshalable, Integer]
   private def self.load_integer: (String data, Integer pos) -> [Integer, Integer]
   private def self.decode_fixnum: (String data, Integer pos) -> [Integer, Integer]
+  private def self.load_bignum: (String data, Integer pos) -> [Integer, Integer]
   private def self.load_float: (String data, Integer pos) -> [Float, Integer]
   private def self.load_string: (String data, Integer pos) -> [String, Integer]
   private def self.load_symbol: (String data, Integer pos, Array[Symbol] symbols) -> [Symbol, Integer]
