@@ -25,6 +25,9 @@ restore_termios(void)
 
 #if defined(PICORB_VM_MRUBY)
 #include <task.h>
+#include <mruby/array.h>
+#include <mruby/string.h>
+#include <mruby/variable.h>
 
 #define EXECUTABLE_NAME "picoruby"
 struct RProc* read_irep(mrb_state *vm, const uint8_t *bin, size_t bufsize, uint8_t flags);
@@ -141,6 +144,8 @@ struct _args {
   char **argv;
   int libc;
   char **libv;
+  int incc;       /* -I directories, for the front of $LOAD_PATH */
+  char **incv;
 };
 
 struct options {
@@ -179,6 +184,7 @@ usage(const char *name)
   "-c           check syntax only",
   "-d           set debugging flags (set $DEBUG to true)",
   "-e 'command' one line of script",
+  "-I directory prepend it to $LOAD_PATH (RUBYLIB's directories follow)",
   "-r library   load the library before executing your script",
   "-v           print version number, then run in verbose mode",
   "--verbose    run in verbose mode",
@@ -284,6 +290,130 @@ dup_arg_item(void *vm, const char *item)
   return buf;
 }
 
+/* Put dir at the front of $LOAD_PATH, which picoruby-require defines; a
+ * build without it has no load path to add to, and the option is kept. */
+static void
+load_path_unshift(void *vm, const char *dir)
+{
+#if defined(PICORB_VM_MRUBY)
+  mrb_state *mrb = (mrb_state*)vm;
+  mrb_value lp = mrb_gv_get(mrb, mrb_intern_lit(mrb, "$LOAD_PATH"));
+  if (!mrb_array_p(lp)) return;
+  mrb_ary_unshift(mrb, lp, mrb_str_new_cstr(mrb, dir));
+#elif defined(PICORB_VM_MRUBYC)
+  mrbc_value *lp = mrbc_get_global(mrbc_str_to_symid("$LOAD_PATH"));
+  if (lp == NULL || lp->tt != MRBC_TT_ARRAY) return;
+  mrbc_value str = mrbc_string_new_cstr((mrbc_vm*)vm, dir);
+  mrbc_array_unshift(lp, &str);
+#endif
+}
+
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+
+#if defined(_WIN32) || defined(_WIN64)
+#define LOAD_PATH_SEP ';'
+#else
+#define LOAD_PATH_SEP ':'
+#endif
+
+/* An -I directory as ruby(1) puts it on the load path: one that starts with
+ * "./" as it is, any other made absolute against the current directory (a
+ * leading "~" is HOME), with "." and ".." resolved and repeated slashes
+ * folded, so that a Dir.chdir in the script does not lose it. Answers a
+ * buffer for the caller to free, or NULL to take the directory as it is
+ * (Windows, "~user", no current directory). */
+static char *
+expand_include_dir(void *vm, const char *dir)
+{
+#if defined(_WIN32) || defined(_WIN64)
+  (void)vm; (void)dir;
+  return NULL;
+#else
+  const char *base = NULL;
+  const char *rest = dir;
+  char cwd[PATH_MAX];
+
+  if (dir[0] == '.' && dir[1] == '/') return NULL;
+  if (dir[0] == '~') {
+    if (dir[1] != '\0' && dir[1] != '/') return NULL;
+    base = getenv("HOME");
+    if (base == NULL || base[0] != '/') return NULL;
+    rest = dir + 1;
+  }
+  else if (dir[0] != '/') {
+    if (getcwd(cwd, sizeof(cwd)) == NULL) return NULL;
+    base = cwd;
+  }
+
+  size_t base_len = base ? strlen(base) : 0;
+  size_t rest_len = strlen(rest);
+  char *joined = (char*)picorb_alloc(vm, base_len + rest_len + 2);
+  if (base) memcpy(joined, base, base_len);
+  joined[base_len] = '/';
+  memcpy(joined + base_len + 1, rest, rest_len + 1);
+
+  /* Resolve in place: out never passes in. */
+  char *out = joined;
+  const char *in = joined;
+  while (*in) {
+    while (*in == '/') in++;
+    const char *seg = in;
+    while (*in && *in != '/') in++;
+    size_t seg_len = (size_t)(in - seg);
+    if (seg_len == 0 || (seg_len == 1 && seg[0] == '.')) continue;
+    if (seg_len == 2 && seg[0] == '.' && seg[1] == '.') {
+      while (joined < out && out[-1] != '/') out--;
+      if (joined < out) out--;
+      continue;
+    }
+    *out++ = '/';
+    memmove(out, seg, seg_len);
+    out += seg_len;
+  }
+  if (out == joined) *out++ = '/';
+  *out = '\0';
+  return joined;
+#endif
+}
+
+/* Put each directory of a LOAD_PATH_SEP-separated list at the front of
+ * $LOAD_PATH, from the last one, so that the list keeps its order; empty
+ * entries are skipped, as ruby(1) skips them. */
+static void
+load_path_unshift_list(void *vm, const char *list, int expand)
+{
+  size_t len = strlen(list);
+  char *buf = (char*)picorb_alloc(vm, len + 1);
+  memcpy(buf, list, len + 1);
+  char *end = buf + len;
+  while (buf < end) {
+    char *start = end;
+    while (buf < start && start[-1] != LOAD_PATH_SEP) start--;
+    *end = '\0';
+    if (*start) {
+      char *expanded = expand ? expand_include_dir(vm, start) : NULL;
+      load_path_unshift(vm, expanded ? expanded : start);
+      if (expanded) picorb_free(vm, expanded);
+    }
+    end = buf < start ? start - 1 : buf;
+  }
+  picorb_free(vm, buf);
+}
+
+/* As ruby(1) has it: -I directories come first, expanded, then RUBYLIB's as
+ * they are written, then what the build put there. */
+static void
+load_path_setup(void *vm, struct _args *args)
+{
+  const char *rubylib = getenv("RUBYLIB");
+  if (rubylib && *rubylib) load_path_unshift_list(vm, rubylib, 0);
+  for (int i = args->incc - 1; 0 <= i; i--) {
+    load_path_unshift_list(vm, args->incv[i], 1);
+  }
+}
+
 static int
 parse_args(void *vm, int argc, char **argv, struct _args *args)
 {
@@ -327,6 +457,21 @@ parse_args(void *vm, int argc, char **argv, struct _args *args)
     else if (strcmp(opt, "h") == 0) {
       usage(opts->program);
       exit(EXIT_SUCCESS);
+    }
+    else if (strcmp(opt, "I") == 0) {
+      if ((item = options_arg(opts))) {
+        if (args->incc == 0) {
+          args->incv = (char**)picorb_alloc(vm, sizeof(char*));
+        }
+        else {
+          args->incv = (char**)picorb_realloc(vm, args->incv, sizeof(char*) * (args->incc + 1));
+        }
+        args->incv[args->incc++] = dup_arg_item(vm, item);
+      }
+      else {
+        fprintf(stderr, "%s: No directory specified for -I\n", opts->program);
+        return EXIT_FAILURE;
+      }
     }
     else if (strcmp(opt, "r") == 0) {
       if ((item = options_arg(opts))) {
@@ -394,6 +539,12 @@ cleanup(mrb_state *vm, struct _args *args)
   if (!args->fname)
     picorb_free(vm, args->cmdline);
   picorb_free(vm, args->argv);
+  if (args->incc) {
+    while (args->incc--) {
+      picorb_free(vm, args->incv[args->incc]);
+    }
+    picorb_free(vm, args->incv);
+  }
   if (args->libc) {
     while (args->libc--) {
       picorb_free(vm, args->libv[args->libc]);
@@ -559,6 +710,8 @@ main(int argc, char **argv)
   picorb_define_const(vm, "ARGV", ARGV);
   picorb_value debug = picorb_bool_value(args.debug);
   picorb_define_global_const(vm, "$DEBUG", debug);
+
+  load_path_setup(vm, &args);
 
   /* Set $0 */
   const char *cmdline;
