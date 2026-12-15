@@ -10,6 +10,19 @@ class EnvTest < Picotest::Test
     ENV.delete("PICORUBY_ENV_TEST_C")
   end
 
+  # ENV[key] = nil removes the variable, as CRuby's does
+  def test_aset_nil_unsets
+    ENV["PICORUBY_ENV_TEST_C"] = "3"
+    assert_nil ENV["PICORUBY_ENV_TEST_C"] = nil
+    assert_nil ENV["PICORUBY_ENV_TEST_C"]
+    assert_false ENV.key?("PICORUBY_ENV_TEST_C")
+    assert_nil ENV["PICORUBY_ENV_TEST_C"] = nil
+  end
+
+  def test_aset_other_type_raises
+    assert_raise(TypeError) { ENV["PICORUBY_ENV_TEST_C"] = 1 }
+  end
+
   def test_key_p
     assert_true ENV.key?("PICORUBY_ENV_TEST_A")
     assert_true ENV.include?("PICORUBY_ENV_TEST_A")
