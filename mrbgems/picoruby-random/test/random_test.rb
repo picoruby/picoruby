@@ -84,4 +84,62 @@ class RandomTest < Picotest::Test
     r = Random.rand(10)
     assert(0 <= r && r < 10)
   end
+
+  def test_random_bytes
+    assert_equal 16, Random.random_bytes.bytesize
+    assert_equal 5, Random.random_bytes(5).bytesize
+    assert_not_equal Random.random_bytes, Random.random_bytes
+  end
+
+  def test_hex
+    hex = Random.hex
+    assert_equal 32, hex.size
+    assert_equal 6, Random.hex(3).size
+    assert_true hex_digits?(hex)
+  end
+
+  def test_uuid
+    uuid = Random.uuid
+    assert_equal 36, uuid.size
+    assert_equal [8, 4, 4, 4, 12], uuid.split("-").map { |part| part.size }
+    assert_true hex_digits?(uuid.split("-").join)
+    assert_equal "4", uuid[14]
+    assert_true "89ab".include?(uuid[19].to_s)
+    assert_not_equal Random.uuid, Random.uuid
+  end
+
+  # The variant must take each of the 4 values
+  def test_uuid_variant
+    variants = []
+    i = 0
+    while i < 200 && variants.size < 4
+      variant = Random.uuid[19].to_s
+      variants << variant unless variants.include?(variant)
+      i += 1
+    end
+    assert_equal ["8", "9", "a", "b"], variants.sort
+  end
+
+  def test_formatter_in_another_class
+    FixedRandom.extend(Random::Formatter)
+    assert_equal "000000", FixedRandom.hex(3)
+  end
+
+  private
+
+  def hex_digits?(text)
+    i = 0
+    while i < text.size
+      return false unless "0123456789abcdef".include?(text[i].to_s)
+      i += 1
+    end
+    true
+  end
+end
+
+# A class that extends Random::Formatter with a source of its own
+class FixedRandom
+  def self.gen_random(size)
+    "\0" * size
+  end
 end
