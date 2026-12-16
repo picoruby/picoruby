@@ -96,6 +96,115 @@ module IoT
     def valid_entries: (untyped loaded) -> Array[entry]
   end
 
+  interface _Uptime
+    def uptime: () -> Integer
+  end
+
+  class Link
+    def name: () -> String
+    def connected?: () -> bool
+    def connect: () -> bool
+    def time_limit: () -> Integer
+  end
+
+  class LinkKeeper
+    @link: Link
+    @clock: _Uptime
+    @heartbeat: Heartbeat?
+    @task: String
+    @limit: Integer
+    @backoff: Backoff
+    @on_down: Proc?
+    @was_connected: bool
+
+    attr_reader link: Link
+
+    def initialize: (Link link, _Uptime clock, ?heartbeat: Heartbeat?, ?task: String, ?limit: Integer, ?backoff: Backoff?) ?{ () -> void } -> void
+    def keep: () -> bool
+
+    private
+
+    def beat: (Integer limit) -> void
+  end
+
+  class WiFiLink < Link
+    TIMEOUT: Integer
+    ADDRESS_WAIT: Integer
+
+    @ssid: String
+    @password: String?
+    @country: String
+    @timeout: Integer
+
+    def initialize: (ssid: String, password: String?, ?country: String, ?timeout: Integer) -> void
+    def self.load: (?String path) -> WiFiLink
+    def self.decrypt: (String data) -> String
+    def self.repeat: (String text, Integer length) -> String
+  end
+
+  class TimeSource
+    def fetch: () -> Integer?
+    def time_limit: () -> Integer
+  end
+
+  class NtpTime < TimeSource
+    @host: String
+    @timeout: Integer
+
+    def initialize: (?host: String, ?timeout: Integer) -> void
+  end
+
+  class Clock
+    FIRST_VALID: Integer
+
+    @first_valid: Integer
+    @setter: Proc?
+
+    def initialize: (?first_valid: Integer, ?setter: Proc?) -> void
+    def now: () -> Integer
+    def uptime: () -> Integer
+    def valid?: () -> bool
+    def sync: (TimeSource source) -> bool
+
+    private
+
+    def set: (Integer time) -> void
+  end
+
+  class Transport
+    def deliver: (entry entry) -> [result, String]
+    def time_limit: () -> Integer
+  end
+
+  class HttpsTransport < Transport
+    @client: HttpClient
+
+    def initialize: (HttpClient client) -> void
+    def request: (entry entry) -> [String, String, String, Hash[String, String]]
+    def classify: (Integer code, String body) -> result
+  end
+
+  class HttpClient
+    def post: (String host, String path, String body, Hash[String, String] headers) -> [Integer, String]
+    def time_limit: () -> Integer
+  end
+
+  class NetHttpClient < HttpClient
+    @ca_file: String
+    @port: Integer
+    @new_http: Proc?
+
+    def initialize: (ca_file: String, ?port: Integer, ?new_http: Proc?) -> void
+
+    private
+
+    def check_ca: () -> void
+  end
+
+  class Memory
+    def free_block: () -> Integer?
+  end
+
   class Health
     KEYS: Array[String]
 
@@ -106,7 +215,7 @@ module IoT
     attr_reader free_block: Integer?
 
     def initialize: (?Hash[String, untyped]? saved) -> void
-    def add_free_block: (Integer bytes) -> void
+    def add_free_block: (Integer? bytes) -> void
     def to_h: () -> Hash[String, Integer?]
   end
 end

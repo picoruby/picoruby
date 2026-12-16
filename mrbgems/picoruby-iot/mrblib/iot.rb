@@ -1,4 +1,6 @@
 require "json"
+require "machine"
+require "picorubyvm"
 require "random"
 require "time"
 

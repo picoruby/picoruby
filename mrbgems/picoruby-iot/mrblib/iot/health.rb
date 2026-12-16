@@ -22,8 +22,9 @@ module IoT
       @free_block = saved["free_block"]
     end
 
-    # bytes: the size of the largest free block of the RAM now
+    # bytes: the size of the largest free block of the RAM now, or nil
     def add_free_block(bytes)
+      return if bytes.nil?
       free_block = @free_block
       @free_block = bytes if free_block.nil? || bytes < free_block
     end
