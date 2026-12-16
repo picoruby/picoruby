@@ -79,3 +79,44 @@ assert('picoruby -I without a directory is an error') do
   assert_match('*No directory specified for -I*', err)
   assert_false(status.success?)
 end
+
+# -r library, as ruby(1) has it: `require "library"`, so that -I and
+# RUBYLIB answer it; an argument that names a file here loads that file
+
+assert('picoruby -r requires the library from an -I directory') do
+  Dir.mktmpdir do |dir|
+    File.write(File.join(dir, 'libtwo.rb'), "LIBTWO = :two\n")
+    out, err, status = Open3.capture3(cmd_bin(PICORUBY_BIN), '-I', dir, '-r', 'libtwo', '-e', 'p LIBTWO; p require("libtwo")')
+    assert_equal('', err)
+    assert_true(status.success?)
+    assert_equal(":two\nfalse\n", out)
+  end
+end
+
+assert('picoruby -r requires the library from RUBYLIB') do
+  Dir.mktmpdir do |dir|
+    File.write(File.join(dir, 'libthree.rb'), "LIBTHREE = :three\n")
+    out, err, status = Open3.capture3({ 'RUBYLIB' => dir }, cmd_bin(PICORUBY_BIN), '-r', 'libthree', '-e', 'p LIBTHREE')
+    assert_equal('', err)
+    assert_true(status.success?)
+    assert_equal(":three\n", out)
+  end
+end
+
+assert('picoruby -r of a file path loads that file, as before') do
+  Dir.mktmpdir do |dir|
+    Dir.mkdir(File.join(dir, 'lib'))
+    File.write(File.join(dir, 'lib', 'libfour.rb'), "LIBFOUR = :four\n")
+    out, err, status = Open3.capture3(cmd_bin(PICORUBY_BIN), '-r', 'lib/libfour.rb', '-e', 'p LIBFOUR', chdir: dir)
+    assert_equal('', err)
+    assert_true(status.success?)
+    assert_equal(":four\n", out)
+  end
+end
+
+assert('picoruby -r of a library that is nowhere stops with LoadError') do
+  out, err, status = Open3.capture3(cmd_bin(PICORUBY_BIN), '-r', 'no_such_library', '-e', 'p :ran')
+  assert_equal('', out)
+  assert_match('*cannot load such file -- no_such_library*', err)
+  assert_false(status.success?)
+end
