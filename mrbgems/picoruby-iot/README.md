@@ -62,8 +62,7 @@ The application changes the link with three parts:
 The other parts work with all links.
 
 A method of a base class raises `AbstractMethodError` when a subclass does not give the method.
-Ruby 4.1 adds this class under `ScriptError` (Feature #18915).
-picoruby-iot defines it for a VM that does not have it.
+Ruby 4.1 adds this class under `ScriptError` (Feature #18915), and mruby has it too.
 `rescue => e` does not catch it, so a program that uses a stub stops at once.
 
 ## Example
@@ -156,6 +155,6 @@ When a 21st entry comes, the outbox drops the oldest one.
 
 ## FemtoRuby
 
-`IoT::Runner#add_task` and `IoT::Supervisor` need PicoRuby (the mruby VM).
-FemtoRuby (mruby/c) cannot spawn a task from a block.
-The other parts work on both VMs.
+picoruby-iot works on PicoRuby (the mruby VM) only.
+FemtoRuby (mruby/c) does not have `AbstractMethodError` yet.
+It also cannot spawn a task from a block, which `IoT::Runner#add_task` and `IoT::Supervisor` do.

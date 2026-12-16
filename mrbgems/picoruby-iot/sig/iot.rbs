@@ -1,5 +1,5 @@
-# Ruby 4.1 adds it (Feature #18915). picoruby-iot defines it for a VM that
-# does not have it.
+# Ruby 4.1 and mruby have it (Feature #18915). The core signatures of RBS do
+# not have it yet.
 class AbstractMethodError < ScriptError
 end
 
