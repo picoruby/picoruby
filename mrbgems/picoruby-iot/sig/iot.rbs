@@ -1,0 +1,112 @@
+module IoT
+  VERSION: Integer
+
+  class Backoff
+    @first: Integer
+    @max: Integer
+    @wait: Integer
+    @retry_at: Integer?
+
+    def initialize: (?first: Integer, ?max: Integer) -> void
+    def reset: () -> void
+    def ready?: (Integer now) -> bool
+    def fail: (Integer now) -> void
+  end
+
+  class Heartbeat
+    @deadlines: Hash[String, Integer]
+
+    def initialize: () -> void
+    def beat: (String name, Integer now, Integer limit) -> void
+    def alive?: (Integer now) -> bool
+    def stalled: (Integer now) -> String?
+  end
+
+  class LocalTime
+    DAY: Integer
+
+    attr_reader offset: Integer
+
+    def self.parse: (untyped text) -> LocalTime
+    def self.parse_offset: (untyped text) -> Integer?
+    def self.parse_time: (untyped text) -> Integer?
+    def self.parse_hhmm: (untyped text) -> Integer?
+    def initialize: (Integer offset) -> void
+    def second_of_day: (Integer epoch) -> Integer
+    def midnight: (Integer epoch) -> Integer
+    def hour: (Integer epoch) -> Integer
+    def date: (Integer epoch) -> String
+    def clock: (Integer epoch) -> String
+  end
+
+  interface _Store
+    def load: () -> untyped
+    def save: (untyped data) -> void
+  end
+
+  class JsonFile
+    attr_reader path: String
+
+    def initialize: (String path) -> void
+    def load: () -> untyped
+    def save: (untyped data) -> void
+  end
+
+  class DailyFiles
+    @dir: String
+    @keep: Integer
+
+    def initialize: (String dir, ?keep: Integer) -> void
+    def save: (String date, untyped data) -> void
+    def load: (String date) -> untyped
+    def newest: () -> untyped
+    def delete_old: () -> void
+    def dates: () -> Array[String]
+
+    private
+
+    def path: (String date) -> String
+    def file_names: () -> Array[String]
+    def date_file?: (String name) -> bool
+  end
+
+  type entry = Hash[String, untyped]
+  type result = :ok | :retry | :give_up
+
+  class Outbox
+    MAX_ENTRIES: Integer
+
+    @store: _Store
+    @max_entries: Integer
+    @new_key: Proc?
+    @backoff: Backoff
+    @entries: Array[entry]
+
+    def initialize: (_Store store, ?max_entries: Integer, ?new_key: Proc?, ?backoff: Backoff?) -> void
+    def size: () -> Integer
+    def add: (Hash[String, untyped] message) -> entry
+    def next_entry: (Integer now) -> entry?
+    def finish: (entry entry, result result, Integer now) -> void
+
+    private
+
+    def new_key: () -> String
+    def save: () -> void
+    def remove: (untyped key) -> void
+    def valid_entries: (untyped loaded) -> Array[entry]
+  end
+
+  class Health
+    KEYS: Array[String]
+
+    attr_accessor reboots: Integer
+    attr_accessor link_down: Integer
+    attr_accessor send_errors: Integer
+    attr_accessor errors: Integer
+    attr_reader free_block: Integer?
+
+    def initialize: (?Hash[String, untyped]? saved) -> void
+    def add_free_block: (Integer bytes) -> void
+    def to_h: () -> Hash[String, Integer?]
+  end
+end
