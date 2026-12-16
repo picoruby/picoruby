@@ -16,6 +16,25 @@ f   = rand                # a Float, 0.0 or more and less than 1.0
 
 Use `Random.urandom` for keys, tokens, nonces and ids that other people must not guess.
 
+## Random::Formatter
+
+`Random` extends `Random::Formatter`. You do not need `require 'random/formatter'`.
+
+```ruby
+Random.random_bytes     # 16 random bytes, a binary String
+Random.random_bytes(8)  # 8 random bytes
+Random.hex              # 32 hexadecimal digits, such as "8d2f...0a1b"
+Random.hex(4)           # 8 hexadecimal digits
+Random.uuid             # a version 4 UUID, such as "2d931510-d99f-494a-8c67-87feb05e1594"
+```
+
+The bytes of these methods come from `Random.urandom` on both VMs.
+This is different from CRuby, where `Random.uuid` uses the seeded generator.
+Thus a UUID does not repeat after a reset of the board.
+
+Another class can extend `Random::Formatter`.
+The class must have `gen_random(size)`, which returns a String of `size` random bytes.
+
 ## The two VMs
 
 On PicoRuby (the mruby VM), this gem adds `mruby-random` and `mruby-random-urandom`.
