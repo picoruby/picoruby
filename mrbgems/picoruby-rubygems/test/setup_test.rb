@@ -124,6 +124,20 @@ class SetupTest < Picotest::Test
     assert_equal ["#{@home}/gems/nokogiri-1.16.7-#{local}/lib", "#{@home}/gems/racc-1.6.0/lib"], $LOAD_PATH[0, 2]
   end
 
+  # A platform line that RUBY_PLATFORM does not begin with, but that runs
+  # here by Gem::Platform#===, still comes before "ruby": Bundler writes
+  # "x86_64-linux-gnu" where PicoRuby's RUBY_PLATFORM is "x86_64-Linux"
+  def test_platform_variant_matched_by_platform_rules
+    local = Gem::Platform.local
+    platform = "#{local.cpu}-#{local.os}-#{"linux" == local.os ? "gnu" : "24"}"
+    mk "#{@home}/gems/sass-embedded-1.80.0/lib"
+    mk "#{@home}/gems/sass-embedded-1.80.0-#{platform}/lib"
+    File.write("#{@root}/app/Gemfile.lock", "GEM\n  remote: https://rubygems.org/\n  specs:\n    sass-embedded (1.80.0)\n    sass-embedded (1.80.0-#{platform})\n\nDEPENDENCIES\n  sass-embedded\n")
+    Gem.setup("#{@root}/app/Gemfile.lock", [@home])
+    assert_equal platform, Gem.loaded_specs["sass-embedded"].platform
+    assert_equal "#{@home}/gems/sass-embedded-1.80.0-#{platform}/lib", $LOAD_PATH[0]
+  end
+
   # A default gem, as CRuby installs one: an empty gems/<name>-<version>,
   # the gemspec under specifications/default/, the files in rubylibdir
   # (lib/ruby/<version> beside lib/ruby/gems/<version>), which goes after

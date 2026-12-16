@@ -120,11 +120,12 @@ module Gem
       @skipped_specs = nil
     end
 
-    # A gem's platform lines in the order to try them: this platform's
-    # (RUBY_PLATFORM begins with the lock's platform, case aside), then
+    # A gem's platform lines in the order to try them: the ones that run
+    # here (Platform#=== against Platform.local, as RubyGems matches them,
+    # so that a lock's "x86_64-linux-gnu" counts on "x86_64-Linux"), then
     # "ruby", then the rest; the first whose directory exists is taken
     def __ordered_variants(variants)
-      local = RUBY_PLATFORM.downcase
+      local = Platform.local
       mine = []
       ruby = []
       rest = []
@@ -135,7 +136,7 @@ module Gem
         platform = v.platform
         if Platform::RUBY == platform
           ruby << v
-        elsif local.start_with?(platform.downcase)
+        elsif Platform.new(platform) === local
           mine << v
         else
           rest << v
