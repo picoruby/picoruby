@@ -2,20 +2,27 @@
 # the data that the driver writes.
 class FakeCellularUART
   # This line contains the expected response of each command in the tests
-  ACCEPT = "+QIACT: 1,1,1, > CONNECT SEND OK\r\n"
+  ACCEPT = "+QIACT: 1,1,1, > CONNECT SEND OK +QHTTPREAD: 0\r\n"
 
   attr_accessor :line_ending
-  attr_reader :commands, :written
+  attr_reader :commands, :written, :answers
 
   def initialize
     @commands = []
     @written = []
-    @response = nil
+    @answers = {}
+    @queue = []
   end
 
+  # A command in answers gets its lines in parts. Each read of the driver
+  # gets one part.
   def puts(cmd)
     @commands << cmd
-    @response = ACCEPT
+    @queue = []
+    (@answers[cmd] || [ACCEPT]).each do |part|
+      @queue << part
+      @queue << nil
+    end
   end
 
   def write(data)
@@ -23,9 +30,7 @@ class FakeCellularUART
   end
 
   def gets
-    response = @response
-    @response = nil
-    response
+    @queue.shift
   end
 end
 
@@ -64,6 +69,32 @@ class QuectelCellularTest < Picotest::Test
     assert data.include?("Content-Length: 3\r\n")
     assert uart.commands.include?("AT+QHTTPPOST=#{data.bytesize},80,80")
     assert uart.commands.include?("AT+QHTTPURL=21,80")
+  end
+
+  # "HTTP/1.1 200 OK" has "OK". The driver must wait for the body and the
+  # end of the answer.
+  def test_https_post_reads_the_whole_response
+    uart = FakeCellularUART.new
+    uart.answers["AT+QHTTPREAD=80"] = [
+      "CONNECT\r\n",
+      "HTTP/1.1 200 OK\r\n",
+      "\r\n",
+      "{\"sent\":true}\r\n",
+      "OK\r\n",
+      "\r\n",
+      "+QHTTPREAD: 0\r\n"
+    ]
+    client = QuectelCellular::HTTPSClient.new(cacert: "ufs:cacert.pem", uart: uart)
+    res = client.post("example.com", "/a", "x")
+    assert res.include?("{\"sent\":true}")
+    assert res.include?("+QHTTPREAD: 0")
+  end
+
+  def test_https_post_raises_on_a_read_error
+    uart = FakeCellularUART.new
+    uart.answers["AT+QHTTPREAD=80"] = ["CONNECT\r\n", "OK\r\n", "\r\n", "+QHTTPREAD: 717\r\n"]
+    client = QuectelCellular::HTTPSClient.new(cacert: "ufs:cacert.pem", uart: uart)
+    assert_raise(RuntimeError) { client.post("example.com", "/a", "x") }
   end
 
   def test_udp_send_counts_bytes

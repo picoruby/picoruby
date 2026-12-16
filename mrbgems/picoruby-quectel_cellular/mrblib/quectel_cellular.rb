@@ -218,8 +218,15 @@ class QuectelCellular
       if res.include?("NO CARRIER") || res.include?("CME ERROR")
         raise "Post error: #{res}"
       end
-      command!('AT+QHTTPREAD=80', 'OK')
-      (log = @log.last) ? log[:res] : ""
+      # The answer is CONNECT, the response, OK and then "+QHTTPREAD: <err>".
+      # Do not wait for "OK": the status line "HTTP/1.1 200 OK" has it too,
+      # and the body would be cut.
+      command!('AT+QHTTPREAD=80', '+QHTTPREAD:', '+CME ERROR')
+      res = (log = @log.last) ? log[:res] : ""
+      unless res.include?('+QHTTPREAD: 0')
+        raise "Read error: #{res}"
+      end
+      res
     end
   end
 end
