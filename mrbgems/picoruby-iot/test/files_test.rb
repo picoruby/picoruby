@@ -1,11 +1,16 @@
 class IoTFilesTest < Picotest::Test
   def setup
     require "iot"
+    # Where picoruby-vfs is built in, its Dir and File stand for mruby-dir's
+    # and mruby-io's only in part, and ENV is nil. The tests of the file
+    # system go on the builds without it.
+    skip("picoruby-vfs is in this build") if Object.const_defined?(:VFS)
     @dir = "#{ENV['TMPDIR'] || '/tmp'}/picoruby_iot_test_#{rand(1_000_000)}"
     Dir.mkdir(@dir)
   end
 
   def teardown
+    return if @dir.nil?
     remove_dir("#{@dir}/log")
     remove_dir(@dir)
   end

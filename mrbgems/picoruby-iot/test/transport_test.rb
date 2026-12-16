@@ -1,12 +1,21 @@
 class IoTTransportTest < Picotest::Test
   def setup
     require "iot"
-    @ca = "#{ENV['TMPDIR'] || '/tmp'}/picoruby_iot_ca_#{rand(1_000_000)}.pem"
+    @ca = nil
   end
 
   def teardown
     clear_doubles
-    File.unlink(@ca) if File.exist?(@ca)
+    ca = @ca
+    File.unlink(ca) if ca && File.exist?(ca)
+  end
+
+  # Where picoruby-vfs is built in, its File stands for mruby-io's only in
+  # part, and ENV is nil. The tests of the file system go on the builds
+  # without it.
+  def make_ca_path
+    skip("picoruby-vfs is in this build") if Object.const_defined?(:VFS)
+    @ca = "#{ENV['TMPDIR'] || '/tmp'}/picoruby_iot_ca_#{rand(1_000_000)}.pem"
   end
 
   def entry
@@ -55,33 +64,36 @@ class IoTTransportTest < Picotest::Test
   end
 
   def test_net_http_client
-    File.open(@ca, "w") { |f| f.write("PEM") }
+    ca = make_ca_path
+    File.open(ca, "w") { |f| f.write("PEM") }
     http = IoTFakeNetHttp.new
-    client = IoT::NetHttpClient.new(ca_file: @ca, new_http: Proc.new { |host| http.host = host; http })
+    client = IoT::NetHttpClient.new(ca_file: ca, new_http: Proc.new { |host| http.host = host; http })
     code, body = client.post("example.com", "/m", "data", { "A" => "b" })
     assert_equal(201, code)
     assert_equal("created", body)
     assert_equal("example.com", http.host)
     assert(http.use_ssl)
-    assert_equal(@ca, http.ca_file)
+    assert_equal(ca, http.ca_file)
     assert_equal(["/m", "data", { "A" => "b" }], http.posted)
     assert(http.finished)
   end
 
   def test_net_http_client_closes_after_an_error
-    File.open(@ca, "w") { |f| f.write("PEM") }
+    ca = make_ca_path
+    File.open(ca, "w") { |f| f.write("PEM") }
     http = IoTFakeNetHttp.new
     http.error = true
-    client = IoT::NetHttpClient.new(ca_file: @ca, new_http: Proc.new { |host| http })
+    client = IoT::NetHttpClient.new(ca_file: ca, new_http: Proc.new { |host| http })
     assert_raise(RuntimeError) { client.post("example.com", "/m", "data", {}) }
     assert(http.finished)
   end
 
   def test_net_http_client_needs_the_ca_file
+    ca = make_ca_path
     http = IoTFakeNetHttp.new
-    client = IoT::NetHttpClient.new(ca_file: @ca, new_http: Proc.new { |host| http })
+    client = IoT::NetHttpClient.new(ca_file: ca, new_http: Proc.new { |host| http })
     assert_raise(RuntimeError) { client.post("example.com", "/m", "data", {}) }
-    File.open(@ca, "w") { |f| f.write("") }
+    File.open(ca, "w") { |f| f.write("") }
     assert_raise(RuntimeError) { client.post("example.com", "/m", "data", {}) }
     assert_nil(http.posted)
   end

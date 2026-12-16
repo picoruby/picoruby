@@ -63,6 +63,8 @@ class IoTCellularTest < Picotest::Test
   def test_link_connect_uploads_the_ca
     # QuectelCellular#fupl uses File::Stat. The file system of a board has it.
     skip("this build has no File::Stat") unless File.const_defined?(:Stat)
+    # Where picoruby-vfs is built in, ENV is nil
+    skip("picoruby-vfs is in this build") if Object.const_defined?(:VFS)
     path = "#{ENV['TMPDIR'] || '/tmp'}/picoruby_iot_ca_#{rand(1_000_000)}.pem"
     File.open(path, "w") { |f| f.write("PEM") }
     @uart.answers["AT+QIACT?"] = "+QIACT: 1,1,1,\"10.0.0.1\"\r\nOK\r\n"
