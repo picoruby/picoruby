@@ -42,8 +42,15 @@ MRuby::Gem::Specification.new('picoruby-shell') do |spec|
       spec.rbfiles -= ["#{dir}/mrblib/kernel.rb"]
       # and with the terminal handed to the command while it runs
       spec.rbfiles << "#{dir}/mrblib_host/system.rb"
-      # File::Stat for ls, which mruby-io does not define
-      spec.rbfiles << "#{dir}/mrblib_host/file_stat.rb"
+      # File::Stat for ls, which mruby-io does not define. A build with
+      # mruby's mruby-io-stat has the real one: the stand-in is left out
+      # there, since it would define the class before that gem initializes
+      # and its methods (size on a path File.stat never sets) would come
+      # before the gem's. The block runs once the build config is read, so
+      # a gem the config adds after this one is in build.gems.
+      unless build.gems.any? { |g| g.name == "mruby-io-stat" }
+        spec.rbfiles << "#{dir}/mrblib_host/file_stat.rb"
+      end
       spec.add_dependency 'mruby-process-spawn', gemdir: "#{mruby_gems}/mruby-process-spawn"
       spec.add_dependency 'mruby-process', gemdir: "#{mruby_gems}/mruby-process"
       spec.add_dependency 'mruby-signal', gemdir: "#{mruby_gems}/mruby-signal"
