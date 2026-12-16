@@ -210,6 +210,15 @@ module IoT
     def free_block: () -> Integer?
   end
 
+  class BleLink < Link
+  end
+
+  class GatewayTime < TimeSource
+  end
+
+  class BleTransport < Transport
+  end
+
   class CellularLink < Link
     CHECK_INTERVAL: Integer
 
