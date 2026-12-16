@@ -867,12 +867,17 @@ main(int argc, char **argv)
      * here is loaded from that file, as before */
 #if defined(PICORB_VM_MRUBY)
     picorb_bool by_require = !regular_file_p(lib);
+    /* Whether lib came by require's search: an error in it stops the
+     * program. On mruby/c, a file found on $LOAD_PATH is loaded as a file
+     * (by_require is FALSE there), and it counts too. */
+    picorb_bool required = by_require;
 #elif defined(PICORB_VM_MRUBYC)
     if (picoruby_require(vm, lib)) {
       /* built-in library */
       continue;
     }
     picorb_bool by_require = FALSE;
+    picorb_bool required = FALSE;
     char *found = NULL;
     if (!regular_file_p(lib)) {
       found = load_path_find(vm, lib);
@@ -883,6 +888,7 @@ main(int argc, char **argv)
         exit(EXIT_FAILURE);
       }
       lib = found;
+      required = TRUE;
     }
 #endif
 
@@ -959,7 +965,7 @@ main(int argc, char **argv)
       mrc_ccontext_cleanup_local_variables(cc);
       /* a library that cannot be required stops the program, as in ruby(1);
        * the error is printed already */
-      if (by_require && n != EXIT_SUCCESS) {
+      if (required && n != EXIT_SUCCESS) {
         mrc_ccontext_free(cc);
         cleanup(vm, &args);
         exit(EXIT_FAILURE);

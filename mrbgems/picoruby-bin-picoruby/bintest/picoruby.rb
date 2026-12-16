@@ -120,3 +120,13 @@ assert('picoruby -r of a library that is nowhere stops with LoadError') do
   assert_match('*cannot load such file -- no_such_library*', err)
   assert_false(status.success?)
 end
+
+assert('picoruby -r of a library that raises stops the program') do
+  Dir.mktmpdir do |dir|
+    File.write(File.join(dir, 'libraise.rb'), "raise 'libraise failed'\n")
+    out, err, status = Open3.capture3(cmd_bin(PICORUBY_BIN), '-I', dir, '-r', 'libraise', '-e', 'p :ran')
+    assert_equal('', out)
+    assert_match('*libraise failed*', err)
+    assert_false(status.success?)
+  end
+end
