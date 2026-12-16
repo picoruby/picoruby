@@ -1,3 +1,34 @@
+# A UART of a module that accepts every command. It keeps the commands and
+# the data that the driver writes.
+class FakeCellularUART
+  # This line contains the expected response of each command in the tests
+  ACCEPT = "+QIACT: 1,1,1, > CONNECT SEND OK\r\n"
+
+  attr_accessor :line_ending
+  attr_reader :commands, :written
+
+  def initialize
+    @commands = []
+    @written = []
+    @response = nil
+  end
+
+  def puts(cmd)
+    @commands << cmd
+    @response = ACCEPT
+  end
+
+  def write(data)
+    @written << data
+  end
+
+  def gets
+    response = @response
+    @response = nil
+    response
+  end
+end
+
 class QuectelCellularTest < Picotest::Test
   def setup
     @mock_uart = UART.new(unit: :PICORB_UART_RP2040_UART0, baudrate: 115200)
@@ -22,6 +53,24 @@ class QuectelCellularTest < Picotest::Test
     mock_uart = UART.new(unit: :PICORB_UART_RP2040_UART0, baudrate: 115200)
     client = QuectelCellular.new(uart: mock_uart)
     assert_equal 10, client.instance_variable_get(:@log_size)
+  end
+
+  # The module counts bytes. A UTF-8 character can have 3 bytes.
+  def test_https_post_counts_bytes
+    uart = FakeCellularUART.new
+    client = QuectelCellular::HTTPSClient.new(cacert: "ufs:cacert.pem", uart: uart)
+    client.post("example.com", "/a", "\xE3\x81\x82")
+    data = uart.written.join
+    assert data.include?("Content-Length: 3\r\n")
+    assert uart.commands.include?("AT+QHTTPPOST=#{data.bytesize},80,80")
+    assert uart.commands.include?("AT+QHTTPURL=21,80")
+  end
+
+  def test_udp_send_counts_bytes
+    uart = FakeCellularUART.new
+    client = QuectelCellular::UDPClient.new(uart: uart)
+    client.send("example.com", 1234, "\xE3\x81\x82")
+    assert uart.commands.include?("AT+QISEND=0,3")
   end
 
   def test_simple_uart_mock
