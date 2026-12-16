@@ -12,8 +12,8 @@ class IoTLinkTest < Picotest::Test
     link = IoT::Link.new
     assert_equal("link", link.name)
     assert_equal(60, link.time_limit)
-    assert_raise(NotImplementedError) { link.connected? }
-    assert_raise(NotImplementedError) { link.connect }
+    assert_raise(AbstractMethodError) { link.connected? }
+    assert_raise(AbstractMethodError) { link.connect }
   end
 
   def test_connected

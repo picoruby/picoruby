@@ -3,7 +3,7 @@ module IoT
   class TimeSource
     # Return the epoch seconds, or nil
     def fetch
-      raise NotImplementedError, "#{self.class}#fetch is not implemented"
+      raise AbstractMethodError, "#{self.class}#fetch is not implemented"
     end
 
     # The longest time in seconds that fetch can take

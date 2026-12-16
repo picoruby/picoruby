@@ -8,7 +8,7 @@ module IoT
     #   :give_up another request cannot succeed
     # detail is a String for a log.
     def deliver(entry)
-      raise NotImplementedError, "#{self.class}#deliver is not implemented"
+      raise AbstractMethodError, "#{self.class}#deliver is not implemented"
     end
 
     # The longest time in seconds that deliver can take
@@ -44,7 +44,7 @@ module IoT
 
     # Return [host, path, body, headers] for the entry
     def request(entry)
-      raise NotImplementedError, "#{self.class}#request is not implemented"
+      raise AbstractMethodError, "#{self.class}#request is not implemented"
     end
 
     # code: the HTTP status (Integer). body: the response body.
@@ -65,7 +65,7 @@ module IoT
     # Return [status (Integer), body (String)]. Raise an error if there is no
     # response.
     def post(host, path, body, headers)
-      raise NotImplementedError, "#{self.class}#post is not implemented"
+      raise AbstractMethodError, "#{self.class}#post is not implemented"
     end
 
     # The longest time in seconds that post can take

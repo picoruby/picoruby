@@ -8,13 +8,13 @@ module IoT
     end
 
     def connected?
-      raise NotImplementedError, "#{self.class}#connected? is not implemented"
+      raise AbstractMethodError, "#{self.class}#connected? is not implemented"
     end
 
     # Try to connect one time. Return true if the link is up. Do not retry:
     # LinkKeeper retries with a backoff.
     def connect
-      raise NotImplementedError, "#{self.class}#connect is not implemented"
+      raise AbstractMethodError, "#{self.class}#connect is not implemented"
     end
 
     # The longest time in seconds that connect can take

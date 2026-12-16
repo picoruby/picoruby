@@ -21,9 +21,10 @@ class IoTTransportTest < Picotest::Test
   end
 
   def test_interfaces
-    assert_raise(NotImplementedError) { IoT::Transport.new.deliver(entry) }
-    assert_raise(NotImplementedError) { IoT::HttpClient.new.post("h", "/", "", {}) }
-    assert_raise(NotImplementedError) { IoT::TimeSource.new.fetch }
+    assert_raise(AbstractMethodError) { IoT::Transport.new.deliver(entry) }
+    assert_raise(AbstractMethodError) { IoT::HttpClient.new.post("h", "/", "", {}) }
+    assert_raise(AbstractMethodError) { IoT::TimeSource.new.fetch }
+    assert_raise(AbstractMethodError) { IoT::HttpsTransport.new(IoT::HttpClient.new).request(entry) }
     assert_equal(60, IoT::Transport.new.time_limit)
   end
 
