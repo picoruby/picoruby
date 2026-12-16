@@ -205,6 +205,38 @@ module IoT
     def free_block: () -> Integer?
   end
 
+  class CellularLink < Link
+    CHECK_INTERVAL: Integer
+
+    @modem: QuectelCellular::HTTPSClient
+    @ca_file: String?
+    @ca_name: String
+    @connected: bool
+    @checked_at: Integer?
+
+    def initialize: (QuectelCellular::HTTPSClient modem, ?ca_file: String?, ?ca_name: String) -> void
+
+    private
+
+    def upload_ca: () -> void
+  end
+
+  class CellularTime < TimeSource
+    @modem: QuectelCellular::HTTPSClient
+
+    def initialize: (QuectelCellular::HTTPSClient modem) -> void
+    def self.parse: (String text) -> Integer?
+    def self.days_from_civil: (Integer year, Integer month, Integer day) -> Integer
+  end
+
+  class CellularHttpClient < HttpClient
+    @modem: QuectelCellular::HTTPSClient
+
+    def initialize: (QuectelCellular::HTTPSClient modem) -> void
+    def self.parse: (String text) -> [Integer, String]
+    def self.clean: (String line) -> String
+  end
+
   class Health
     KEYS: Array[String]
 

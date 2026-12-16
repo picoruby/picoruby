@@ -11,4 +11,7 @@ MRuby::Gem::Specification.new('picoruby-iot') do |spec|
   spec.add_dependency 'picoruby-picorubyvm'
   spec.add_dependency 'picoruby-random'
   spec.add_dependency 'picoruby-time'
+
+  # The tests of the cellular link use the driver with a fake UART
+  spec.add_dependency 'picoruby-quectel_cellular' if ENV['TEST_TASK']
 end
