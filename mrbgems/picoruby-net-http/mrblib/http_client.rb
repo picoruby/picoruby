@@ -62,13 +62,15 @@ module Net
 
       @started = true
 
-      # If block given, yield self and ensure finish
+      # If block given, yield self, ensure finish, and return the value of
+      # the block, as CRuby does
       if block_given?
         begin
-          yield self
+          result = yield self
         ensure
           finish
         end
+        return result
       end
 
       self
