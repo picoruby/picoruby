@@ -40,7 +40,7 @@ class IoTCellularTest < Picotest::Test
   end
 
   def test_post
-    @uart.answers["AT+QHTTPREAD=80"] = "CONNECT\r\nHTTP/1.1 200 OK\r\nServer: x\r\n\r\n{}\r\nOK\r\n"
+    @uart.answers["AT+QHTTPREAD=80"] = "CONNECT\r\nHTTP/1.1 200 OK\r\nServer: x\r\n\r\n{}\r\nOK\r\n\r\n+QHTTPREAD: 0\r\n"
     code, body = IoT::CellularHttpClient.new(@modem).post("example.com", "/m", "\xE3\x81\x82", { "A" => "b" })
     assert_equal(200, code)
     assert_equal("{}", body)
