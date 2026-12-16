@@ -1,0 +1,321 @@
+# Ruby 4.1 and mruby have it (Feature #18915). The core signatures of RBS do
+# not have it yet.
+class AbstractMethodError < ScriptError
+end
+
+module IoT
+  VERSION: Integer
+
+  class Backoff
+    @first: Integer
+    @max: Integer
+    @wait: Integer
+    @retry_at: Integer?
+
+    def initialize: (?first: Integer, ?max: Integer) -> void
+    def reset: () -> void
+    def ready?: (Integer now) -> bool
+    def fail: (Integer now) -> void
+  end
+
+  class Heartbeat
+    @deadlines: Hash[String, Integer]
+
+    def initialize: () -> void
+    def beat: (String name, Integer now, Integer limit) -> void
+    def alive?: (Integer now) -> bool
+    def stalled: (Integer now) -> String?
+  end
+
+  class LocalTime
+    DAY: Integer
+
+    attr_reader offset: Integer
+
+    def self.parse: (untyped text) -> LocalTime
+    def self.parse_offset: (untyped text) -> Integer?
+    def self.parse_time: (untyped text) -> Integer?
+    def self.parse_hhmm: (untyped text) -> Integer?
+    def initialize: (Integer offset) -> void
+    def second_of_day: (Integer epoch) -> Integer
+    def midnight: (Integer epoch) -> Integer
+    def hour: (Integer epoch) -> Integer
+    def date: (Integer epoch) -> String
+    def clock: (Integer epoch) -> String
+  end
+
+  interface _Store
+    def load: () -> untyped
+    def save: (untyped data) -> void
+  end
+
+  class JsonFile
+    attr_reader path: String
+
+    def initialize: (String path) -> void
+    def load: () -> untyped
+    def save: (untyped data) -> void
+  end
+
+  class DailyFiles
+    @dir: String
+    @keep: Integer
+
+    def initialize: (String dir, ?keep: Integer) -> void
+    def save: (String date, untyped data) -> void
+    def load: (String date) -> untyped
+    def newest: () -> untyped
+    def delete_old: () -> void
+    def dates: () -> Array[String]
+
+    private
+
+    def path: (String date) -> String
+    def file_names: () -> Array[String]
+    def date_file?: (String name) -> bool
+  end
+
+  type entry = Hash[String, untyped]
+  type result = :ok | :retry | :give_up
+
+  class Outbox
+    MAX_ENTRIES: Integer
+
+    @store: _Store
+    @max_entries: Integer
+    @new_key: Proc?
+    @backoff: Backoff
+    @entries: Array[entry]
+
+    def initialize: (_Store store, ?max_entries: Integer, ?new_key: Proc?, ?backoff: Backoff?) -> void
+    def size: () -> Integer
+    def add: (Hash[String, untyped] message) -> entry
+    def next_entry: (Integer now) -> entry?
+    def finish: (entry entry, result result, Integer now) -> void
+
+    private
+
+    def new_key: () -> String
+    def save: () -> void
+    def remove: (untyped key) -> void
+    def valid_entries: (untyped loaded) -> Array[entry]
+  end
+
+  interface _Uptime
+    def uptime: () -> Integer
+  end
+
+  class Link
+    def name: () -> String
+    def connected?: () -> bool
+    def connect: () -> bool
+    def time_limit: () -> Integer
+  end
+
+  class LinkKeeper
+    @link: Link
+    @clock: _Uptime
+    @heartbeat: Heartbeat?
+    @task: String
+    @limit: Integer
+    @backoff: Backoff
+    @on_down: Proc?
+    @was_connected: bool
+
+    attr_reader link: Link
+
+    def initialize: (Link link, _Uptime clock, ?heartbeat: Heartbeat?, ?task: String, ?limit: Integer, ?backoff: Backoff?) ?{ () -> void } -> void
+    def keep: () -> bool
+
+    private
+
+    def beat: (Integer limit) -> void
+  end
+
+  class WiFiLink < Link
+    TIMEOUT: Integer
+    ADDRESS_WAIT: Integer
+
+    @ssid: String
+    @password: String?
+    @country: String
+    @timeout: Integer
+
+    def initialize: (ssid: String, password: String?, ?country: String, ?timeout: Integer) -> void
+    def self.load: (?String path) -> WiFiLink
+    def self.decrypt: (String data) -> String
+    def self.repeat: (String text, Integer length) -> String
+  end
+
+  class TimeSource
+    def fetch: () -> Integer?
+    def time_limit: () -> Integer
+  end
+
+  class NtpTime < TimeSource
+    @host: String
+    @timeout: Integer
+
+    def initialize: (?host: String, ?timeout: Integer) -> void
+  end
+
+  class Clock
+    FIRST_VALID: Integer
+
+    @first_valid: Integer
+    @setter: Proc?
+
+    def initialize: (?first_valid: Integer, ?setter: Proc?) -> void
+    def now: () -> Integer
+    def uptime: () -> Integer
+    def valid?: () -> bool
+    def sync: (TimeSource source) -> bool
+
+    private
+
+    def set: (Integer time) -> void
+  end
+
+  class Transport
+    def deliver: (entry entry) -> [result, String]
+    def time_limit: () -> Integer
+  end
+
+  class HttpsTransport < Transport
+    @client: HttpClient
+
+    def initialize: (HttpClient client) -> void
+    def request: (entry entry) -> [String, String, String, Hash[String, String]]
+    def classify: (Integer code, String body) -> result
+  end
+
+  class HttpClient
+    def post: (String host, String path, String body, Hash[String, String] headers) -> [Integer, String]
+    def time_limit: () -> Integer
+  end
+
+  class NetHttpClient < HttpClient
+    @ca_file: String
+    @port: Integer
+    @new_http: Proc?
+
+    def initialize: (ca_file: String, ?port: Integer, ?new_http: Proc?) -> void
+
+    private
+
+    def check_ca: () -> void
+  end
+
+  class Memory
+    def free_block: () -> Integer?
+  end
+
+  interface _Watchdog
+    def enable: (Integer ms) -> untyped
+    def disable: () -> untyped
+  end
+
+  interface _Led
+    def write: (Integer value) -> untyped
+  end
+
+  class Runner
+    MAIN: String
+
+    @clock: Clock
+    @heartbeat: Heartbeat
+    @limit: Integer
+    @interval_ms: Integer
+    @max_errors: Integer
+    @supervisor: Supervisor?
+    @running: bool
+    @previous_int: untyped
+
+    attr_reader clock: Clock
+    attr_reader heartbeat: Heartbeat
+
+    def initialize: (?clock: Clock?, ?heartbeat: Heartbeat?, ?limit: Integer, ?interval_ms: Integer, ?max_errors: Integer, ?supervisor: Supervisor?) -> void
+    def running?: () -> bool
+    def start: () -> void
+    def stop: () -> void
+    def beat: (?Integer limit) -> void
+    def wait: () -> void
+    def add_task: (String name, interval_ms: Integer, limit: Integer) { () -> void } -> void
+    def run: (?on_error: Proc?) { () -> void } -> void
+  end
+
+  class Supervisor
+    WATCHDOG_MS: Integer
+
+    @watchdog_ms: Integer
+    @interval_ms: Integer
+    @watchdog: _Watchdog?
+
+    def initialize: (?watchdog_ms: Integer, ?interval_ms: Integer, ?watchdog: _Watchdog?) -> void
+    def start: (Runner runner) -> void
+  end
+
+  class Blinker
+    @led: _Led
+    @interval_ms: Integer
+
+    def initialize: (_Led led, ?interval_ms: Integer) -> void
+    def blink: (Integer times) -> void
+    def blink_until_interrupt: () -> void
+  end
+
+  class BleLink < Link
+  end
+
+  class GatewayTime < TimeSource
+  end
+
+  class BleTransport < Transport
+  end
+
+  class CellularLink < Link
+    CHECK_INTERVAL: Integer
+
+    @modem: QuectelCellular::HTTPSClient
+    @ca_file: String?
+    @ca_name: String
+    @connected: bool
+    @checked_at: Integer?
+
+    def initialize: (QuectelCellular::HTTPSClient modem, ?ca_file: String?, ?ca_name: String) -> void
+
+    private
+
+    def upload_ca: () -> void
+  end
+
+  class CellularTime < TimeSource
+    @modem: QuectelCellular::HTTPSClient
+
+    def initialize: (QuectelCellular::HTTPSClient modem) -> void
+    def self.parse: (String text) -> Integer?
+    def self.days_from_civil: (Integer year, Integer month, Integer day) -> Integer
+  end
+
+  class CellularHttpClient < HttpClient
+    @modem: QuectelCellular::HTTPSClient
+
+    def initialize: (QuectelCellular::HTTPSClient modem) -> void
+    def self.parse: (String text) -> [Integer, String]
+    def self.clean: (String line) -> String
+  end
+
+  class Health
+    KEYS: Array[String]
+
+    attr_accessor reboots: Integer
+    attr_accessor link_down: Integer
+    attr_accessor send_errors: Integer
+    attr_accessor errors: Integer
+    attr_reader free_block: Integer?
+
+    def initialize: (?Hash[String, untyped]? saved) -> void
+    def add_free_block: (Integer? bytes) -> void
+    def to_h: () -> Hash[String, Integer?]
+  end
+end
