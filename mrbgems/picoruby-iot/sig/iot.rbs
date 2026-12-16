@@ -210,6 +210,60 @@ module IoT
     def free_block: () -> Integer?
   end
 
+  interface _Watchdog
+    def enable: (Integer ms) -> untyped
+    def disable: () -> untyped
+  end
+
+  interface _Led
+    def write: (Integer value) -> untyped
+  end
+
+  class Runner
+    MAIN: String
+
+    @clock: Clock
+    @heartbeat: Heartbeat
+    @limit: Integer
+    @interval_ms: Integer
+    @max_errors: Integer
+    @supervisor: Supervisor?
+    @running: bool
+    @previous_int: untyped
+
+    attr_reader clock: Clock
+    attr_reader heartbeat: Heartbeat
+
+    def initialize: (?clock: Clock?, ?heartbeat: Heartbeat?, ?limit: Integer, ?interval_ms: Integer, ?max_errors: Integer, ?supervisor: Supervisor?) -> void
+    def running?: () -> bool
+    def start: () -> void
+    def stop: () -> void
+    def beat: (?Integer limit) -> void
+    def wait: () -> void
+    def add_task: (String name, interval_ms: Integer, limit: Integer) { () -> void } -> void
+    def run: (?on_error: Proc?) { () -> void } -> void
+  end
+
+  class Supervisor
+    WATCHDOG_MS: Integer
+
+    @watchdog_ms: Integer
+    @interval_ms: Integer
+    @watchdog: _Watchdog?
+
+    def initialize: (?watchdog_ms: Integer, ?interval_ms: Integer, ?watchdog: _Watchdog?) -> void
+    def start: (Runner runner) -> void
+  end
+
+  class Blinker
+    @led: _Led
+    @interval_ms: Integer
+
+    def initialize: (_Led led, ?interval_ms: Integer) -> void
+    def blink: (Integer times) -> void
+    def blink_until_interrupt: () -> void
+  end
+
   class BleLink < Link
   end
 
