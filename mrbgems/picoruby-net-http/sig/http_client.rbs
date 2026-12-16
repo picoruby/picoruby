@@ -14,15 +14,15 @@ module Net
     attr_reader started: bool
 
     def initialize: (String address, ?Integer? port) -> void
-    def start: () { (HTTP) -> untyped } -> HTTPResponse
+    def start: [T] () { (HTTP) -> T } -> T
              | () -> HTTP
     def finish: () -> void
     def active?: () -> bool
     def get: (String path, ?Hash[String, String]? initheader, ?untyped dest) ?{ (String) -> void } -> HTTPResponse
     def head: (String path, ?Hash[String, String]? initheader) -> HTTPResponse
-    def post: (String path, String data, ?Hash[String, String]? initheader, ?untyped dest) { (String) -> void } -> HTTPResponse
-    def put: (String path, String data, ?Hash[String, String]? initheader, ?untyped dest) { (String) -> void } -> HTTPResponse
-    def delete: (String path, ?Hash[String, String]? initheader, ?untyped dest) { (String) -> void } -> HTTPResponse
+    def post: (String path, String data, ?Hash[String, String]? initheader, ?untyped dest) ?{ (String) -> void } -> HTTPResponse
+    def put: (String path, String data, ?Hash[String, String]? initheader, ?untyped dest) ?{ (String) -> void } -> HTTPResponse
+    def delete: (String path, ?Hash[String, String]? initheader, ?untyped dest) ?{ (String) -> void } -> HTTPResponse
     def request: (HTTPGenericRequest req, ?String? body) ?{ (String) -> void } -> HTTPResponse
     def self.get: (String uri_or_host, String path, ?Integer? port) -> String?
     alias self._get self.get
