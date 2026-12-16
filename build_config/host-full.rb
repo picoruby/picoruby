@@ -92,4 +92,7 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-rbconfig"
   # CRuby's Etc: processor count, login name, uname, passwd and group lookups
   conf.gem core: "picoruby-etc"
+  # RubyGems as libraries touch it (Gem::Version and the rest), and a
+  # Gemfile.lock's gems on the load path from GEM_PATH
+  conf.gem core: "picoruby-rubygems"
 end
