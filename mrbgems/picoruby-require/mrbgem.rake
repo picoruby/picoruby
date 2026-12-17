@@ -34,18 +34,6 @@ MRuby::Gem::Specification.new('picoruby-require') do |spec|
     "task-monitor" => "monitor",
   }
   task :collect_gems => "#{mrbgems_dir}/gem_init.c" do
-    # mruby initializes a lazy gem's lazy dependencies along with it, not
-    # through require: a file of the dependency's name on the load path and
-    # the built-in would be mixed, one over the other by the order of the
-    # requires. Until the dependency goes through require, refuse it.
-    build.gems.each do |gem|
-      next unless gem.lazy_init
-      gem.dependencies.each do |dep|
-        dep_gem = build.gems[dep[:gem]]
-        next unless dep_gem && dep_gem.lazy_init
-        fail "#{gem.name} and its dependency #{dep_gem.name} are both lazy_init: picoruby-require does not initialize a lazy dependency through require yet, so only one of them can be"
-      end
-    end
     build.gems.each do |gem|
       if gem.name.start_with?("picoruby-") && !gem.name.start_with?("picoruby-bin-")
         gem_name = gem.name.sub(/\Apicoruby-?/,'')

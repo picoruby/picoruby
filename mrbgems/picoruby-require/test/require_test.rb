@@ -314,4 +314,36 @@ class RequireTest < Picotest::Test
     assert_equal true, Object.const_defined?(:Logger)
     assert_equal false, Object.new.instance_eval { require "logger" }
   end
+
+  # The real thing again: picoruby-net-http is initialized on require and
+  # depends on picoruby-uri, initialized on require too. mruby initializes
+  # the named gem alone, so require takes the dependency first, through the
+  # same steps as any require: here a uri.rb on the load path stands in for
+  # it, and the built-in uri is left as it is. One test, since neither gem
+  # can be uninitialized for a second one. The file is written to the host
+  # filesystem, which the File of picoruby-vfs does not see.
+  def test_lazy_dependency_of_a_lazy_built_in_gem_goes_through_require
+    return unless RUBY_ENGINE == "mruby" && $__require_load_path_first
+    return unless Object.new.instance_eval { extern("net/http") } == :lazy
+    return if Object.const_defined?(:VFS)
+    assert_equal false, Object.const_defined?(:URI)
+    dir = "/tmp/picoruby_require_test_#{Time.now.to_i}_#{object_id}"
+    Dir.mkdir(dir)
+    uri_rb = "#{dir}/uri.rb"
+    File.open(uri_rb, "w") { |f| f.write "module URI\n  FROM_FILE = true\nend\n" }
+    real_uri_rb = File.realpath(uri_rb)
+    $LOAD_PATH << dir
+    begin
+      assert_equal true, Object.new.instance_eval { require "net/http" }
+    ensure
+      File.unlink(uri_rb)
+      Dir.rmdir(dir)
+    end
+    assert_equal true, URI.const_defined?(:FROM_FILE)
+    assert_equal false, URI.respond_to?(:parse)
+    assert_equal true, Net.const_defined?(:HTTP)
+    assert_true $LOADED_FEATURES.include?(real_uri_rb)
+    assert_true $LOADED_FEATURES.include?("net/http")
+    assert_false $LOADED_FEATURES.include?("uri")
+  end
 end
