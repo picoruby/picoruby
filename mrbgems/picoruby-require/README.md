@@ -36,15 +36,14 @@ require_relative './helper'
 
 ### require(name)
 
-1. Checks if already in `$LOADED_FEATURES`
-2. Searches for file in load paths:
-   - `./{name}.rb`
-   - `./{name}.mrb`
-   - `/lib/{name}.rb`
-   - `/lib/{name}.mrb`
-3. Loads file if found and adds to `$LOADED_FEATURES`
-4. Returns `true` if loaded, `false` if already loaded
-5. Raises `LoadError` if file not found
+1. Returns `false` if the name is in `$LOADED_FEATURES`
+2. Asks the built-in gems (`extern`): one initialized at boot is added to `$LOADED_FEATURES` and `false` is returned; one the build initializes on require (mruby's `spec.lazy_init`) is initialized here, added under each name it is required by, and `true` is returned
+3. Searches for the file in the load paths: `{name}.mrb`, then `{name}.rb`, in each directory of `$LOAD_PATH` (a name ending in `.rb` or `.mrb` is looked for as given, so `require "foo.rb"` looks for `foo.rb` only; an absolute name is taken as it is, `./` and `../` are relative to the working directory)
+4. Loads the file if found and adds its real path to `$LOADED_FEATURES`
+5. Returns `true` if loaded, `false` if already loaded
+6. Raises `LoadError` if nothing is found
+
+With `PICORB_REQUIRE_LOAD_PATH_FIRST` defined (the host build, `build_config/host-full.rb`), a built-in gem that is not initialized yet is initialized only when the load path has no file of that name: a program's own copy of a library (the logger of a `Gemfile.lock`) is the one loaded. A built-in initialized at boot is taken as before, whatever the load path has. The build config marks the gems to initialize on require with `lazy_init`; such a gem must not depend on another such gem (the build refuses it), since mruby would initialize the dependency along with it, without `require`. mruby VM only.
 
 ### load(path)
 

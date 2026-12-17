@@ -38,6 +38,19 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-shinonome"
   conf.gem core: "picoruby-bin-r2p2"
 
+  # The CRuby-named gems a program may bring its own copy of (the logger
+  # and drb of a Gemfile.lock) are initialized on require (mruby's
+  # spec.lazy_init) instead of at boot, and require looks on the load path
+  # before it asks for them (PICORB_REQUIRE_LOAD_PATH_FIRST, see
+  # picoruby-require), so the program's copy wins. picoruby-time, -json,
+  # -yaml and -base64 stay as they are: gems initialized at boot depend on
+  # them. picoruby-uri and -net-http stay too: net-http depends on uri, and
+  # picoruby-require does not take a lazy dependency through require yet.
+  %w[picoruby-logger picoruby-drb].each do |g|
+    conf.gems[g].lazy_init = true
+  end
+  conf.cc.defines << "PICORB_REQUIRE_LOAD_PATH_FIRST"
+
   # The host build of R2P2 (default.rb) plus standard mruby gems that the
   # device gemboxes leave out, for CRuby libraries run on the host. Code
   # that works here can fail on a device, which does not have these gems.

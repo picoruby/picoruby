@@ -9,6 +9,7 @@ class RequireTest < Picotest::Test
   # that $: and $" keep naming the same Arrays.
   def setup
     @loaded = []
+    @externs = []
     @load_path = $LOAD_PATH.dup
     @loaded_features = $LOADED_FEATURES.dup
     __refill($LOAD_PATH, [LOAD_PATH])
@@ -39,6 +40,28 @@ class RequireTest < Picotest::Test
       @nested_result = require(nested)
     end
     true
+  end
+
+  # Replaces Kernel#extern for the test object. "eagerlib" stands for a
+  # built-in gem initialized at boot (false), "lazylib" and "lazylib/util"
+  # for one the build initializes on require, required under either name
+  # (mruby's spec.lazy_init: :lazy when asked, the names once told to with
+  # force). @externs has the calls as [name, force].
+  def extern(name, force = false)
+    @externs << [name, force]
+    case name
+    when "eagerlib" then false
+    when "lazylib", "lazylib/util" then force ? ["lazylib", "lazylib/util"] : :lazy
+    end
+  end
+
+  # The global that PICORB_REQUIRE_LOAD_PATH_FIRST sets
+  def __with_load_path_first(on)
+    saved = $__require_load_path_first
+    $__require_load_path_first = on
+    yield
+  ensure
+    $__require_load_path_first = saved
   end
 
   # Names a class may define for itself, as Rails' RoutesReloader does
@@ -228,5 +251,67 @@ class RequireTest < Picotest::Test
     assert_raise(LoadError, "cannot infer basepath") do
       eval("require_relative 'foo'")
     end
+  end
+
+  # PICORB_REQUIRE_LOAD_PATH_FIRST (host-full.rb): a file on the load path
+  # wins over a built-in gem that the build initializes on require, which
+  # is asked about but not initialized
+  def test_load_path_first_loads_the_file_over_a_lazy_built_in
+    stub(File).file? { true }
+    __with_load_path_first(true) { assert_equal true, require("lazylib") }
+    assert_equal ["#{LOAD_PATH}/lazylib.mrb"], @loaded
+    assert_equal [["lazylib", false]], @externs
+  end
+
+  def test_load_path_first_initializes_the_lazy_built_in_without_a_file
+    stub(File).file? { false }
+    __with_load_path_first(true) do
+      assert_equal true, require("lazylib")
+      assert_equal false, require("lazylib")
+    end
+    assert_equal [], @loaded
+    assert_equal [["lazylib", false], ["lazylib", true]], @externs
+    assert_true $LOADED_FEATURES.include?("lazylib")
+  end
+
+  # Once initialized, the built-in is a loaded feature under each of its
+  # names: a file of its other name would reopen what it defined
+  def test_initialized_lazy_built_in_is_loaded_under_its_other_names
+    stub(File).file? { false }
+    __with_load_path_first(true) { assert_equal true, require("lazylib") }
+    stub(File).file? { true }
+    __with_load_path_first(true) { assert_equal false, require("lazylib/util") }
+    assert_equal [], @loaded
+    assert_equal [["lazylib", false], ["lazylib", true]], @externs
+    assert_true $LOADED_FEATURES.include?("lazylib/util")
+  end
+
+  # A built-in gem initialized at boot is taken whatever the load path has:
+  # a file of its name would reopen what it defined
+  def test_load_path_first_leaves_a_built_in_initialized_at_boot_alone
+    stub(File).file? { true }
+    __with_load_path_first(true) { assert_equal false, require("eagerlib") }
+    assert_equal [], @loaded
+    assert_equal [["eagerlib", false]], @externs
+    assert_true $LOADED_FEATURES.include?("eagerlib")
+  end
+
+  # Without it (device builds), the built-in comes first, as before
+  def test_built_in_comes_first_without_load_path_first
+    stub(File).file? { true }
+    __with_load_path_first(nil) { assert_equal true, require("lazylib") }
+    assert_equal [], @loaded
+    assert_equal [["lazylib", false], ["lazylib", true]], @externs
+  end
+
+  # The real thing where the build has it (picoruby-test.rb, host-full.rb):
+  # picoruby-logger is not initialized until required. On another receiver
+  # than the test object, whose extern is the stand-in above.
+  def test_lazy_built_in_gem_is_initialized_by_require
+    return unless RUBY_ENGINE == "mruby" && $__require_load_path_first
+    assert_equal false, Object.const_defined?(:Logger)
+    assert_equal true, Object.new.instance_eval { require "logger" }
+    assert_equal true, Object.const_defined?(:Logger)
+    assert_equal false, Object.new.instance_eval { require "logger" }
   end
 end
