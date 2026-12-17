@@ -11,16 +11,38 @@
 #include <string.h>
 
 extern const char *prebuilt_gems[];
+extern const char *lazy_gems[][2];
 
+/* extern(name, force = false). false: a built-in gem, initialized at boot.
+   nil: not a built-in. For a built-in gem the build initializes on require
+   (mruby's spec.lazy_init): :lazy, and nothing is done, unless force is
+   given, when it is initialized (once per state, mrb_gem_init_by_name's
+   doing) and the answer is the Array of the names it is required by.
+   require asks first and initializes after it has looked where the build
+   config says to look (require.rb). */
 static mrb_value
 mrb_extern(mrb_state *mrb, mrb_value self)
 {
   char *name;
-  mrb_bool force;
+  mrb_bool force = FALSE;
   mrb_get_args(mrb, "z|b", &name, &force);
   for (int i = 0; prebuilt_gems[i]; i++) {
     if (strcmp(prebuilt_gems[i], name) == 0) {
       return mrb_false_value();
+    }
+  }
+  for (int i = 0; lazy_gems[i][0]; i++) {
+    if (strcmp(lazy_gems[i][0], name) == 0) {
+      if (!force) return mrb_symbol_value(MRB_SYM(lazy));
+      mrb_gem_init_by_name(mrb, lazy_gems[i][1]);
+      /* every name the gem is required by */
+      mrb_value names = mrb_ary_new(mrb);
+      for (int j = 0; lazy_gems[j][0]; j++) {
+        if (strcmp(lazy_gems[j][1], lazy_gems[i][1]) == 0) {
+          mrb_ary_push(mrb, names, mrb_str_new_cstr(mrb, lazy_gems[j][0]));
+        }
+      }
+      return names;
     }
   }
   return mrb_nil_value();
@@ -109,6 +131,12 @@ mrb_picoruby_require_gem_init(mrb_state* mrb)
   for (int i = 0; prebuilt_gems[i]; i++) {
     mrb_ary_push(mrb, loaded_features, mrb_str_new_cstr(mrb, prebuilt_gems[i]));
   }
+#ifdef PICORB_REQUIRE_LOAD_PATH_FIRST
+  /* The build config's switch (host-full.rb): for a built-in gem that is
+     not initialized yet, require looks on the load path first, so a file
+     there wins over it. See require.rb. */
+  mrb_gv_set(mrb, mrb_intern_lit(mrb, "$__require_load_path_first"), mrb_true_value());
+#endif
 }
 
 void

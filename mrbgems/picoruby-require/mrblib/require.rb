@@ -11,6 +11,26 @@ module Kernel
   def require(name)
     return false if __required?(name)
     result = extern(name)
+    if result == :lazy
+      # A built-in gem the build initializes on require (mruby's
+      # spec.lazy_init), not initialized yet. With
+      # PICORB_REQUIRE_LOAD_PATH_FIRST (the host build, host-full.rb) a file
+      # on the load path wins over it, so that a program's own copy of a
+      # library is the one loaded; a built-in initialized at boot is taken
+      # as before, whatever the load path has.
+      path = $__require_load_path_first ? __require_find(name) : nil
+      return __require_found(path) if path
+      # Loaded under each name the gem is required by (bigdecimal and
+      # bigdecimal/util), so that no file is loaded over it by another
+      names = extern(name, true)
+      i = 0
+      names_size = names.size
+      while i < names_size
+        $LOADED_FEATURES << names[i]
+        i += 1
+      end
+      return true
+    end
     if result != nil
       $LOADED_FEATURES << name
       return !!result
@@ -113,7 +133,9 @@ module Kernel
     end
   end
 
-  def __require_file(name)
+  # The file for name on its load paths, .mrb before .rb when name has no
+  # source extension; nil when there is none
+  def __require_find(name)
     lps = __require_load_paths(name)
     lpi = 0
     exts = if name.end_with?(".rb") || name.end_with?(".mrb")
@@ -125,25 +147,34 @@ module Kernel
       ei = 0
       while ei < exts.size
         path = File.expand_path("#{name}#{exts[ei]}", lps[lpi])
-        if File.file?(path)
-          path = __require_real_path(path)
-          # A file still loading further up is not loaded again, as CRuby
-          # has it for a circular require: an autoload for a constant the
-          # file is defining asks for the file it is in.
-          return false if __required?(path) || $__require_loading.include?(path)
-          $__require_loading << path
-          begin
-            loaded = __require_load_file(path)
-          ensure
-            $__require_loading.pop
-          end
-          return loaded
-        end
+        return path if File.file?(path)
         ei += 1
       end
       lpi += 1
     end
-    raise __require_load_error(name)
+    nil
+  end
+
+  # Loads the file __require_find found, under its real path; false when
+  # that is loaded already
+  def __require_found(path)
+    path = __require_real_path(path)
+    # A file still loading further up is not loaded again, as CRuby
+    # has it for a circular require: an autoload for a constant the
+    # file is defining asks for the file it is in.
+    return false if __required?(path) || $__require_loading.include?(path)
+    $__require_loading << path
+    begin
+      __require_load_file(path)
+    ensure
+      $__require_loading.pop
+    end
+  end
+
+  def __require_file(name)
+    path = __require_find(name)
+    raise __require_load_error(name) if path.nil?
+    __require_found(path)
   end
 
 end
