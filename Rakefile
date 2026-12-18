@@ -79,7 +79,13 @@ load "#{MRUBY_SUBMODULE}/tasks/doc.rake"
 
 ##############################
 # generic build targets, rules
-task :default => :all
+# Bare `rake` builds the host build through host:prod (build.rake), which
+# cleans build/host when another config built it last. With a config given
+# (MRUBY_CONFIG: the child rake of build_host, r2p2.rake, the test tasks)
+# it builds :all.
+bare_default = ENV['MRUBY_CONFIG'].to_s.empty? && ENV['CONFIG'].to_s.empty? &&
+  MRUBY_CONFIG == "#{MRUBY_ROOT}/build_config/default.rb"
+task :default => (bare_default ? "host:prod" : :all)
 
 desc "build all targets, install (locally) in-repo"
 task :all => :gensym do
