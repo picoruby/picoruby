@@ -29,7 +29,11 @@ io_raw_bang(bool nonblock)
   struct termios settings;
   tcgetattr(fileno(stdin), &save_settings);
   settings = save_settings;
-  settings.c_iflag &= ~(BRKINT | ISTRIP | IXON);
+  /* No translation of the input, as cfmakeraw(): CR stays CR, so a
+   * reader tells Enter (CR) from Ctrl-J (LF), and binary data comes
+   * through as it was sent. OPOST stays, since output relies on it to
+   * turn "\n" into "\r\n", and so does ISIG (Ctrl-C). */
+  settings.c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
   settings.c_lflag &= ~(ICANON | IEXTEN | ECHO | ECHOE | ECHOK | ECHONL);
   settings.c_cc[VMIN]  = 1;
   settings.c_cc[VTIME] = 0;
@@ -49,7 +53,7 @@ io_cooked_bang(void)
   struct termios settings;
   tcgetattr(fileno(stdin), &save_settings);
   settings = save_settings;
-  settings.c_iflag |= (BRKINT | ISTRIP | IXON);
+  settings.c_iflag |= (BRKINT | ISTRIP | IXON | ICRNL);
   settings.c_lflag |= (ICANON | IEXTEN | ECHO | ECHOE | ECHOK | ECHONL);
   settings.c_cc[VMIN] = 1;
   settings.c_cc[VTIME] = 0;
