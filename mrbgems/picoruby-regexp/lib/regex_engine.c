@@ -485,6 +485,7 @@ literal_escape(uint32_t e, uint32_t *out)
   case 'r': *out = '\r'; return true;
   case 'f': *out = '\f'; return true;
   case 'v': *out = '\v'; return true;
+  case 'a': *out = 7; return true;
   case 'e': *out = 27; return true;
   default:
     if (e < 0x80 && !((e >= 'a' && e <= 'z') || (e >= 'A' && e <= 'Z') ||
