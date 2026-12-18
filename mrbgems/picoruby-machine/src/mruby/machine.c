@@ -506,14 +506,23 @@ mrb_s__reboot(mrb_state *mrb, mrb_value self)
 }
 
 #if defined(PICORB_PLATFORM_POSIX)
-/* SIGINT for a Ruby trap, on a POSIX process with no handler of its own
- * (the picoruby command; r2p2 has its shell's). The OS handler only notes
- * the signal. The scheduler service below then starts a task that runs the
- * Ruby handler, unless a waiting loop took the signal first
- * (Signal.__dispatch_pending). A second SIGINT before the first was taken
- * does what an untrapped one does. */
+/* SIGINT for Ruby, on a POSIX process with no handler of its own (the
+ * picoruby command; r2p2 has its shell's). The OS handler only notes the
+ * signal. The scheduler service below then starts a task that delivers it
+ * (the trapped Proc, or Interrupt), unless a waiting loop took the signal
+ * first (Signal.__dispatch_pending). A second SIGINT before the first was
+ * taken does what the OS does with the signal. */
 static volatile sig_atomic_t sigint_pending = 0;
 static bool sigint_trapped = false;
+static bool sigint_ignored = false;   /* SIG_IGN, set here for a trap of "IGNORE" */
+
+/* The signal is at the OS's default, so nothing else handles it */
+static bool
+sigint_default_p(void)
+{
+  struct sigaction current;
+  return sigaction(SIGINT, NULL, &current) == 0 && current.sa_handler == SIG_DFL;
+}
 
 static void
 on_sigint(int signum)
@@ -555,32 +564,52 @@ install_on_sigint(void)
   sigaction(SIGINT, &sa, NULL);
 }
 
-/* Machine.__trap_sigint(on, runner = nil): catch SIGINT for a Ruby handler,
- * or stop. runner is the Proc a task runs for each SIGINT, of Ruby code. */
+static void
+stop_catching_sigint(mrb_state *mrb)
+{
+  if (!sigint_trapped) return;
+  picorb_scheduler_service_remove(mrb, sigint_service, NULL);
+  sigint_trapped = false;
+  sigint_pending = 0;
+}
+
+/* Machine.__trap_sigint(mode, runner = nil): how the process takes SIGINT
+ * for Ruby. true: catch it for runner, the Proc a task runs for each
+ * SIGINT (Ruby code). :ignore: SIG_IGN, as for a trap of "IGNORE"; a
+ * command the program starts inherits it. false: the OS's own action, as
+ * for a trap of "SYSTEM_DEFAULT". A signal something else handles already
+ * (a process started with SIGINT ignored) is left as it is. Answers
+ * whether the signal is caught. */
 static mrb_value
 mrb_s__trap_sigint(mrb_state *mrb, mrb_value self)
 {
-  mrb_bool on;
+  mrb_value mode;
   mrb_value runner = mrb_nil_value();
-  mrb_get_args(mrb, "b|o", &on, &runner);
+  mrb_get_args(mrb, "o|o", &mode, &runner);
   if (mrb_proc_p(runner) && !MRB_PROC_CFUNC_P(mrb_proc_ptr(runner))) {
     mrb_iv_set(mrb, self, MRB_SYM(__sigint_runner), runner);
   }
-  if (on && !sigint_trapped) {
-    struct sigaction current;
-    if (sigaction(SIGINT, NULL, &current) != 0 || current.sa_handler != SIG_DFL) {
-      return mrb_false_value();   /* someone else handles SIGINT */
-    }
-    picorb_scheduler_service_add(mrb, sigint_service, NULL);
-    sigint_pending = 0;
-    install_on_sigint();
-    sigint_trapped = true;
+  bool ours = sigint_trapped || sigint_ignored;
+  if (mrb_symbol_p(mode) && mrb_symbol(mode) == MRB_SYM(ignore)) {
+    if (!ours && !sigint_default_p()) return mrb_false_value();
+    stop_catching_sigint(mrb);
+    signal(SIGINT, SIG_IGN);
+    sigint_ignored = true;
   }
-  else if (!on && sigint_trapped) {
+  else if (mrb_test(mode)) {
+    if (!sigint_trapped) {
+      if (!ours && !sigint_default_p()) return mrb_false_value();
+      picorb_scheduler_service_add(mrb, sigint_service, NULL);
+      sigint_pending = 0;
+      install_on_sigint();
+      sigint_trapped = true;
+    }
+    sigint_ignored = false;
+  }
+  else if (ours) {
+    stop_catching_sigint(mrb);
     signal(SIGINT, SIG_DFL);
-    picorb_scheduler_service_remove(mrb, sigint_service, NULL);
-    sigint_trapped = false;
-    sigint_pending = 0;
+    sigint_ignored = false;
   }
   return mrb_bool_value(sigint_trapped);
 }
@@ -623,9 +652,9 @@ mrb_s__host_terminal(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_s__trap_sigint(mrb_state *mrb, mrb_value self)
 {
-  mrb_bool on;
+  mrb_value mode;
   mrb_value runner;
-  mrb_get_args(mrb, "b|o", &on, &runner);
+  mrb_get_args(mrb, "o|o", &mode, &runner);
   return mrb_false_value();
 }
 

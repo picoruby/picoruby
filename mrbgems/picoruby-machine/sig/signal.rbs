@@ -15,6 +15,8 @@ module Signal
   SIGINT_RUNNER: Proc?
 
   def self.raise: (signal_t signal) -> void
+  def self.__sigint_mode: (handler_t handler) -> (bool | Symbol | nil)
+  def self.__deliver_sigint: () -> void
   def self.__dispatch_pending: () -> void
   def self.__run_sigint: () -> void
   private def self.signum: (signal_t signal) -> Integer
