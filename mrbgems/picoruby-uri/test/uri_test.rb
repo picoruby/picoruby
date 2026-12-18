@@ -257,4 +257,24 @@ class URITest < Picotest::Test
     assert_equal([["", ""]], URI.decode_www_form("\n", separator: ""))
     assert_equal([["x", ""]], URI.decode_www_form("x\n\n", separator: ""))
   end
+
+  # ---- Kernel#URI ----
+
+  def test_kernel_uri_parses_a_string
+    uri = URI("http://example.com/a?b=1")
+    assert_equal(URI::HTTP, uri.class)
+    assert_equal("example.com", uri.host)
+    assert_equal("/a", uri.path)
+    assert_equal("b=1", uri.query)
+  end
+
+  def test_kernel_uri_answers_a_uri_itself
+    uri = URI.parse("https://example.com/")
+    assert_equal(uri.object_id, URI(uri).object_id)
+  end
+
+  def test_kernel_uri_rejects_anything_else
+    assert_raise(ArgumentError) { URI(1) }
+    assert_raise(ArgumentError) { URI(nil) }
+  end
 end

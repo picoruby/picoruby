@@ -47,3 +47,7 @@ module URI
   def self.__decode_form: (String str, bool strict) -> String?
   def self.__hex_value: (Integer b) -> Integer?
 end
+
+module Kernel
+  def URI: (URI::Generic | String uri) -> URI::Generic
+end
