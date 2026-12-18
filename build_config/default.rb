@@ -112,6 +112,8 @@ MRuby::Build.new do |conf|
   # Module#ruby2_keywords and Proc#ruby2_keywords that mark nothing, so
   # that CRuby libraries such as delegate load
   conf.gem core: "picoruby-ruby2_keywords"
+  # The encoding: and capacity: keywords of String.new, until mruby has them
+  conf.gem core: "picoruby-string-new"
   # CRuby's Date (mruby VM only: Rational)
   conf.gem core: "picoruby-date"
   # CRuby's BigDecimal (mruby VM only: Integer of any size, Rational)
