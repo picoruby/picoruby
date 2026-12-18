@@ -22,7 +22,7 @@ module Kernel
       return __require_found(path) if path
       # Loaded under each name the gem is required by (bigdecimal and
       # bigdecimal/util), so that no file is loaded over it by another
-      names = extern(name, true)
+      names = __require_lazy_init(name)
       i = 0
       names_size = names.size
       while i < names_size
@@ -60,6 +60,40 @@ module Kernel
     e = LoadError.new("cannot load such file -- #{name}")
     e.path = name if RUBY_ENGINE == "mruby"
     e
+  end
+
+  # Initializes the lazy built-in gem required as name and answers the
+  # names it is required by (extern). mruby records a gem as initialized
+  # before its init runs, so a gem whose init raised (through a file it
+  # required, say) counts as initialized and is not initialized again in
+  # this process: its names are remembered in $__require_lazy_failed, and a
+  # later require of one raises LoadError rather than record a gem that
+  # never was there. extern hands the names back after the failure without
+  # an init, for that same reason. The record is read again in the rescue:
+  # the init that raised may be a dependency's, inside this gem's own init,
+  # recorded there meanwhile. A file the init required may have required
+  # the gem back, and that require listed it as loaded (mruby had it
+  # recorded): unlisted, a failed gem is not a loaded feature.
+  def __require_lazy_init(name)
+    failed = $__require_lazy_failed
+    if failed && failed.include?(name)
+      e = LoadError.new("cannot load such file -- #{name} (the built-in #{name} failed to initialize earlier in this process and is not initialized again)")
+      e.path = name
+      raise e
+    end
+    begin
+      extern(name, true)
+    rescue Exception => e
+      names = extern(name, true)
+      i = 0
+      names_size = names.size
+      while i < names_size
+        $LOADED_FEATURES.delete(names[i])
+        i += 1
+      end
+      $__require_lazy_failed = ($__require_lazy_failed || []).concat(names)
+      raise e
+    end
   end
 
   def __required?(name)
