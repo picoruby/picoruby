@@ -65,7 +65,7 @@ jobs:
   test-host-full:
 
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
 
     steps:
 
