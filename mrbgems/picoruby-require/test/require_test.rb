@@ -304,7 +304,7 @@ class RequireTest < Picotest::Test
     assert_equal [["lazylib", false], ["lazylib", true]], @externs
   end
 
-  # The real thing where the build has it (picoruby-test.rb, host-full.rb):
+  # The real thing where the build has it (host-full.rb, test:gems:host_full):
   # picoruby-logger is not initialized until required. On another receiver
   # than the test object, whose extern is the stand-in above.
   def test_lazy_built_in_gem_is_initialized_by_require

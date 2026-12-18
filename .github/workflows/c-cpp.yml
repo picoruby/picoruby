@@ -62,6 +62,27 @@ jobs:
     - name: Test PicoRuby
       run: rake test:gems:picoruby
 
+  test-host-full:
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+
+    - name: Checkout recursive
+      uses: actions/checkout@v7
+      with:
+        submodules: recursive
+
+    - name: Setup Ruby
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: ${{ env.RUBY_VERSION }}
+        bundler-cache: true
+
+    - name: Test host-full
+      run: rake test:gems:host_full
+
   test-picoruby-aot:
 
     runs-on: ubuntu-latest

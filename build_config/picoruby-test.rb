@@ -25,18 +25,4 @@ MRuby::Build.new('picoruby-test') do |conf|
   conf.gembox "stdlib"
   conf.gem core: 'picoruby-bin-picoruby'
   conf.gem core: 'picoruby-picotest'
-
-  # As host-full.rb has it: picoruby-logger is initialized on require, and
-  # a file on the load path wins over it (picoruby-require's tests); so are
-  # picoruby-net-http and picoruby-uri, which it depends on, for the test of
-  # a lazy dependency going through require. No gem initialized at boot may
-  # depend on uri then (mruby refuses the build and names the pair); none of
-  # the gems tests/gems/picoruby takes does. picoruby-funicular depends on
-  # it, and on picoruby-wasm, which keeps it out of this build.
-  conf.gem core: 'picoruby-net-http'
-  conf.gem core: 'picoruby-uri'
-  %w[picoruby-logger picoruby-net-http picoruby-uri].each do |g|
-    conf.gems[g].lazy_init = true
-  end
-  conf.cc.defines << "PICORB_REQUIRE_LOAD_PATH_FIRST"
 end
