@@ -154,10 +154,12 @@ class OpenSSLTest < Picotest::Test
     assert_raise(ArgumentError) { OpenSSL::PKCS5.pbkdf2_hmac("password", "salt", 1, -1, "SHA1") }
   end
 
+  # RFC 6070 vectors, 4096 iterations: a loop this long inside a compiled
+  # method leaked memory in picoruby-aot once (NoMemoryError here; #640)
   def test_pbkdf2_with_many_rounds
-    assert_equal "6e88be8bad7eae9d9e10aa061224034fed48d03f", hex(OpenSSL::PKCS5.pbkdf2_hmac("password", "salt", 1000, 20, "SHA1"))
-    assert_equal "632c2812e46d4604102ba7618e9d6d7d2f8128f6266b4a03264d2a0460b7dcb3",
-                 hex(OpenSSL::PKCS5.pbkdf2_hmac("password", "salt", 1000, 32, "SHA256"))
+    assert_equal "4b007901b765489abead49d926f721d065a429c1", hex(OpenSSL::PKCS5.pbkdf2_hmac("password", "salt", 4096, 20, "SHA1"))
+    assert_equal "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a",
+                 hex(OpenSSL::PKCS5.pbkdf2_hmac("password", "salt", 4096, 32, "SHA256"))
   end
 
   def test_secure_compare
