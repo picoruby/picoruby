@@ -1,6 +1,6 @@
 # picoruby-rubygems
 
-RubyGems as CRuby libraries touch it while they load, and a `Gemfile.lock`'s gems on the load path from a RubyGems directory. mruby VM only; part of the host build (`build_config/host-full.rb`).
+RubyGems as CRuby libraries touch it while they load, and a `Gemfile.lock`'s gems on the load path from a RubyGems directory. mruby VM only; part of the host build (`build_config/default.rb`).
 
 Pure-Ruby gems written for CRuby run on PicoRuby's host build when their files are on `$LOAD_PATH` and the `Gem` they read at load time exists. This gem supplies both halves without CRuby: `Gem::Version`, `Gem::Requirement`, `Gem::Specification` and the rest of `Gem` that libraries call, and `Gem.setup`, which reads a `Gemfile.lock`, finds each gem under `GEM_PATH` and prepends its require paths to `$LOAD_PATH`, as `bundler/setup` does. Nothing here installs or resolves gems, and `require` is not hooked.
 
@@ -10,7 +10,7 @@ Pure-Ruby gems written for CRuby run on PicoRuby's host build when their files a
 conf.gem core: "picoruby-rubygems"
 ```
 
-It is in `host-full.rb`. It needs picoruby-require (for `LoadError`), picoruby-regexp and picoruby-env; picoruby-rbconfig, when present, gives `Gem.ruby` the running interpreter's path.
+It is in `default.rb`. It needs picoruby-require (for `LoadError`), picoruby-regexp and picoruby-env; picoruby-rbconfig, when present, gives `Gem.ruby` the running interpreter's path.
 
 ## Usage
 

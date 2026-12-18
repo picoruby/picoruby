@@ -60,8 +60,9 @@ to the microcontroller build.
 ## POSIX host build
 
 On a POSIX host (Linux, macOS), the gem opens the files of the host with the
-unix VFS of SQLite. `build_config/host-full.rb` has the gem, so R2P2 and the
-`picoruby` command of that build can keep a database in a file.
+unix VFS of SQLite. The host build (`build_config/default.rb`) has the gem,
+so R2P2 and the `picoruby` command of that build can keep a database in a
+file.
 
 ```ruby
 require 'sqlite3'

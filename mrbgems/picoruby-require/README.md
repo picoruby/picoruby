@@ -43,7 +43,7 @@ require_relative './helper'
 5. Returns `true` if loaded, `false` if already loaded
 6. Raises `LoadError` if nothing is found
 
-With `PICORB_REQUIRE_LOAD_PATH_FIRST` defined (the host build, `build_config/host-full.rb`), a built-in gem that is not initialized yet is initialized only when the load path has no file of that name: a program's own copy of a library (the logger of a `Gemfile.lock`) is the one loaded. A built-in initialized at boot is taken as before, whatever the load path has. The build config marks the gems to initialize on require with `lazy_init`. mruby initializes the named gem alone, so such a gem takes a dependency that is marked too through its own `require`, as a CRuby library does (picoruby-net-http requires `uri`), and the dependency gets the same choice between the load path and the built-in; a gem initialized at boot cannot depend on one marked (mruby refuses the build). mruby VM only.
+With `PICORB_REQUIRE_LOAD_PATH_FIRST` defined (the host build, `build_config/default.rb`), a built-in gem that is not initialized yet is initialized only when the load path has no file of that name: a program's own copy of a library (the logger of a `Gemfile.lock`) is the one loaded. A built-in initialized at boot is taken as before, whatever the load path has. The build config marks the gems to initialize on require with `lazy_init`. mruby initializes the named gem alone, so such a gem takes a dependency that is marked too through its own `require`, as a CRuby library does (picoruby-net-http requires `uri`), and the dependency gets the same choice between the load path and the built-in; a gem initialized at boot cannot depend on one marked (mruby refuses the build). mruby VM only.
 
 ### load(path)
 

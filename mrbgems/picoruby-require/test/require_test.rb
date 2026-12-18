@@ -253,7 +253,7 @@ class RequireTest < Picotest::Test
     end
   end
 
-  # PICORB_REQUIRE_LOAD_PATH_FIRST (host-full.rb): a file on the load path
+  # PICORB_REQUIRE_LOAD_PATH_FIRST (default.rb): a file on the load path
   # wins over a built-in gem that the build initializes on require, which
   # is asked about but not initialized
   def test_load_path_first_loads_the_file_over_a_lazy_built_in
@@ -304,7 +304,7 @@ class RequireTest < Picotest::Test
     assert_equal [["lazylib", false], ["lazylib", true]], @externs
   end
 
-  # The real thing where the build has it (host-full.rb, test:gems:host_full):
+  # The real thing where the build has it (default.rb, test:gems:host):
   # picoruby-logger is not initialized until required. On another receiver
   # than the test object, whose extern is the stand-in above.
   def test_lazy_built_in_gem_is_initialized_by_require

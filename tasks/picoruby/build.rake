@@ -1,5 +1,5 @@
-# The `mrbc`, `femtoruby` and `default`(picoruby) configs all use the default
-# build name "host", so they share `build/host`. Switching between them (or
+# The `mrbc`, `femtoruby`, `picoruby` and `default` (host) configs all use
+# the default build name "host", so they share `build/host`. Switching between them (or
 # between debug/prod of the same config) leaves stale objects behind and breaks
 # the build. Record the last host build here and auto-clean only when the
 # variant actually changes; repeated identical builds skip the clean and stay
@@ -56,12 +56,29 @@ namespace :femtoruby do
 end
 
 namespace :picoruby do
-  desc "create production build"
+  desc "create production build (build_config/picoruby.rb)"
+  task :prod do
+    build_host("picoruby", debug: false)
+  end
+
+  desc "create debug build (build_config/picoruby.rb)"
+  task :debug do
+    build_host("picoruby", debug: true)
+  end
+
+  desc "clean build files"
+  task :clean do
+    clean_host("picoruby")
+  end
+end
+
+namespace :host do
+  desc "create production build (build_config/default.rb, as `rake` does)"
   task :prod do
     build_host("default", debug: false)
   end
 
-  desc "create debug build"
+  desc "create debug build (build_config/default.rb)"
   task :debug do
     build_host("default", debug: true)
   end

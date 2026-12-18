@@ -19,7 +19,7 @@ namespace :test do
   end
 
   desc "run all tests"
-  task :all => ["gems:steep", "gems:picoruby", "gems:host_full", "gems:femtoruby", "gems:wasm"]
+  task :all => ["gems:steep", "gems:picoruby", "gems:host", "gems:femtoruby", "gems:wasm"]
 
   task :build_femtoruby_test do
     puts "Building test runner with femtoruby-test.rb..."
@@ -59,9 +59,9 @@ namespace :test do
       end
     end
 
-    desc "run test for a gem on the host-full build (build_config/host-full.rb, without picoruby-vfs)"
-    task :host_full, [:specified_gem] do |t, args|
-      unless run_test_for_gems('host_full', specified_gems(args))
+    desc "run test for a gem on the host build (build_config/default.rb, without picoruby-vfs)"
+    task :host, [:specified_gem] do |t, args|
+      unless run_test_for_gems('host', specified_gems(args))
         exit 1
       end
     end
@@ -195,9 +195,9 @@ def run_test_for_gems(vm_type, specified_gem)
   elsif vm_type == 'picoruby32'
     # A cross build of the host (picoruby32-test.rb) lands under its own name
     ENV['PICORB_TEST_TARGET_VM'] = File.expand_path("./build/picoruby32-test/bin/picoruby")
-  elsif vm_type == 'host_full'
-    # host-full.rb renamed to host-full-test (create_temp_build_config)
-    ENV['PICORB_TEST_TARGET_VM'] = File.expand_path("./build/host-full-test/bin/picoruby")
+  elsif vm_type == 'host'
+    # default.rb renamed to host-test (create_temp_build_config)
+    ENV['PICORB_TEST_TARGET_VM'] = File.expand_path("./build/host-test/bin/picoruby")
   else
     # The test configs are named builds (picoruby-test.rb, femtoruby-test.rb)
     # and land under their own names, apart from build/host.
@@ -212,10 +212,10 @@ def run_test_for_gems(vm_type, specified_gem)
   # gem whose mrbgem.rake needs that binary's gem set (picoruby-vfs orders
   # itself after mruby-dir and mruby-io). TEST_TASK cannot serve: it is set
   # in every process of a test run, the gem collection included.
-  # The host-full binary is built without TEST_TASK: under it a gem adds
-  # its test-only dependencies (picoruby-sqlite3 adds picoruby-vfs), and the
-  # binary would no longer be host-full.
-  env_prefix = vm_type == 'host_full' ? "env -u TEST_TASK " : ""
+  # The host binary is built without TEST_TASK: under it a gem adds its
+  # test-only dependencies (picoruby-sqlite3 adds picoruby-vfs), and the
+  # binary would no longer be the host build.
+  env_prefix = vm_type == 'host' ? "env -u TEST_TASK " : ""
   unless ENV['SKIP_BUILD']
     sh "#{env_prefix}PICORB_DEBUG=1 PICORB_TEST_BINARY=1 MRUBY_CONFIG=#{config_path} rake clean"
     sh "#{env_prefix}PICORB_DEBUG=1 PICORB_TEST_BINARY=1 MRUBY_CONFIG=#{config_path} rake all"
@@ -456,15 +456,15 @@ def wasm_build_config_gem_names
   end
 end
 
-# The gems of build_config/host-full.rb, transitive dependencies included.
+# The gems of build_config/default.rb, transitive dependencies included.
 # The config declares the build "host", which the config this rake process
 # loaded may have declared already, so a copy under another name is
-# evaluated. Without TEST_TASK, as the host-full binary is built.
-def host_full_build_config_gem_names
-  @host_full_build_config_gem_names ||= begin
-    config_path = File.expand_path("#{MRUBY_ROOT}/build_config/host-full.rb")
-    target_name = "host-full-test-collection"
-    content = host_full_config_renamed(File.read(config_path), target_name)
+# evaluated. Without TEST_TASK, as the host binary is built.
+def host_build_config_gem_names
+  @host_build_config_gem_names ||= begin
+    config_path = File.expand_path("#{MRUBY_ROOT}/build_config/default.rb")
+    target_name = "host-test-collection"
+    content = host_config_renamed(File.read(config_path), target_name)
     saved_test_task = ENV.delete('TEST_TASK')
     MRuby.targets.delete(target_name)
     begin
@@ -483,10 +483,10 @@ def host_full_build_config_gem_names
   end
 end
 
-# host-full.rb with its build "host" named name instead
-def host_full_config_renamed(content, name)
+# default.rb with its build "host" named name instead
+def host_config_renamed(content, name)
   renamed = content.sub(/^MRuby::Build\.new do \|conf\|$/, "MRuby::Build.new('#{name}') do |conf|")
-  raise "build_config/host-full.rb: no `MRuby::Build.new do |conf|` line to rename" if renamed == content
+  raise "build_config/default.rb: no `MRuby::Build.new do |conf|` line to rename" if renamed == content
   renamed
 end
 
@@ -506,11 +506,11 @@ def gem_supported_for_test_target?(spec, vm_type)
   # dependencies included), so hardware gems (uart, gpio, ...) that never build
   # for WASM are skipped instead of being compiled into one big emcc binary.
   return false if vm_type == 'wasm' && !wasm_build_config_gem_names.include?(spec.name)
-  # host_full tests the gems of build_config/host-full.rb as that config has
-  # them. A gem whose suite runs over picoruby-vfs (picoruby-sqlite3 adds it
-  # under TEST_TASK) is left to test:gems:picoruby: host-full has no vfs.
-  return false if vm_type == 'host_full' && !host_full_build_config_gem_names.include?(spec.name)
-  return false if vm_type == 'host_full' && depends_on_gem?(spec.build, spec, 'picoruby-vfs')
+  # host tests the gems of build_config/default.rb as that config has them.
+  # A gem whose suite runs over picoruby-vfs (picoruby-sqlite3 adds it under
+  # TEST_TASK) is left to test:gems:picoruby: the host build has no vfs.
+  return false if vm_type == 'host' && !host_build_config_gem_names.include?(spec.name)
+  return false if vm_type == 'host' && depends_on_gem?(spec.build, spec, 'picoruby-vfs')
 
   true
 end
@@ -584,8 +584,8 @@ def create_temp_build_config(base_config_name, gems, vm_type = nil)
   # Handle wasm-test specially since it uses a different base config
   if vm_type == 'wasm'
     base_config_name = 'picoruby-wasm-test.rb'
-  elsif vm_type == 'host_full'
-    base_config_name = 'host-full.rb'
+  elsif vm_type == 'host'
+    base_config_name = 'default.rb'
   end
 
   base_config_path = File.expand_path("#{MRUBY_ROOT}/build_config/#{base_config_name}")
@@ -612,11 +612,12 @@ def create_temp_build_config(base_config_name, gems, vm_type = nil)
       injection_text += "  conf.gems.each do |g|\n    next unless #{names.inspect}.include?(g.name)\n    #{aot_flags}\n  end\n"
     end
     config_content.sub!(/^end$/, injection_text + "end")
-  elsif vm_type == 'host_full'
-    # The gems under test are host-full's own (gem_supported_for_test_target?),
-    # so only the runner's gem goes in. A build of its own name, so that the
-    # rake clean of a test run leaves build/host alone.
-    config_content = host_full_config_renamed(config_content, "host-full-test")
+  elsif vm_type == 'host'
+    # The gems under test are the host build's own
+    # (gem_supported_for_test_target?), so only the runner's gem goes in. A
+    # build of its own name, so that the rake clean of a test run leaves
+    # build/host alone.
+    config_content = host_config_renamed(config_content, "host-test")
     config_content.sub!(/^end$/, "  conf.gem core: 'picoruby-picotest'\nend")
   else
     injection_point = /conf\.(femtoruby|picoruby)/

@@ -120,4 +120,5 @@ which counts those dates in the Julian calendar.
 
 The mruby VM only: it depends on picoruby-mruby, mruby-rational (fractions of
 a day), mruby-bigint (their numerators and denominators), picoruby-time and
-picoruby-regexp (parsing). `build_config/host-full.rb` builds it.
+picoruby-regexp (parsing). The host build (`build_config/default.rb`) builds
+it.
