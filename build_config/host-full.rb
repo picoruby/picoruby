@@ -38,15 +38,18 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-shinonome"
   conf.gem core: "picoruby-bin-r2p2"
 
-  # The CRuby-named gems a program may bring its own copy of (the logger
-  # and drb of a Gemfile.lock) are initialized on require (mruby's
-  # spec.lazy_init) instead of at boot, and require looks on the load path
-  # before it asks for them (PICORB_REQUIRE_LOAD_PATH_FIRST, see
-  # picoruby-require), so the program's copy wins. picoruby-time, -json,
-  # -yaml and -base64 stay as they are: gems initialized at boot depend on
-  # them. picoruby-uri and -net-http stay too: net-http depends on uri, and
-  # picoruby-require does not take a lazy dependency through require yet.
-  %w[picoruby-logger picoruby-drb].each do |g|
+  # The CRuby-named gems a program may bring its own copy of (the logger,
+  # drb, uri and net-http of a Gemfile.lock) are initialized on require
+  # (mruby's spec.lazy_init) instead of at boot, and require looks on the
+  # load path before it asks for them (PICORB_REQUIRE_LOAD_PATH_FIRST, see
+  # picoruby-require), so the program's copy wins. net-http depends on uri
+  # and requires it, as a CRuby library does, so the same choice is made
+  # for the dependency; mruby initializes the named gem alone. picoruby-time,
+  # -json, -yaml and -base64 stay as they are: gems initialized at boot
+  # depend on them. uri is named here: a gem that comes in as a dependency
+  # only is not in conf.gems yet.
+  conf.gem core: "picoruby-uri"
+  %w[picoruby-logger picoruby-drb picoruby-uri picoruby-net-http].each do |g|
     conf.gems[g].lazy_init = true
   end
   conf.cc.defines << "PICORB_REQUIRE_LOAD_PATH_FIRST"
