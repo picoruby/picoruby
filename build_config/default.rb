@@ -109,6 +109,8 @@ MRuby::Build.new do |conf|
   # microcontroller build leaves out. Not lazy: \X needs it before any
   # require.
   conf.gem core: "picoruby-regexp-ext"
+  # String#grapheme_clusters over the tables of picoruby-regexp-ext
+  conf.gem core: "picoruby-string-grapheme"
   # Module#ruby2_keywords and Proc#ruby2_keywords that mark nothing, so
   # that CRuby libraries such as delegate load
   conf.gem core: "picoruby-ruby2_keywords"
