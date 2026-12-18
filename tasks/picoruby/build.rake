@@ -17,9 +17,10 @@ def build_host(name, config, debug:)
     puts "==> host build changed (#{prev || 'no record'} -> #{id}); cleaning build/host first"
     sh "MRUBY_CONFIG=#{config} rake clean"
   end
-  env = "MRUBY_CONFIG=#{config}"
-  env = "PICORB_DEBUG=1 #{env}" if debug
-  sh "#{env} rake"
+  # The child builds the mode the marker records: PICORB_DEBUG of the
+  # caller's environment, of any value, would make a prod build a debug one
+  # (lib/picoruby/build.rb reads it), so a prod child runs without it.
+  sh({ "MRUBY_CONFIG" => config, "PICORB_DEBUG" => (debug ? "1" : nil) }, "rake")
   mkdir_p File.dirname(HOST_BUILD_MARKER)
   File.write(HOST_BUILD_MARKER, id)
 end
