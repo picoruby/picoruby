@@ -1,8 +1,30 @@
 class GemTest < Picotest::Test
+  # Gem.paths also takes Bundler's path: from the .bundle/config next to
+  # the Gemfile.lock found from the working directory, BUNDLE_PATH or the
+  # user's config. CI writes one into the checkout's .bundle/config, so
+  # each test points them all at nothing, and teardown puts them back.
+  BUNDLE_KEYS = ["BUNDLE_GEMFILE", "BUNDLE_APP_CONFIG", "BUNDLE_USER_CONFIG", "BUNDLE_PATH"]
+
+  def setup
+    @bundle_env = {}
+    BUNDLE_KEYS.each { |k| @bundle_env[k] = ENV[k] }
+    ENV["BUNDLE_GEMFILE"] = "/nonexistent/picoruby-rubygems-test/Gemfile"
+    ENV["BUNDLE_USER_CONFIG"] = "/nonexistent/picoruby-rubygems-test/config"
+    ENV.delete("BUNDLE_APP_CONFIG")
+    ENV.delete("BUNDLE_PATH")
+    Gem.clear_paths
+  end
+
   def teardown
     ENV.delete("GEM_PATH")
     ENV.delete("GEM_HOME")
-    ENV.delete("BUNDLE_PATH")
+    BUNDLE_KEYS.each do |k|
+      if @bundle_env[k]
+        ENV[k] = @bundle_env[k]
+      else
+        ENV.delete(k)
+      end
+    end
     Gem.clear_paths
   end
 
