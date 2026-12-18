@@ -105,6 +105,10 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-digest"
   # CRuby's StringScanner over picoruby-regexp
   conf.gem core: "picoruby-strscan"
+  # \X (grapheme clusters) for picoruby-regexp: the Unicode tables a
+  # microcontroller build leaves out. Not lazy: \X needs it before any
+  # require.
+  conf.gem core: "picoruby-regexp-ext"
   # CRuby's Date (mruby VM only: Rational)
   conf.gem core: "picoruby-date"
   # CRuby's BigDecimal (mruby VM only: Integer of any size, Rational)
