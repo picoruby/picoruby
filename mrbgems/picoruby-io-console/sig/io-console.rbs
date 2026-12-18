@@ -11,7 +11,7 @@ class IO
   def self.wait_terminal: (?timeout: Integer|Float) -> String
   def self.clear_screen: () -> nil
   def getch: () -> String
-  def raw: () { (IO io) -> untyped } -> untyped
+  def raw: (?untyped opts) { (IO io) -> untyped } -> untyped
   def raw!: () -> self
   def cooked: () { (IO io) -> untyped } -> untyped
   def cooked!: () -> self

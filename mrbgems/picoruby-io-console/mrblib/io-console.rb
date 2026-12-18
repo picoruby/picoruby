@@ -18,20 +18,25 @@ class IO
     end
   end
 
-  def raw(&block)
+  # opts takes CRuby's keywords (min:, time:, intr:) and ignores them.
+  # The terminal comes back even when the block raises, and the
+  # exception goes on to the caller.
+  def raw(opts = nil, &block)
     raw!
-    res = block.call(self)
-  ensure
-    _restore_termios
-    return res
+    begin
+      block.call(self)
+    ensure
+      _restore_termios
+    end
   end
 
   def cooked(&block)
     cooked!
-    res = block.call(self)
-  ensure
-    _restore_termios
-    return res
+    begin
+      block.call(self)
+    ensure
+      _restore_termios
+    end
   end
 
   def getch
