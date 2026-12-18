@@ -347,4 +347,51 @@ class RequireTest < Picotest::Test
     assert_true $LOADED_FEATURES.include?("net/http")
     assert_false $LOADED_FEATURES.include?("uri")
   end
+
+  # A lazy built-in gem whose init raised counts as initialized for mruby and
+  # is never initialized again in that process, so a retried require of it
+  # cannot report success: it raises LoadError. Here the init raises through
+  # the file net-http requires for uri. In a process of its own (run_script,
+  # the test binary with -e): the test above takes this process's one
+  # initialization of net-http. No single quotes in the script: -e '...'.
+  def test_lazy_built_in_gem_whose_init_raised_fails_again
+    return unless RUBY_ENGINE == "mruby" && $__require_load_path_first
+    return unless Object.new.instance_eval { extern("net/http") } == :lazy
+    return if Object.const_defined?(:VFS)
+    script = %q(d = "/tmp/picoruby_require_test_raise_" + Time.now.to_i.to_s; Dir.mkdir(d); f = File.open(d + "/uri.rb", "w"); f.write("raise %(boom)\n"); f.close; $LOAD_PATH << d; begin; require "net/http"; puts "first: no raise"; rescue Exception => e; puts "first: " + e.class.to_s; end; File.unlink(d + "/uri.rb"); Dir.rmdir(d); begin; r = require "net/http"; puts "second: " + r.inspect + " Net=" + Object.const_defined?(:Net).to_s; rescue LoadError => e; puts "second: LoadError " + e.path.to_s; end; puts "loaded: " + $LOADED_FEATURES.include?("net/http").to_s)
+    lines = run_script(script).split("\n")
+    assert_equal "first: RuntimeError", lines[0]
+    assert_equal "second: LoadError net/http", lines[1]
+    assert_equal "loaded: false", lines[2]
+  end
+
+  # The init that raised may be a dependency's, inside the gem's own init:
+  # here the built-in uri's, since URI is a class already when net-http
+  # requires it. Both are remembered: a later require of either raises.
+  def test_failed_lazy_init_inside_a_lazy_init_is_remembered_too
+    return unless RUBY_ENGINE == "mruby" && $__require_load_path_first
+    return unless Object.new.instance_eval { extern("net/http") } == :lazy
+    return if Object.const_defined?(:VFS)
+    script = %q(class URI; end; begin; require "net/http"; puts "first: no raise"; rescue Exception => e; puts "first: " + e.class.to_s; end; begin; r = require "uri"; puts "uri: " + r.inspect; rescue LoadError => e; puts "uri: LoadError"; end; begin; r = require "net/http"; puts "http: " + r.inspect; rescue LoadError => e; puts "http: LoadError"; end; puts "loaded: " + ($LOADED_FEATURES.include?("uri") || $LOADED_FEATURES.include?("net/http")).to_s)
+    lines = run_script(script).split("\n")
+    assert_equal "first: TypeError", lines[0]
+    assert_equal "uri: LoadError", lines[1]
+    assert_equal "http: LoadError", lines[2]
+    assert_equal "loaded: false", lines[3]
+  end
+
+  # A file the init requires may require the gem back (circular): mruby
+  # finds the gem recorded and that require lists it as loaded. When the
+  # init then raises, the gem is unlisted along with being remembered, so
+  # that the retry raises rather than answer false for a gem already loaded.
+  def test_lazy_built_in_gem_required_back_from_its_failed_init_is_not_loaded
+    return unless RUBY_ENGINE == "mruby" && $__require_load_path_first
+    return unless Object.new.instance_eval { extern("net/http") } == :lazy
+    return if Object.const_defined?(:VFS)
+    script = %q(d = "/tmp/picoruby_require_test_circular_" + Time.now.to_i.to_s; Dir.mkdir(d); f = File.open(d + "/uri.rb", "w"); f.write("require %(net/http)\nraise %(boom)\n"); f.close; $LOAD_PATH << d; begin; require "net/http"; puts "first: no raise"; rescue Exception => e; puts "first: " + e.class.to_s; end; File.unlink(d + "/uri.rb"); Dir.rmdir(d); begin; r = require "net/http"; puts "second: " + r.inspect; rescue LoadError => e; puts "second: LoadError"; end; puts "loaded: " + $LOADED_FEATURES.include?("net/http").to_s)
+    lines = run_script(script).split("\n")
+    assert_equal "first: RuntimeError", lines[0]
+    assert_equal "second: LoadError", lines[1]
+    assert_equal "loaded: false", lines[2]
+  end
 end
