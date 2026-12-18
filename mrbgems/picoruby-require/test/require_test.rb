@@ -338,6 +338,7 @@ class RequireTest < Picotest::Test
     ensure
       File.unlink(uri_rb)
       Dir.rmdir(dir)
+      $LOAD_PATH.delete(dir)
     end
     assert_equal true, URI.const_defined?(:FROM_FILE)
     assert_equal false, URI.respond_to?(:parse)
