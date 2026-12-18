@@ -13,7 +13,8 @@
  * engine does on (a*)*b.
  * Backreferences (\1, \k<name>) are the exception: no automaton can
  * match them, so a pattern that has one runs on a backtracker over the
- * same program instead (see "the backtracker" below). Only those
+ * same program instead (see "the backtracker" below). So does one with
+ * \X, whose cluster can take any number of characters. Only those
  * patterns give up the guarantees; the backtracker keeps an explicit,
  * growable stack and stops at RX_BT_MAX_STEPS with an error.
  *
@@ -83,6 +84,16 @@ void *regex_malloc(size_t n);
 void *regex_realloc(void *p, size_t n);
 void regex_free(void *p);
 
+/* \X asks this function for the end of a grapheme cluster; NULL until
+ * a host sets it (regex_set_grapheme_end), and then \X is an error */
+static regex_grapheme_end_fn grapheme_end_fn = NULL;
+
+void
+regex_set_grapheme_end(regex_grapheme_end_fn fn)
+{
+  grapheme_end_fn = fn;
+}
+
 /* ---- limits ----
  * Ceilings on what one pattern may compile to. The work buffers start
  * at RX_INIT items and double on demand up to these; nothing is
@@ -149,7 +160,7 @@ enum {
   H_LOOK_DEPTH, /* deepest lookaround nesting */
   H_ANCHORED,   /* 1 when every match starts with \A or \G */
   H_NAMES_OFF,  /* word offset of the group name table, 0 without names */
-  H_BACKTRACK,  /* 1 when the program has a backreference */
+  H_BACKTRACK,  /* 1 when the program has a backreference or \X */
   H_WORDS       /* header size */
 };
 
@@ -168,7 +179,8 @@ enum {
   OP_LMATCH,    /* the end of a lookaround body */
   OP_MATCH,
   OP_DEEP,      /* a recursive \g<n> past RX_MAX_CALL_DEPTH */
-  OP_BREF       /* x = group, y = flags: the text group x matched */
+  OP_BREF,      /* x = group, y = flags: the text group x matched */
+  OP_GCLUSTER   /* \X: one extended grapheme cluster (backtracker only) */
 };
 
 /* scratch[0]: why the last regex_exec found no match */
@@ -244,8 +256,9 @@ enum {
                for group 0) once resolve_calls() ran, -1 before; for
                \g<name> until then, y = the name's byte offset in the
                pattern and b its length, 0 for a number */
-  N_BREF    /* \1, \k<name>: x = group number once resolve_brefs()
+  N_BREF,   /* \1, \k<name>: x = group number once resolve_brefs()
                ran; a = flags; b and y name the group as for N_CALL */
+  N_GCLUSTER /* \X */
 };
 
 /* the x of N_BOL / N_EOL and OP_BOL / OP_EOL: where each anchor holds */
@@ -841,6 +854,7 @@ max_len(const rx_parser *p, int n, bool *unbounded)
     case N_CAT: v = max_len(p, n, unbounded); break;   /* the last alternative */
     case N_CALL: *unbounded = true; v = 0; break;   /* may recurse */
     case N_BREF: *unbounded = true; v = 0; break;
+    case N_GCLUSTER: *unbounded = true; v = 0; break;
     case N_REP:
       if (nd->y < 0) { *unbounded = true; v = 0; }
       else {
@@ -1273,6 +1287,10 @@ parse_atom(rx_parser *p, int depth)
       return node_new(p, N_CHAR, 0, 0, (int32_t)lit, p->flags);
     case 'k':
       return parse_backref(p, 0);
+    case 'X':
+      /* the cluster rules live with the host, which may not have them */
+      if (!grapheme_end_fn) { perr(p, "unsupported escape"); return 0; }
+      return node_new(p, N_GCLUSTER, 0, 0, 0, p->flags);
     default:
       if (literal_escape(e, &lit)) return node_new(p, N_CHAR, 0, 0, (int32_t)lit, p->flags);
       if (e >= '1' && e <= '9') return parse_backref(p, (int)(e - '0'));
@@ -1621,6 +1639,7 @@ gen_node(rx_gen *g, const rx_parser *p, int n)
     case N_WORDB: emit(g, OP_WORDB, 0, 0); break;
     case N_NWORDB: emit(g, OP_NWORDB, 0, 0); break;
     case N_BREF:  emit(g, OP_BREF, (uint32_t)nd->x, (uint32_t)nd->a); break;
+    case N_GCLUSTER: emit(g, OP_GCLUSTER, 0, 0); break;
     case N_GROUP:
       /* A copy of the group inside itself (a recursive \g<n>) ends
        * before the enclosing one, whose span CRuby reports: the copy
@@ -1777,7 +1796,7 @@ regex_compile_words(const uint8_t *src, size_t len, int flags,
     prog[H_BACKTRACK] = 0;
     /* a pattern with a backreference runs on the backtracker */
     for (int i = 0; i < p.nnodes; i++) {
-      if (p.nodes[i].t == N_BREF) { prog[H_BACKTRACK] = 1; break; }
+      if (p.nodes[i].t == N_BREF || p.nodes[i].t == N_GCLUSTER) { prog[H_BACKTRACK] = 1; break; }
     }
     memcpy(prog + H_WORDS, g.code, 3 * (size_t)g.ninst * sizeof(uint32_t));
     /* a pattern without a class never allocated p.cls */
@@ -2358,6 +2377,13 @@ bt_match(rx_bt *bt, int depth, uint32_t pc, size_t pos, size_t end_at)
       size_t n;
       ok = bt_bref(bt, i[1], i[2], pos, &n);
       if (ok) { pos += n; pc++; continue; }
+      break;
+    }
+    case OP_GCLUSTER: {
+      /* a host answer outside (pos, len] would stall or overrun */
+      size_t e = pos < sh->len ? grapheme_end_fn(sh->s, sh->len, pos, sh->bytes) : pos;
+      ok = pos < e && e <= sh->len;
+      if (ok) { pos = e; pc++; continue; }
       break;
     }
     case OP_SPLIT:

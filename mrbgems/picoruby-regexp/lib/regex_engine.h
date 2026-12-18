@@ -65,7 +65,7 @@ size_t regex_scratch_words(const uint32_t *prog);
  * matter, and its first word then holds what regex_exec_error reports.
  * The Pike VM allocates nothing. It recurses only to test a
  * lookaround, one level per nesting depth, at most 4 deep. A pattern with a
- * backreference runs on a backtracker instead: that one takes its
+ * backreference or \X runs on a backtracker instead: that one takes its
  * stack from regex_realloc (freed before it returns) and nests a C
  * call per lookaround level. bytes steps s one byte at a time, whatever
  * prog was compiled with; otherwise s is read as UTF-8. */
@@ -85,5 +85,18 @@ bool regex_exec_at(const uint32_t *prog, const uint8_t *s, size_t len,
  * backtracking search that passed its step or stack limit or ran out
  * of memory. NULL when the search simply did not match. */
 const char *regex_exec_error(const uint32_t *prog, const uint32_t *scratch);
+
+/* The end of the extended grapheme cluster (UAX #29) that starts at
+ * byte offset pos of s, pos < len. bytes says how the subject is read,
+ * as for regex_exec. The engine has no Unicode tables of its own: \X
+ * calls the function that regex_set_grapheme_end set. */
+typedef size_t (*regex_grapheme_end_fn)(const uint8_t *s, size_t len,
+                                        size_t pos, bool bytes);
+
+/* Sets the function that \X uses. Until it is set, \X does not
+ * compile ("unsupported escape"). A pattern with \X runs on the
+ * backtracker, as one with a backreference does. Set it before any
+ * pattern compiles, at startup. */
+void regex_set_grapheme_end(regex_grapheme_end_fn fn);
 
 #endif /* REGEX_ENGINE_H */
