@@ -1,7 +1,8 @@
 # picoruby-bigdecimal
 
 `BigDecimal` and `Kernel#BigDecimal`, as CRuby's bigdecimal 4.1, written in
-Ruby over Integer, for the mruby VM. `build_config/host-full.rb` builds it.
+Ruby over Integer, for the mruby VM. The host build (`build_config/default.rb`)
+builds it.
 
 ```ruby
 conf.gem core: "picoruby-bigdecimal"

@@ -52,6 +52,6 @@ On the mruby VM a scanner over a long String stays linear. On mruby/c a
 match copies the whole String into its MatchData, so each successful
 match there costs the length of the String.
 
-`build_config/host-full.rb` builds it. Another build names it with
-`conf.gem core: "picoruby-strscan"`; it needs picoruby-regexp, so not
+The host build (`build_config/default.rb`) builds it. Another build names it
+with `conf.gem core: "picoruby-strscan"`; it needs picoruby-regexp, so not
 picoruby-wasm, whose `Regexp` is over the JavaScript one.

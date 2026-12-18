@@ -14,7 +14,7 @@ module Kernel
     if result == :lazy
       # A built-in gem the build initializes on require (mruby's
       # spec.lazy_init), not initialized yet. With
-      # PICORB_REQUIRE_LOAD_PATH_FIRST (the host build, host-full.rb) a file
+      # PICORB_REQUIRE_LOAD_PATH_FIRST (the host build, default.rb) a file
       # on the load path wins over it, so that a program's own copy of a
       # library is the one loaded; a built-in initialized at boot is taken
       # as before, whatever the load path has.

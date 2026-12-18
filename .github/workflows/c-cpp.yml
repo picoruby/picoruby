@@ -62,7 +62,7 @@ jobs:
     - name: Test PicoRuby
       run: rake test:gems:picoruby
 
-  test-host-full:
+  test-host:
 
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -80,8 +80,8 @@ jobs:
         ruby-version: ${{ env.RUBY_VERSION }}
         bundler-cache: true
 
-    - name: Test host-full
-      run: rake test:gems:host_full
+    - name: Test host
+      run: rake test:gems:host
 
   test-picoruby-aot:
 

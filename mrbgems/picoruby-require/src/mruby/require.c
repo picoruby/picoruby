@@ -132,7 +132,7 @@ mrb_picoruby_require_gem_init(mrb_state* mrb)
     mrb_ary_push(mrb, loaded_features, mrb_str_new_cstr(mrb, prebuilt_gems[i]));
   }
 #ifdef PICORB_REQUIRE_LOAD_PATH_FIRST
-  /* The build config's switch (host-full.rb): for a built-in gem that is
+  /* The build config's switch (default.rb): for a built-in gem that is
      not initialized yet, require looks on the load path first, so a file
      there wins over it. See require.rb. */
   mrb_gv_set(mrb, mrb_intern_lit(mrb, "$__require_load_path_first"), mrb_true_value());
