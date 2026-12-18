@@ -27,4 +27,21 @@ class IOConsoleTest < Picotest::Test
   def test_cooked_passes_an_exception
     assert_raise(RuntimeError) { STDIN.cooked { raise "in cooked" } }
   end
+
+  # winsize is POSIX only (mruby VM). A file is no terminal: CRuby raises
+  # Errno::ENOTTY, a SystemCallError, which Reline rescues. assert_raise
+  # takes the exact class.
+  def test_winsize_off_a_terminal
+    return unless STDIN.respond_to?(:winsize)
+    path = "#{ENV['TMPDIR'] || '/tmp'}/picoruby_io_console_test_#{rand(1_000_000)}.txt"
+    File.open(path, "w") { |f| f.write("x") }
+    begin
+      File.open(path) do |f|
+        assert_raise(Errno::ENOTTY) { f.winsize }
+        assert_raise(Errno::ENOTTY) { f.winsize = [24, 80] }
+      end
+    ensure
+      File.unlink(path)
+    end
+  end
 end

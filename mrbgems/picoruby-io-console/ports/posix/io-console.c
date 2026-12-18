@@ -3,6 +3,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdio.h>
+#include <errno.h>
+#include <sys/ioctl.h>
 
 static struct termios save_settings;
 static int save_flags;
@@ -88,4 +90,26 @@ io__restore_termios(void)
 {
   fcntl(fileno(stdin), F_SETFL, save_flags);
   tcsetattr(fileno(stdin), TCSANOW, &save_settings);
+}
+
+int
+io_winsize_get(int fd, int *rows, int *cols)
+{
+  struct winsize ws;
+  if (ioctl(fd, TIOCGWINSZ, &ws) < 0) return errno;
+  *rows = ws.ws_row;
+  *cols = ws.ws_col;
+  return 0;
+}
+
+int
+io_winsize_set(int fd, int rows, int cols)
+{
+  struct winsize ws;
+  /* keep the pixel size the terminal reports */
+  if (ioctl(fd, TIOCGWINSZ, &ws) < 0) return errno;
+  ws.ws_row = (unsigned short)rows;
+  ws.ws_col = (unsigned short)cols;
+  if (ioctl(fd, TIOCSWINSZ, &ws) < 0) return errno;
+  return 0;
 }
