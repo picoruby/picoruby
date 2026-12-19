@@ -86,11 +86,18 @@ MRuby::Build.new do |conf|
     mruby-proc-binding
     mruby-io-ftype
     mruby-io-copy-stream
+    mruby-stringio
     mruby-objectspace-weakmap
     mruby-objectspace-finalizer
     mruby-task-thread
     mruby-task-monitor
   ].each { |g| conf.gem gemdir: "#{mruby_gems}/#{g}" }
+  # File.stat, File.lstat, IO#stat and File::Stat, mruby's own (FileUtils
+  # needs them). It declares mruby-time for Time.at, which picoruby-time's
+  # Time answers; PicoRuby has no mruby-time, so that dependency is dropped.
+  conf.gem gemdir: "#{mruby_gems}/mruby-io-stat" do |spec|
+    spec.dependencies.delete_if { |d| d[:gem] == "mruby-time" }
+  end
   # Databases in the files of the host, with the unix VFS of SQLite. There is
   # no picoruby-vfs: it would take over File and Dir.
   conf.gem core: "picoruby-sqlite3"
