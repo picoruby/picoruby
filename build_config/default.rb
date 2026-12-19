@@ -119,6 +119,8 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-ruby2_keywords"
   # The encoding: and capacity: keywords of String.new, until mruby has them
   conf.gem core: "picoruby-string-new"
+  # Array#pop with a count, until mruby has it
+  conf.gem core: "picoruby-array-pop"
   # IO#external_encoding, IO#internal_encoding and IO#set_encoding, until
   # mruby-io has them
   conf.gem core: "picoruby-io-encoding"

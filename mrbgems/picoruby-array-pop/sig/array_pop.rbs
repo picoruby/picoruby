@@ -1,0 +1,3 @@
+class Array[unchecked out Elem]
+  private def __pop_without_count: () -> Elem?
+end
