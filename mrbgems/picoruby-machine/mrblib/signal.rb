@@ -144,7 +144,7 @@ module Signal
               nil
             end
           when String, Symbol
-            LIST[signal.to_s]
+            LIST[__signame(signal)]
           end
     if num.nil?
       # Kernel's: a bare raise here is Signal.raise, which calls signum
@@ -163,13 +163,21 @@ module Signal
     unless host == LIST
       case signal
       when String, Symbol
-        name = signal.to_s
+        name = __signame(signal)
         return name if LIST[name].nil? && host[name]
       when Integer
         return signal if !LIST.values.include?(signal) && host.values.include?(signal)
       end
     end
     signum(signal)
+  end
+
+  # The name of signal without "SIG": CRuby takes trap("SIGINT") and
+  # trap(:SIGINT) as trap("INT"), and Signal.list has the bare names
+  def self.__signame(signal)
+    name = signal.to_s
+    return name unless name.start_with?("SIG")
+    name[3, name.length - 3] || name
   end
 
 end

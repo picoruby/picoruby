@@ -21,6 +21,7 @@ module Signal
   def self.__run_sigint: () -> void
   private def self.signum: (signal_t signal) -> Integer
   def self.__trap_key: (signal_t signal) -> (Integer | String)
+  def self.__signame: (String | Symbol signal) -> String
 end
 
 module Kernel
