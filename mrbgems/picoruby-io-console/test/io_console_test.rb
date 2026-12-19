@@ -30,9 +30,13 @@ class IOConsoleTest < Picotest::Test
 
   # winsize is POSIX only (mruby VM). A file is no terminal: CRuby raises
   # Errno::ENOTTY, a SystemCallError, which Reline rescues. assert_raise
-  # takes the exact class.
+  # takes the exact class. A build without mruby-errno (wasm) has no Errno,
+  # and the File of picoruby-vfs (the picoruby binary) opens no file until
+  # a volume is mounted.
   def test_winsize_off_a_terminal
     return unless STDIN.respond_to?(:winsize)
+    return unless Object.const_defined?(:Errno)
+    return if Object.const_defined?(:VFS)
     path = "#{ENV['TMPDIR'] || '/tmp'}/picoruby_io_console_test_#{rand(1_000_000)}.txt"
     File.open(path, "w") { |f| f.write("x") }
     begin
