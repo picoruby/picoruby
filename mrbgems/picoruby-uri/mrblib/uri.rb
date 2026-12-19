@@ -407,3 +407,17 @@ module URI
     end
   end
 end
+
+module Kernel
+  # URI(uri): the URI a String parses to (URI.parse); a URI itself is
+  # answered as it is. CRuby's, raising ArgumentError for anything else.
+  def URI(uri)
+    if uri.is_a?(URI::Generic)
+      uri
+    elsif uri.is_a?(String)
+      URI.parse(uri)
+    else
+      raise ArgumentError, "bad argument (expected URI object or URI string)"
+    end
+  end
+end

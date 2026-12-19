@@ -11,6 +11,7 @@ Extracted from picoruby-net-http (which now depends on this gem).
 require 'uri'
 
 uri = URI.parse("https://example.com:8443/search?q=ruby#top")
+URI("https://example.com/")   # URI.parse of a String; a URI is answered as it is
 uri.scheme      # => "https"
 uri.host        # => "example.com"
 uri.port        # => 8443
@@ -44,6 +45,9 @@ URI.decode_www_form("page=2&q=hello+world")
   - `URI::Generic` for a relative reference. The parts that are not
     there are `nil`, and the path is `""` then.
 - `URI::URIClass` is the old name of `URI::HTTP`.
+- `Kernel#URI` is CRuby's: `URI.parse` of a String, a `URI::Generic` as it is,
+  and `ArgumentError` for anything else. A String only: mruby does no implicit
+  conversion (`to_str`), so CRuby's `String.try_convert` has no counterpart here.
 - The path of an `http` or `https` URI with no path is `"/"`. CRuby gives
   `""`.
 - `encode_www_form_component` follows CRuby: bytes outside `[A-Za-z0-9*-._]`
