@@ -21,6 +21,8 @@ MRuby::Build.new do |conf|
   conf.cc.defines << "MRB_ARY_LENGTH_MAX=0"
   # the uri gem's RFC 3986 patterns have 21 named groups; the default is 16
   conf.cc.defines << "REGEX_MAX_GROUPS=64"
+  # Module#refine and using: IRB refines Binding for its completion
+  conf.cc.defines << "MRB_USE_REFINEMENTS"
 
   # the libc allocator instead of estalloc: estalloc's heap is a fixed block
   # of 6,400 KB unless PICORUBY_HEAP_SIZE says otherwise, and a large library
@@ -76,6 +78,7 @@ MRuby::Build.new do |conf|
     mruby-coerce
     mruby-encoding-transcode
     mruby-errno
+    mruby-exception-ext
     mruby-exit
     mruby-warning
     mruby-random
