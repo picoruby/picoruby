@@ -87,6 +87,12 @@ class GemTest < Picotest::Test
     assert_equal "0.1.0", Gem::VERSION
   end
 
+  # No gem is left to activate after Gem.setup, as CRuby answers for a
+  # path that no installed gem has
+  def test_try_activate
+    assert_false Gem.try_activate("irb/lc/ja_JP.UTF-8/error.rb")
+  end
+
   def test_paths_from_env
     ENV["GEM_PATH"] = "/g/one:/g/two"
     ENV["GEM_HOME"] = "/g/home"

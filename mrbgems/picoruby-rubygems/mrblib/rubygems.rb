@@ -190,6 +190,14 @@ module Gem
       @loaded_specs ||= {}
     end
 
+    # RubyGems activates an installed gem that has path. This gem activates
+    # nothing after Gem.setup, which puts every gem of the lock on $LOAD_PATH
+    # at once, so no gem is left to activate. IRB calls it when it looks for
+    # a file of its own locale (irb/locale.rb).
+    def try_activate(path)
+      false
+    end
+
     # The interpreter a program this one starts should run: the running
     # binary where picoruby-rbconfig knows it, else the command name
     def ruby

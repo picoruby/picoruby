@@ -49,6 +49,7 @@ module Gem
   self.@paths: PathSupport?
 
   def self.loaded_specs: () -> Hash[String, Specification]
+  def self.try_activate: (String path) -> false
   def self.ruby: () -> String
   def self.ruby_version: () -> Version
   def self.win_platform?: () -> bool
