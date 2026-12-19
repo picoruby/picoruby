@@ -114,6 +114,10 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-regexp-ext"
   # String#grapheme_clusters over the tables of picoruby-regexp-ext
   conf.gem core: "picoruby-string-grapheme"
+  # The Prism Ruby API (Prism.parse, Prism.lex) over the Prism that
+  # mruby-compiler compiles, with its serialization API kept in
+  conf.cc.defines << "MRC_PRISM_SERIALIZATION"
+  conf.gem core: "picoruby-prism"
   # Module#ruby2_keywords and Proc#ruby2_keywords that mark nothing, so
   # that CRuby libraries such as delegate load
   conf.gem core: "picoruby-ruby2_keywords"
