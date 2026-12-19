@@ -145,4 +145,6 @@ MRuby::Build.new do |conf|
   # RubyGems as libraries touch it (Gem::Version and the rest), and a
   # Gemfile.lock's gems on the load path from GEM_PATH
   conf.gem core: "picoruby-rubygems"
+  # picoirb: IRB of CRuby, with the gems that `rake picoirb:gems` installs
+  conf.gem core: "picoruby-bin-picoirb"
 end

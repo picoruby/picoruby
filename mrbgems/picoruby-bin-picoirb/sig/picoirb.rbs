@@ -1,0 +1,9 @@
+module PicoIRB
+  # defined by picoirb.c
+  EXECUTABLE: String
+  LOCKFILE: String
+
+  def self.gem_path: () -> Array[String]
+  def self.abort_with: (Array[String] lines) -> bot
+  def self.setup: () -> void
+end
