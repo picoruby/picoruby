@@ -97,6 +97,14 @@ module Gem
         Gem.loaded_specs.values
       end
 
+      # The loaded specs, one per name, so each is the latest of its name.
+      # RubyGems answers the installed ones; IRB takes their require paths
+      # for the completion of require.
+      def latest_specs(prerelease = false)
+        specs = to_a
+        prerelease ? specs : specs.reject { |s| s.version.prerelease? }
+      end
+
       def each(&block)
         # the loaded specs, as RubyGems enumerates them
         to_a.each(&block)
