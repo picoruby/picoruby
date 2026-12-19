@@ -14,7 +14,7 @@ IRB calls these methods to find the end of an input and to color it.
 
 ## Usage
 
-Add the gem and the define to the build config:
+Add the define and the gem to the build config of an mruby VM build:
 
 ```ruby
 conf.cc.defines << "MRC_PRISM_SERIALIZATION"
@@ -49,7 +49,13 @@ CRuby uses the same design when it runs Prism through FFI.
 mruby-compiler usually leaves out the serialization API of Prism.
 `MRC_PRISM_SERIALIZATION` keeps the serialization API in.
 The define still leaves out the JSON and the pretty print parts.
-Without the define, the C part of this gem does not compile.
+Without the define, the C part of this gem does not link.
+
+The gem also adds the define to the build.
+mruby-compiler reads the define when its own `mrbgem.rake` runs.
+So the define of the gem reaches mruby-compiler only when the build config names this gem first.
+The test configs of `rake test:gems` do this.
+Any other build config must have the define line.
 
 ## Limits
 
