@@ -121,9 +121,6 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-string-new"
   # Array#pop with a count, until mruby has it
   conf.gem core: "picoruby-array-pop"
-  # IO#external_encoding, IO#internal_encoding and IO#set_encoding, until
-  # mruby-io has them
-  conf.gem core: "picoruby-io-encoding"
   # Encoding#name on the constants of Encoding, and Encoding::EUC_JP as a
   # name only, which CRuby libraries such as IRB use
   conf.gem core: "picoruby-encoding-ext"
