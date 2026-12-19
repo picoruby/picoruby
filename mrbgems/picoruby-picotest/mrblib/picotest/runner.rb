@@ -141,7 +141,12 @@ module Picotest
           cmd = "#{@ruby_path} #{tmpfile}"
           puts "Running: #{cmd}"
           IO.popen(cmd, err: error.fileno) do |io|
-            outputs = io.read&.split("----\n") || []
+            # The output is UTF-8 whatever the locale says (LC_ALL=C would
+            # read it as US-ASCII), and a byte that is not UTF-8 in it (binary
+            # data in a failure message) is replaced: split and JSON.parse
+            # take valid UTF-8 only, and raising here would lose the whole
+            # file's results as a crash in loading
+            outputs = io.read&.force_encoding("UTF-8")&.scrub&.split("----\n") || []
             print Picotest::RESET
             puts outputs[0]
             print Picotest::RESET
