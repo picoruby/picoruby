@@ -3,9 +3,9 @@
 #
 #   ruby tools/gen_tables.rb UCD_DIR
 #
-# UCD_DIR holds these files of one Unicode version (the one CRuby uses:
-# RbConfig::CONFIG["UNICODE_VERSION"]), from
-# https://www.unicode.org/Public/<version>/ucd/ :
+# UCD_DIR holds these four files of one Unicode version (the one CRuby
+# uses: RbConfig::CONFIG["UNICODE_VERSION"]), side by side. Download them
+# from these paths under https://www.unicode.org/Public/<version>/ucd/ :
 #
 #   auxiliary/GraphemeBreakProperty.txt
 #   auxiliary/GraphemeBreakTest.txt
