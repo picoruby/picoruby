@@ -2383,8 +2383,17 @@ bt_match(rx_bt *bt, int depth, uint32_t pc, size_t pos, size_t end_at)
       /* a host answer outside (pos, len] would stall or overrun */
       size_t e = pos < sh->len ? grapheme_end_fn(sh->s, sh->len, pos, sh->bytes) : pos;
       ok = pos < e && e <= sh->len;
-      if (ok) { pos = e; pc++; continue; }
-      break;
+      if (!ok) break;
+      /* The function read the cluster, so the bytes past the first count
+       * as steps: a search that starts at every byte of one long cluster
+       * reads it again each time, and the limit must see that work.
+       * bt->steps is at most RX_BT_MAX_STEPS here (the top of the loop). */
+      if (e - pos - 1 > (size_t)(RX_BT_MAX_STEPS - bt->steps)) {
+        bt->err = RX_ERR_LIMIT;
+        return -1;
+      }
+      bt->steps += (uint32_t)(e - pos - 1);
+      pos = e; pc++; continue;
     }
     case OP_SPLIT:
       if (bt->visit[pc] == (int32_t)pos) { ok = false; break; }

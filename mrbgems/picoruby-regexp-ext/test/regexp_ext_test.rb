@@ -46,4 +46,13 @@ class RegexpExtTest < Picotest::Test
   def test_lookbehind
     assert_raise(RegexpError) { Regexp.new("(?<=\\X)a") }
   end
+
+  # The bytes of a cluster count as steps. A search that starts at every
+  # byte of one long cluster reads it again each time: it stops at the
+  # step limit, where CRuby answers false. One pass over it does not.
+  def test_long_cluster_counts_against_the_limit
+    s = "a" + "\u0301" * 100_000 + "b"
+    assert_raise(RegexpError) { s.match?(/\Xz/) }
+    assert_equal 2, s.scan(/\X/).size
+  end
 end

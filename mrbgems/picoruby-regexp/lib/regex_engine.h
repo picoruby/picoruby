@@ -96,7 +96,8 @@ typedef size_t (*regex_grapheme_end_fn)(const uint8_t *s, size_t len,
 /* Sets the function that \X uses. Until it is set, \X does not
  * compile ("unsupported escape"). A pattern with \X runs on the
  * backtracker, as one with a backreference does. Set it before any
- * pattern compiles, at startup. */
+ * pattern compiles, at startup. Each byte of a cluster that \X reads
+ * counts as a step against the step limit of the backtracker. */
 void regex_set_grapheme_end(regex_grapheme_end_fn fn);
 
 #endif /* REGEX_ENGINE_H */
