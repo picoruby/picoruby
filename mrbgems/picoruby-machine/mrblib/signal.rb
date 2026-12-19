@@ -28,17 +28,53 @@ module Signal
     num = __trap_key(signal)
     old_handler = HANDLERS[num]
     handler = command || block
+    mode = __sigint_mode(handler)
+    Kernel.raise ArgumentError.new("wrong trap - #{handler}") if mode.nil?
     HANDLERS[num] = handler
     # A POSIX process with no SIGINT handler of its own (the picoruby
-    # command) catches the signal for a Proc, and runs it in a task of its
-    # own as soon as the running one is switched out. On the
-    # mruby VM the method always exists and answers false where nothing is
-    # caught (r2p2). mruby/c catches nothing, and its Machine has no C
-    # methods before `require "machine"`, so it is not asked there.
+    # command) catches the signal from the start (the end of this file):
+    # for the Proc trapped, run in a task of its own as soon as the running
+    # one is switched out, and with none for Interrupt, as CRuby's default.
+    # "IGNORE" has the signal ignored and "SYSTEM_DEFAULT" leaves it to the
+    # OS. On the mruby VM the method always exists and answers false where
+    # nothing is caught (r2p2). mruby/c catches nothing, and its Machine
+    # has no C methods before `require "machine"`, so it is not asked there.
     if num == 2 && RUBY_ENGINE == "mruby"
-      Machine.__trap_sigint(handler.is_a?(Proc), SIGINT_RUNNER)
+      Machine.__trap_sigint(mode, SIGINT_RUNNER)
     end
     old_handler
+  end
+
+  # How the process is to take SIGINT for handler, as CRuby's trap has
+  # the commands: caught (true) for a Proc, "DEFAULT" and "EXIT"; ignored
+  # (:ignore) for "IGNORE", nil and ""; the OS's own (false) for
+  # "SYSTEM_DEFAULT"; nil for a command CRuby does not have
+  def self.__sigint_mode(handler)
+    case handler
+    when nil, "", "IGNORE", "SIG_IGN"
+      :ignore
+    when "SYSTEM_DEFAULT"
+      false
+    when "DEFAULT", "SIG_DFL", "EXIT"
+      true
+    else
+      handler.is_a?(Proc) ? true : nil
+    end
+  end
+
+  # What a SIGINT the process caught does: the trapped Proc runs, "EXIT"
+  # exits, and with neither Interrupt is raised where the main program is,
+  # as CRuby raises it in the main thread. An ignored signal never gets
+  # here: trap had the process ignore it.
+  def self.__deliver_sigint
+    handler = HANDLERS[2]
+    if handler.is_a?(Proc)
+      handler.call
+    elsif handler == "EXIT"
+      Kernel.exit
+    else
+      Kernel.raise Interrupt.new("")
+    end
   end
 
   # The task of a caught SIGINT. In CRuby the handler runs in the main
@@ -51,7 +87,7 @@ module Signal
     held = main if main && main.status != "SUSPENDED"
     held&.suspend
     begin
-      self.raise(:INT)
+      __deliver_sigint
     rescue Exception => e
       # nil from a main task that has ended
       Kernel.raise e unless main&.raise(e)
@@ -61,14 +97,14 @@ module Signal
     end
   end
 
-  # Run the handler of a SIGINT the process caught since the last call, as
-  # CRuby would have when it arrived. A waiting loop calls this between
-  # waits, where running Ruby code is safe, for a wait that does not let
-  # other tasks run.
+  # Deliver a SIGINT the process caught since the last call, as CRuby
+  # would have when it arrived. A waiting loop calls this between waits,
+  # where running Ruby code is safe, for a wait that does not let other
+  # tasks run.
   def self.__dispatch_pending
     # RUBY_ENGINE, not respond_to?: see trap
     if RUBY_ENGINE == "mruby" && Machine.__sigint_pending?
-      self.raise(:INT)
+      __deliver_sigint
     end
   end
 
@@ -76,14 +112,20 @@ module Signal
     LIST
   end
 
+  # Run the handler trapped for signal, if a Proc: the shell delivers the
+  # Ctrl-C and Ctrl-Z of its terminal this way, and takes the default
+  # action itself (stopping the program). A SIGINT the process caught goes
+  # through __deliver_sigint instead, with Interrupt as its default.
   def self.raise(signal)
     handler = HANDLERS[signum(signal)]
     if handler.is_a?(Proc)
       handler.call
     else
       case handler
-      when nil, "", "SIG_IGN", "DEFAULT"
+      when nil, "", "IGNORE", "SIG_IGN", "DEFAULT", "SIG_DFL", "SYSTEM_DEFAULT"
         return
+      when "EXIT"
+        Kernel.exit
       else
         # Kernel's: a bare raise here is this method
         Kernel.raise RuntimeError.new("Unknown signal handler: #{handler}")
@@ -138,3 +180,10 @@ module Kernel
     Signal.trap(signal, command, &block) # steep:ignore UnresolvedOverloading
   end
 end
+
+# A SIGINT with no trap raises Interrupt in the main program, as CRuby's
+# does: a POSIX process with no SIGINT handler of its own (the picoruby
+# command) catches the signal from the start. One started with the signal
+# ignored keeps that, as in CRuby, and r2p2's shell takes the Ctrl-C of
+# its terminal itself (Machine.poll_signal).
+Machine.__trap_sigint(true, Signal::SIGINT_RUNNER) if RUBY_ENGINE == "mruby"
