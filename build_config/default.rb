@@ -21,6 +21,8 @@ MRuby::Build.new do |conf|
   conf.cc.defines << "MRB_ARY_LENGTH_MAX=0"
   # the uri gem's RFC 3986 patterns have 21 named groups; the default is 16
   conf.cc.defines << "REGEX_MAX_GROUPS=64"
+  # Module#refine and using: IRB refines Binding for its completion
+  conf.cc.defines << "MRB_USE_REFINEMENTS"
 
   # the libc allocator instead of estalloc: estalloc's heap is a fixed block
   # of 6,400 KB unless PICORUBY_HEAP_SIZE says otherwise, and a large library
@@ -76,6 +78,7 @@ MRuby::Build.new do |conf|
     mruby-coerce
     mruby-encoding-transcode
     mruby-errno
+    mruby-exception-ext
     mruby-exit
     mruby-warning
     mruby-random
@@ -105,6 +108,22 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-digest"
   # CRuby's StringScanner over picoruby-regexp
   conf.gem core: "picoruby-strscan"
+  # \X (grapheme clusters) for picoruby-regexp: the Unicode tables a
+  # microcontroller build leaves out. Not lazy: \X needs it before any
+  # require.
+  conf.gem core: "picoruby-regexp-ext"
+  # String#grapheme_clusters over the tables of picoruby-regexp-ext
+  conf.gem core: "picoruby-string-grapheme"
+  # The Prism Ruby API (Prism.parse, Prism.lex) over the Prism that
+  # mruby-compiler compiles, with its serialization API kept in
+  conf.cc.defines << "MRC_PRISM_SERIALIZATION"
+  conf.gem core: "picoruby-prism"
+  # Module#ruby2_keywords and Proc#ruby2_keywords that mark nothing, so
+  # that CRuby libraries such as delegate load
+  conf.gem core: "picoruby-ruby2_keywords"
+  # Encoding#name on the constants of Encoding, and Encoding::EUC_JP as a
+  # name only, which CRuby libraries such as IRB use
+  conf.gem core: "picoruby-encoding-ext"
   # CRuby's Date (mruby VM only: Rational)
   conf.gem core: "picoruby-date"
   # CRuby's BigDecimal (mruby VM only: Integer of any size, Rational)
@@ -122,4 +141,6 @@ MRuby::Build.new do |conf|
   # RubyGems as libraries touch it (Gem::Version and the rest), and a
   # Gemfile.lock's gems on the load path from GEM_PATH
   conf.gem core: "picoruby-rubygems"
+  # picoirb: IRB of CRuby, with the gems that `rake picoirb:gems` installs
+  conf.gem core: "picoruby-bin-picoirb"
 end

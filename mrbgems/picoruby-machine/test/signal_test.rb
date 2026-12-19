@@ -8,6 +8,15 @@ class SignalTest < Picotest::Test
     assert_true Signal.trap(:CONT, old).is_a?(Proc)
   end
 
+  # IRB's forms (irb.rb): a name with "SIG" is the same signal, as in CRuby
+  def test_trap_a_name_with_sig
+    handler = Proc.new { }
+    old = trap("SIGCONT", handler)
+    assert_equal handler.object_id, trap(:CONT, old).object_id
+    old = trap(:SIGCONT, handler)
+    assert_equal handler.object_id, trap("CONT", old).object_id
+  end
+
   # On POSIX the process catches SIGINT while a Proc is trapped for it, and
   # keeps catching it for "DEFAULT" (Interrupt is Ruby's default); it lets
   # the signal go for "SYSTEM_DEFAULT". With nothing caught, dispatching

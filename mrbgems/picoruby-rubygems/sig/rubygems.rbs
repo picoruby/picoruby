@@ -49,6 +49,7 @@ module Gem
   self.@paths: PathSupport?
 
   def self.loaded_specs: () -> Hash[String, Specification]
+  def self.try_activate: (String path) -> false
   def self.ruby: () -> String
   def self.ruby_version: () -> Version
   def self.win_platform?: () -> bool
@@ -166,6 +167,7 @@ module Gem
     def self.find_by_name: (untyped name, *untyped requirements) -> Specification
     def self.find_all_by_name: (untyped name, *untyped requirements) -> Array[Specification]
     def self.to_a: () -> Array[Specification]
+    def self.latest_specs: (?bool prerelease) -> Array[Specification]
     def self.each: () { (Specification) -> void } -> singleton(Specification)
     def self.reset: () -> void
     def self.__missing: (singleton(LoadError) klass, String name, Requirement requirement) -> LoadError

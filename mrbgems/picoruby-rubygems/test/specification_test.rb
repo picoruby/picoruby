@@ -37,6 +37,14 @@ class SpecificationTest < Picotest::Test
     assert_equal [@s], Gem::Specification.to_a
   end
 
+  # The loaded specs; a prerelease only when asked for
+  def test_latest_specs
+    pre = Gem::Specification.new("irb", "1.20.0.pre")
+    Gem.loaded_specs["irb"] = pre
+    assert_equal [@s], Gem::Specification.latest_specs
+    assert_equal [@s, pre], Gem::Specification.latest_specs(true)
+  end
+
   def test_kernel_gem
     assert_true gem("rake")
     assert_true gem("rake", ">= 13")
