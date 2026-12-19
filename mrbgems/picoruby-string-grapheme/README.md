@@ -3,7 +3,7 @@
 This gem adds `String#grapheme_clusters` and `String#each_grapheme_cluster` on the mruby VM.
 
 ```ruby
-"e\u0301👨‍👩‍👧x".grapheme_clusters   # => ["é", "👨‍👩‍👧", "x"]
+"e\u0301👨‍👩‍👧x".grapheme_clusters   # => ["e\u0301", "👨‍👩‍👧", "x"]
 ```
 
 Reline calls `grapheme_clusters` to find the width of a line and to move the cursor.
