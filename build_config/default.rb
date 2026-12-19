@@ -116,7 +116,8 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-ruby2_keywords"
   # The encoding: and capacity: keywords of String.new, until mruby has them
   conf.gem core: "picoruby-string-new"
-  # IO#external_encoding and IO#internal_encoding, until mruby-io has them
+  # IO#external_encoding, IO#internal_encoding and IO#set_encoding, until
+  # mruby-io has them
   conf.gem core: "picoruby-io-encoding"
   # Encoding#name on the constants of Encoding, and Encoding::EUC_JP as a
   # name only, which CRuby libraries such as IRB use

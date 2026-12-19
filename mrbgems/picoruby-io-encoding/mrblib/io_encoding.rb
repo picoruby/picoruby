@@ -16,4 +16,38 @@ class IO
   def internal_encoding # steep:ignore MethodBodyTypeMismatch
     nil
   end
+
+  # Sets the encoding the stream reads, as far as mruby-io can: binary
+  # mode for ASCII-8BIT, and nothing to change for UTF-8 or US-ASCII. nil
+  # names Encoding.default_external. mruby-io cannot leave binary mode, so
+  # a binary stream raises IOError for any other encoding. A name mruby
+  # does not read is ignored with a warning, as CRuby ignores a name it
+  # does not know. mruby converts nothing on read, so int is ignored. The
+  # RBS of CRuby declares no options, but CRuby takes them (invalid: and
+  # the like).
+  def set_encoding(ext, int = nil, **_opts) # steep:ignore MethodParameterMismatch
+    if int.nil? && ext.is_a?(String) && ext.include?(":")
+      ext = ext.split(":", 2)[0]
+    end
+    ext = Encoding.default_external if ext.nil?
+    enc = __find_encoding(ext)
+    return self unless enc
+    if enc == Encoding::BINARY
+      binmode
+    elsif binmode?
+      raise IOError, "binary mode cannot be undone on this stream"
+    end
+    self
+  end
+
+  private
+
+  # The Encoding constant of name, or nil after a warning when mruby does
+  # not read it
+  def __find_encoding(name)
+    Encoding.find(name.to_s)
+  rescue ArgumentError
+    warn "warning: Unsupported encoding #{name} ignored"
+    nil
+  end
 end

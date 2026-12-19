@@ -1,4 +1,5 @@
 class IO
   # the RBS of CRuby declares internal_encoding but not this one
   def external_encoding: () -> Encoding?
+  private def __find_encoding: (untyped name) -> Encoding?
 end
