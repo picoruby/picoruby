@@ -121,10 +121,6 @@ MRuby::Build.new do |conf|
   # Module#ruby2_keywords and Proc#ruby2_keywords that mark nothing, so
   # that CRuby libraries such as delegate load
   conf.gem core: "picoruby-ruby2_keywords"
-  # The encoding: and capacity: keywords of String.new, until mruby has them
-  conf.gem core: "picoruby-string-new"
-  # Array#pop with a count, until mruby has it
-  conf.gem core: "picoruby-array-pop"
   # Encoding#name on the constants of Encoding, and Encoding::EUC_JP as a
   # name only, which CRuby libraries such as IRB use
   conf.gem core: "picoruby-encoding-ext"

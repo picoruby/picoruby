@@ -1,3 +1,0 @@
-class String
-  private def __initialize_without_keywords: (*untyped) -> void
-end
