@@ -49,6 +49,12 @@ MRuby::CrossBuild.new("picoruby-wasm#{ENV['PICORB_DEBUG'] ? '-debug' : ''}") do 
   # matching -sSUPPORT_LONGJMP=wasm.
   conf.cc.flags << "-fwasm-exceptions"
 
+  if ENV['PICORB_DEBUG']
+    # The defines that irb.gembox (below) needs, before any gem
+    conf.cc.defines << "MRB_USE_REFINEMENTS"
+    conf.cc.defines << "MRC_PRISM_SERIALIZATION"
+  end
+
   conf.picoruby(alloc_estalloc: false)
   # picoruby-aot: the gems that declare spec.aot (funicular's VDOM path
   # among them) compile their typed defs to C
@@ -59,6 +65,8 @@ MRuby::CrossBuild.new("picoruby-wasm#{ENV['PICORB_DEBUG'] ? '-debug' : ''}") do 
   if ENV['PICORB_DEBUG']
     conf.cc.defines << "MRB_USE_DEBUG_HOOK"
     conf.gem gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-binding"
+    # CRuby's IRB, in the debug build only
+    conf.gembox "irb"
   end
   conf.gem gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-math"
   conf.gem gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-bigint"
