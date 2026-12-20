@@ -58,8 +58,5 @@ MRuby::GemBox.new do |conf|
     conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-enumerator"
     conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-enum-lazy"
   end
-  unless wasm?
-    # WASM has its own Regexp over the JavaScript RegExp (picoruby-wasm)
-    conf.gem core: "picoruby-regexp"
-  end
+  conf.gem core: "picoruby-regexp"
 end
