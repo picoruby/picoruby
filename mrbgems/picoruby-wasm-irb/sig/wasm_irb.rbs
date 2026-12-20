@@ -4,15 +4,20 @@ module WasmIRB
   POLL_MS: Integer
 
   self.@gem_path: Array[String]
+  self.@gems_url: String?
   self.@active: bool
   self.@input_method: Class?
 
   def self.gem_path: () -> Array[String]
   def self.gem_path=: (Array[String]) -> Array[String]
+  def self.gems_url=: (String?) -> String?
   def self.setup: () -> Class
+  def self.gems_url: () -> String
+  def self.install_gems: (String dir) -> void
   def self.io: () -> JS::Object
   def self.start: (Binding binding, bool show_code) -> nil
   def self.flush: (JS::Object js, StringIO out) -> void
+  private def self.mkdir_p: (String dir) -> void
 
   module Input
     @js: JS::Object

@@ -109,7 +109,9 @@ line, this task sleeps, and the other tasks and the page continue. Call
 
 The gem `picoruby-wasm-irb` gives `Binding#irb`. It loads IRB and its gems
 from `WasmIRB.gem_path` (default `["/picoruby/gems"]`) in the file system of
-the wasm module.
+the wasm module. When this directory does not exist, the first `binding.irb`
+fetches `irb-gems.json` from the directory of `picoruby.js`. Then it writes the
+files in the directory. The debug npm package contains `irb-gems.json`.
 
 ### Funicular component inspector
 

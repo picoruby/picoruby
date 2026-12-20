@@ -8,19 +8,27 @@
 #
 # The session runs in the task that called binding.irb. While IRB waits
 # for a line, the task sleeps, and the other tasks and the page go on.
-# WasmIRB::LOCKFILE, the Gemfile.lock of picoruby-bin-picoirb, comes from
-# a file that mrbgem.rake writes.
+#
+# The first session fetches the Ruby files of IRB and its gems, the gems
+# of WasmIRB::LOCKFILE, from irb-gems.json beside picoruby.js (`rake
+# wasm:irb_gems` makes it), and writes them in the file system of the
+# module. WasmIRB::LOCKFILE, the Gemfile.lock of picoruby-bin-picoirb,
+# comes from a file that mrbgem.rake writes.
 
 module WasmIRB
   # The time between two looks at the input, in milliseconds
   POLL_MS = 20
 
   @gem_path = ["/picoruby/gems"]
+  @gems_url = nil
   @active = false
 
   class << self
-    # The directories that have the gems of the lock
+    # The directories that have the gems of the lock. When the first one
+    # does not exist, setup fetches the gems into it from gems_url.
     attr_accessor :gem_path
+    # The URL of irb-gems.json, in place of the one beside picoruby.js
+    attr_writer :gems_url
 
     # Puts the gems of the lock on $LOAD_PATH, loads IRB, and returns the
     # class of the input method. Raises LoadError, with one line for each
@@ -28,6 +36,8 @@ module WasmIRB
     def setup
       input_method = @input_method
       return input_method if input_method
+      dir = @gem_path[0]
+      install_gems(dir) if dir && !File.directory?(dir)
       lock = Gem::Lockfile.parse(LOCKFILE)
       skipped = Gem.skipped_specs.size
       Gem.setup(lock, @gem_path, strict: false)
@@ -52,6 +62,58 @@ module WasmIRB
       @input_method = klass
     end
 
+    # The URL of the file of the gems of IRB: irb-gems.json beside
+    # picoruby.js, whose directory init.iife.js puts in
+    # Module.picorubyBaseURL
+    def gems_url
+      url = @gems_url
+      return url if url
+      mod = JS.global[:picorubyModule]
+      base = mod.is_a?(JS::Object) ? mod[:picorubyBaseURL] : nil
+      "#{base}irb-gems.json"
+    end
+
+    # Fetches the file of the gems of IRB, a JSON object of the path of
+    # each file under the gem directory and its text, and writes the files
+    # in dir. The task waits for the fetch; JSON.parse of JavaScript reads
+    # the text, much faster than a parser in Ruby.
+    def install_gems(dir)
+      url = gems_url
+      text = nil #: String?
+      failure = nil
+      begin
+        JS.global.fetch(url) do |response|
+          status = response[:status]
+          if status == 200
+            text = response.to_binary
+          else
+            failure = "HTTP status #{status}"
+          end
+        end
+      rescue => e
+        failure = e.message
+      end
+      unless text
+        raise LoadError, [
+          "could not fetch the gems of IRB from #{url} (#{failure})",
+          "set WasmIRB.gems_url to the URL of irb-gems.json, or WasmIRB.gem_path to the directories that have the gems"
+        ].join("\n")
+      end
+      json = JS.global[:JSON]
+      object = JS.global[:Object]
+      return unless json.is_a?(JS::Object) && object.is_a?(JS::Object)
+      files = json.parse(text)
+      paths = object.keys(files).to_a
+      i = 0
+      n = paths.size
+      while i < n
+        path = "#{dir}/#{paths[i]}"
+        mkdir_p(File.dirname(path))
+        File.open(path, "w") { |f| f.write(files[paths[i]].to_s) }
+        i += 1
+      end
+    end
+
     # The object globalThis.picorubyIrb, made when there is none
     def io
       io = JS.global[:picorubyIrb]
@@ -68,35 +130,40 @@ module WasmIRB
     # runs already, as the panel has one input and one output.
     def start(binding, show_code)
       return nil if @active
-      input_method = setup
-      path = binding.source_location&.first
-      unless IRB.initialized?
-        IRB.setup(path, argv: [])
-        # IRB.setup takes no prompt and verbose messages, since STDIN is
-        # not a TTY: the panel shows a prompt and no such messages
-        IRB.conf[:PROMPT_MODE] = :DEFAULT
-        IRB.conf[:VERBOSE] = false
-      end
-      js = io
-      out = StringIO.new
-      stdout = $stdout
-      stderr = $stderr
+      # Set before setup, which can wait for the gems: a binding.irb of
+      # another task meanwhile returns nil too
       @active = true
-      js[:active] = true
-      # What the code of the session writes goes to the panel too
-      $stdout = out
-      $stderr = out
       begin
-        workspace = IRB::WorkSpace.new(binding)
-        out.print(workspace.code_around_binding) if show_code
-        irb = IRB::Irb.new(workspace, input_method.new(js, out), from_binding: true)
-        irb.context.irb_path = File.expand_path(path) if path
-        irb.run(IRB.conf)
+        input_method = setup
+        path = binding.source_location&.first
+        unless IRB.initialized?
+          IRB.setup(path, argv: [])
+          # IRB.setup takes no prompt and verbose messages, since STDIN is
+          # not a TTY: the panel shows a prompt and no such messages
+          IRB.conf[:PROMPT_MODE] = :DEFAULT
+          IRB.conf[:VERBOSE] = false
+        end
+        js = io
+        out = StringIO.new
+        stdout = $stdout
+        stderr = $stderr
+        js[:active] = true
+        # What the code of the session writes goes to the panel too
+        $stdout = out
+        $stderr = out
+        begin
+          workspace = IRB::WorkSpace.new(binding)
+          out.print(workspace.code_around_binding) if show_code
+          irb = IRB::Irb.new(workspace, input_method.new(js, out), from_binding: true)
+          irb.context.irb_path = File.expand_path(path) if path
+          irb.run(IRB.conf)
+        ensure
+          flush(js, out)
+          $stdout = stdout
+          $stderr = stderr
+          js[:active] = false
+        end
       ensure
-        flush(js, out)
-        $stdout = stdout
-        $stderr = stderr
-        js[:active] = false
         @active = false
       end
       nil
@@ -109,6 +176,12 @@ module WasmIRB
       output = js[:output]
       output.push(text) if output.is_a?(JS::Object)
       out.string = ""
+    end
+
+    private def mkdir_p(dir)
+      return if File.directory?(dir)
+      mkdir_p(File.dirname(dir))
+      Dir.mkdir(dir)
     end
   end
 

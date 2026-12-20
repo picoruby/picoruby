@@ -6,6 +6,7 @@ npm/picoruby/debug/picoruby.wasm.map
 npm/picoruby/debug/picoruby.wasm
 npm/picoruby/debug/picoruby.wasm.br
 npm/picoruby/debug/picoruby.js
+npm/picoruby/debug/irb-gems.json
 npm/picoruby/package.json
 npm/mrbc/dist/mrbc.js
 npm/mrbc/dist/mrbc.wasm

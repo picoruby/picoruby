@@ -75,6 +75,21 @@ IRB and its gems from `WasmIRB.gem_path` (default `["/picoruby/gems"]`) in the
 file system of the wasm module. The versions of the gems are those of the
 Gemfile.lock of `picoruby-bin-picoirb`.
 
+The file system of the wasm module is empty when the page loads. When the
+first directory of `WasmIRB.gem_path` does not exist, the first `binding.irb`
+fetches `irb-gems.json` and writes its files in this directory. The task waits
+for the fetch. This file is beside `picoruby.js` in the debug npm package.
+It contains about 5.8 MB of Ruby files (about 0.9 MB with gzip).
+
+- Run `rake wasm:irb_gems` to make `npm/picoruby/debug/irb-gems.json` for a
+  local debug build. `rake wasm:build_debug` runs it too.
+- Set `WasmIRB.gems_url` to fetch the file from another URL.
+- Set `WasmIRB.gem_path` to the directories of installed gems to skip the
+  fetch, for example under Node with `NODERAWFS`.
+
+The fetch and the load of IRB occur again after each page load. The HTTP
+cache of the browser keeps `irb-gems.json` between page loads.
+
 ## REPL
 
 The REPL is available at all times. When no IRB session runs, the REPL

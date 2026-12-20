@@ -79,6 +79,8 @@ module JS
     def status: () -> Integer
     def push: (untyped item) -> Integer
     def shift: () -> untyped
+    def parse: (String text) -> untyped
+    def keys: (JS::Object object) -> JS::Object
     def content: () -> String
     def classList: () -> JS::Object
     def add: (*String class_names) -> bool
