@@ -9,6 +9,8 @@
 # declared before this gembox.
 MRuby::GemBox.new do |conf|
   conf.gem gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-exception-ext"
+  # Range#step, which the ls command of IRB calls
+  conf.gem gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-range-ext"
   # \X (grapheme clusters) for picoruby-regexp: the Unicode tables a
   # microcontroller build leaves out. Not lazy: \X needs it before any
   # require.
