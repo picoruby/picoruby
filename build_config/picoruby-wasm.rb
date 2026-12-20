@@ -31,6 +31,12 @@ MRuby::CrossBuild.new("picoruby-wasm#{ENV['PICORB_DEBUG'] ? '-debug' : ''}") do 
   # browser app's class count (a VDOM diff spent a tenth of its time in
   # mrb_vm_find_method). Build-wide: the cache sits in mrb_state.
   conf.cc.defines << "MRB_METHOD_CACHE_SIZE=1024"
+  # No cap of 4096 dynamic symbols, and so no symbol GC, and no cap of
+  # 131072 elements on an Array, as the host build has: a large Ruby
+  # library (IRB and Prism in the debug build) needs both, and the wasm
+  # memory grows on demand
+  conf.cc.defines << "MRB_SYMBOL_MAX=0"
+  conf.cc.defines << "MRB_ARY_LENGTH_MAX=0"
 
   conf.cc.command = 'emcc'
   conf.linker.command = 'emcc'
