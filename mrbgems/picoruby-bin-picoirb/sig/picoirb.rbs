@@ -7,5 +7,5 @@ module PicoIRB
 end
 
 class Binding
-  def irb: () -> untyped
+  def irb: (?show_code: bool) -> untyped
 end

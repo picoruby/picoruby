@@ -72,9 +72,10 @@ Keep only the `ruby` platform in the lock (`bundle lock --remove-platform`).
 
 1. `lib/picoruby/gems` next to the `bin` directory of the executable (`RbConfig::CONFIG["prefix"]`).
    For `bin/picoirb` and `bin/picoruby` of the repository, this is `build/host/lib/picoruby/gems`.
+   When the path of the executable is not known (`RbConfig.ruby` is nil), this directory is not used.
 2. The directories of `GEM_PATH` and `GEM_HOME`.
 
-The directories of `RUBYLIB` come before the gems on `$LOAD_PATH`, as in CRuby.
+On `$LOAD_PATH`, the directories of `-I` and `RUBYLIB` come before the gems, as in CRuby.
 
 When a gem is missing, `picoirb` shows the missing gems and stops with the exit status 1.
 `binding.irb` raises `LoadError` instead.
