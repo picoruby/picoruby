@@ -6,10 +6,7 @@ applications in the browser.
 ## Features
 
 - **REPL** - Evaluate Ruby expressions in the context of the running application
-- **`binding.irb` breakpoints** - Pause execution at any point in Ruby code
-- **Step debugger** - Step into, step over, and continue from breakpoints
-- **Local variables** - Inspect all local variables at the current scope
-- **Call stack** - Navigate the Ruby call stack when paused
+- **`binding.irb`** - Stop the program and run IRB of CRuby on that binding
 - **Component inspector** - Browse the Funicular component tree and inspect state
 
 ## Requirements
@@ -17,8 +14,8 @@ applications in the browser.
 - Chrome 102 or later
 - A PicoRuby.WASM application loaded from a debug package such as `@picoruby/wasm-wasi@X.Y.Z-debug`
 
-The debugger requires the `mrb_debug_*` API which is only present in debug
-builds. The production package (`@picoruby/wasm-wasi@latest`) does not include
+The debugger requires the debug API (`mrb_eval_string` and others). Only debug
+builds have it. The production package (`@picoruby/wasm-wasi@latest`) does not include
 it. When a release build is detected the panel shows an error and the REPL
 remains inactive.
 
@@ -76,38 +73,43 @@ hello
 => nil
 ```
 
-### Setting breakpoints with `binding.irb`
+### IRB with `binding.irb`
 
 Add `binding.irb` anywhere in your Ruby source code:
 
 ```ruby
 def my_method(x)
-  binding.irb   # execution pauses here
+  binding.irb   # IRB starts here
   x * 2
 end
 ```
 
-When execution reaches `binding.irb`, the debugger panel suspends the task and
-the prompt changes to `irb(debug):NNN>`.
+When the program reaches `binding.irb`, IRB of CRuby starts on that binding.
+The panel shows the code around the line and the prompt of IRB:
 
-### Debug commands
+```
+From: app/my_class.rb @ line 2 :
 
-When paused at a breakpoint, the following commands are available in the REPL:
+    1: def my_method(x)
+ => 2:   binding.irb   # IRB starts here
+    3:   x * 2
+    4: end
 
-| Command | Shorthand | Description |
-|---|---|---|
-| `continue` | `c` | Resume execution |
-| `step` | `s` | Step into the next expression |
-| `next` | `n` | Step over to the next line |
-| `help` | `h` | Show command list |
+irb(#<MyClass>):001> x
+=> 21
+irb(#<MyClass>):002> exit
+```
 
-### Keyboard shortcuts
+Use the commands of IRB, such as `show_source`, `ls` and `help`. Type `exit`
+to resume the program.
 
-| Key | Action |
-|---|---|
-| F8 | Continue |
-| F10 | Step over |
-| F11 | Step into |
+The session runs in the task that called `binding.irb`. While IRB waits for a
+line, this task sleeps, and the other tasks and the page continue. Call
+`binding.irb` in a task. An event handler that runs synchronously cannot wait.
+
+The gem `picoruby-wasm-irb` gives `Binding#irb`. It loads IRB and its gems
+from `WasmIRB.gem_path` (default `["/picoruby/gems"]`) in the file system of
+the wasm module.
 
 ### Funicular component inspector
 
@@ -119,7 +121,7 @@ inspect its state and instance variables.
 ## Reproducing the panel's calls under Node
 
 `mrbgems/picoruby-wasm/tools/debugger-repro.mjs` drives the same C entry
-points the panel uses (`mrb_debug_get_status`, `mrb_get_component_debug_info`,
+points the panel uses (`mrb_get_component_debug_info`,
 `mrb_get_component_state_by_id`, `mrb_eval_string`) against a Funicular
 Rails app, without a browser. It loads the app's own
 `public/picoruby/debug/` build into jsdom, logs in to the running Rails
@@ -139,7 +141,7 @@ node mrbgems/picoruby-wasm/tools/debugger-repro.mjs \
   --inspect-component 1,2,3      # "click" these components in the COMPONENTS pane
 ```
 
-Other switches: `--no-tree-poll` / `--no-status-poll` to bisect,
+Other switches: `--no-tree-poll` to bisect,
 `--probe '<ruby>'` to evaluate an expression through `mrb_eval_string`
 periodically, `--gc-stress-ms` to force GC inside synchronous evals,
 `--fake-idb <dir>`. See the header of the script for the full list.
@@ -160,7 +162,7 @@ Chrome Web Store Developer Dashboard.
 
 **Short description** (132 chars max):
 
-> Debug PicoRuby.WASM applications from Chrome DevTools: REPL, binding.irb breakpoints, step debugger, locals, and call stack.
+> Debug PicoRuby.WASM applications from Chrome DevTools: REPL, IRB on binding.irb, and the Funicular component inspector.
 
 **Detailed description**:
 
@@ -168,9 +170,7 @@ Chrome Web Store Developer Dashboard.
 >
 > Features:
 > - Interactive Ruby REPL evaluated in the context of the running PicoRuby instance
-> - Pause execution with binding.irb breakpoints anywhere in your Ruby source
-> - Step into, step over, and continue from breakpoints
-> - Inspect local variables and navigate the call stack while paused
+> - Stop the program with binding.irb anywhere in your Ruby source, and run IRB of CRuby on that binding
 > - Browse the Funicular component tree and inspect component state
 >
 > Requirements: PicoRuby.WASM debug build (rake wasm:debug). Release builds are not supported.

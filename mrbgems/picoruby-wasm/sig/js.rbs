@@ -78,6 +78,7 @@ module JS
     def body: () -> JS::Element
     def status: () -> Integer
     def push: (untyped item) -> Integer
+    def shift: () -> untyped
     def content: () -> String
     def classList: () -> JS::Object
     def add: (*String class_names) -> bool

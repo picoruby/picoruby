@@ -10,7 +10,6 @@
  *
  *   1. the scheduler loop from init.iife.js (setTimeout(run, 0|4))
  *   2. the calls the debugger extension's panel.js performs:
- *        - mrb_debug_get_status              every 200ms
  *        - mrb_get_component_debug_info      every 500ms (+ tree fetch on change)
  *        - mrb_eval_string (debug-mode probe) once
  *        - mrb_get_component_state_by_id     when --inspect-component is given
@@ -35,7 +34,6 @@
  *     --runtime <dir>      dir with picoruby.js/.wasm (default: <app>/public/picoruby/debug)
  *     --seconds <n>        wall-clock run time (default: 15)
  *     --no-debugger        run the app alone (baseline)
- *     --no-status-poll     skip the 200ms mrb_debug_get_status poll
  *     --no-tree-poll       skip the 500ms component_tree poll
  *     --inspect-component <ids>  comma list of component ids to "click"
  *     --fake-idb <dir>     dir whose node_modules has fake-indexeddb
@@ -103,7 +101,6 @@ function parseArgs(argv) {
     runtime: null,
     seconds: 15,
     debugger: true,
-    statusPoll: true,
     treePoll: true,
     inspectComponent: null,
     fakeIdb: null,
@@ -125,7 +122,6 @@ function parseArgs(argv) {
       case '--runtime': opts.runtime = resolve(argv[++i]); break;
       case '--seconds': opts.seconds = Number(argv[++i]); break;
       case '--no-debugger': opts.debugger = false; break;
-      case '--no-status-poll': opts.statusPoll = false; break;
       case '--no-tree-poll': opts.treePoll = false; break;
       case '--inspect-component': opts.inspectComponent = argv[++i]; break;
       case '--fake-idb': opts.fakeIdb = resolve(argv[++i]); break;
@@ -447,7 +443,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   console.log(`[repro] app=${opts.app}`);
   console.log(`[repro] runtime=${opts.runtime}`);
-  console.log(`[repro] debugger=${opts.debugger} statusPoll=${opts.statusPoll} treePoll=${opts.treePoll}`);
+  console.log(`[repro] debugger=${opts.debugger} treePoll=${opts.treePoll}`);
 
   // Heartbeat shared with the watchdog thread
   const OPS = ['idle', 'run:tick', 'run:step', 'run:gcPending', 'poll:status',
@@ -484,7 +480,7 @@ async function main() {
   await createLiveTasks(Module, shim, pageUrl);
 
   for (const name of ['mrb_run_step_status', 'mrb_gc_scheduler_pending_wasm', 'mrb_tick_wasm',
-                      'mrb_debug_get_status', 'mrb_get_component_debug_info',
+                      'mrb_get_component_debug_info',
                       'mrb_get_component_state_by_id', 'mrb_eval_string']) {
     if (typeof Module['_' + name] !== 'function') {
       throw new Error(`export missing in this build: ${name}`);
@@ -583,13 +579,6 @@ async function main() {
       ["global_variables.include?(:$__funicular_debug__) ? 'enabled' : 'disabled'"]));
     console.log(`[repro] debug-mode probe -> ${probe}`);
 
-    if (opts.statusPoll) {
-      timers.push(setInterval(() => {
-        const s = timed(stats.status, 4, 'poll:status',
-                        () => Module.ccall('mrb_debug_get_status', 'string', [], []));
-        try { JSON.parse(s); } catch (e) { console.error('[repro] status not JSON:', s); }
-      }, 200));
-    }
     if (opts.inspectComponent) {
       // What the panel does when a component is clicked: inspectComponent()
       // -> mrb_get_component_state_by_id, which inspects every state value

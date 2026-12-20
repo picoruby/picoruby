@@ -4,21 +4,19 @@ class PicoRubyDebugger {
   constructor() {
     this.status = document.getElementById('status');
     this.replOutput = document.getElementById('replOutput');
-    this.localsContent = document.getElementById('localsContent');
-    this.callstackContent = document.getElementById('callstackContent');
-    this.btnContinue = document.getElementById('btnContinue');
-    this.btnStep = document.getElementById('btnStep');
-    this.btnNext = document.getElementById('btnNext');
 
     // Component debug elements
     this.componentsPanel = document.getElementById('componentsPanel');
     this.componentTree = document.getElementById('componentTree');
     this.componentInspector = document.getElementById('componentInspector');
 
-    this.isPaused = false;
-    this.pauseId = -1;
+    // A binding.irb session runs (picoruby-wasm-irb). Its input and output
+    // go through window.picorubyIrb of the page.
+    this.inIrb = false;
+    // The text after the last newline of the session's output: the prompt
+    this.irbPrompt = '';
     this.isConnected = false;
-    this.debugPollInterval = null;
+    this.irbPollInterval = null;
     this.selectedComponentId = null;
     this.expandedComponents = new Set();
     this.autoRefreshInterval = null;
@@ -32,7 +30,6 @@ class PicoRubyDebugger {
     this.historyIndex = -1;
 
     this.setupEventListeners();
-    this.setupDebugButtons();
     this.setupResizeHandles();
     this.createInputLine();
     this.checkConnection();
@@ -46,7 +43,7 @@ class PicoRubyDebugger {
 
     const prompt = document.createElement('span');
     prompt.className = 'repl-prompt';
-    if (this.isPaused) prompt.classList.add('debug');
+    if (this.inIrb) prompt.classList.add('debug');
     prompt.textContent = this.getPromptText();
 
     const editable = document.createElement('span');
@@ -124,12 +121,23 @@ class PicoRubyDebugger {
     frozenEntry.innerHTML =
       `<div class="repl-input-line">${this.escapeHtml(promptText)}${this.escapeHtml(code)}</div>`;
 
-    this.lineNumber++;
-
     if (code.trim()) {
       this.history.push(code);
       this.historyIndex = -1;
     }
+
+    // In a binding.irb session, IRB reads every line, an empty one too,
+    // and writes the next prompt
+    if (this.inIrb) {
+      this.irbPrompt = '';
+      this.createInputLine();
+      this.clearEmptyState();
+      this.replOutput.scrollTop = this.replOutput.scrollHeight;
+      this.sendIrbInput(code);
+      return;
+    }
+
+    this.lineNumber++;
 
     // Create new input line at bottom
     this.createInputLine();
@@ -139,18 +147,6 @@ class PicoRubyDebugger {
 
     if (!code.trim()) return;
 
-    // Check for debug commands when paused
-    if (this.isPaused) {
-      const cmd = this.parseDebugCommand(code);
-      if (cmd) {
-        this.executeDebugCommand(cmd, frozenEntry);
-        return;
-      }
-    }
-
-    // Use debug eval when paused, otherwise normal eval
-    const evalFn = this.isPaused ? 'mrb_debug_eval_in_binding' : 'mrb_eval_string';
-
     this.evalInPage(`
       (function() {
         if (typeof window.picorubyModule === 'undefined') {
@@ -158,7 +154,7 @@ class PicoRubyDebugger {
         }
         try {
           const jsonStr = window.picorubyModule.ccall(
-            '${evalFn}', 'string', ['string'], [${JSON.stringify(code)}]);
+            'mrb_eval_string', 'string', ['string'], [${JSON.stringify(code)}]);
           return JSON.parse(jsonStr);
         } catch(e) {
           return { error: e.toString() };
@@ -194,10 +190,6 @@ class PicoRubyDebugger {
         frozenEntry.appendChild(row);
       }
       this.replOutput.scrollTop = this.replOutput.scrollHeight;
-
-      if (this.isPaused) {
-        this.fetchLocals();
-      }
     }).catch(err => {
       const errorLine = document.createElement('div');
       errorLine.className = 'repl-error';
@@ -207,37 +199,10 @@ class PicoRubyDebugger {
     });
   }
 
-  setupDebugButtons() {
-    this.btnContinue.addEventListener('click', () => this.debugContinue());
-    this.btnStep.addEventListener('click', () => this.debugStep());
-    this.btnNext.addEventListener('click', () => this.debugNext());
-  }
-
-  setDebugButtonsEnabled(enabled) {
-    this.btnContinue.disabled = !enabled;
-    this.btnStep.disabled = !enabled;
-    this.btnNext.disabled = !enabled;
-  }
-
   setupResizeHandles() {
-    const sidebar = document.getElementById('sidebar');
-    const localsSection = document.getElementById('localsSection');
-    const componentsPanel = document.getElementById('componentsPanel');
-
     this.setupColResizeHandle(
-      document.getElementById('replSidebarHandle'),
-      sidebar,
-      150, 600
-    );
-    this.setupRowResizeHandle(
-      document.getElementById('localCallstackHandle'),
-      localsSection,
-      60, null
-    );
-    this.setupSplitColResizeHandle(
-      document.getElementById('sidebarComponentsHandle'),
-      sidebar,
-      componentsPanel,
+      document.getElementById('replComponentsHandle'),
+      this.componentsPanel,
       150, 600
     );
   }
@@ -269,64 +234,6 @@ class PicoRubyDebugger {
     });
   }
 
-  setupSplitColResizeHandle(handle, leftEl, rightEl, minWidth, maxWidth) {
-    if (!handle || !leftEl || !rightEl) return;
-    handle.addEventListener('mousedown', (e) => {
-      const startX = e.clientX;
-      const startLeftWidth = leftEl.offsetWidth;
-      const startRightWidth = rightEl.offsetWidth;
-      handle.classList.add('dragging');
-      document.body.style.cursor = 'col-resize';
-      document.body.style.userSelect = 'none';
-
-      const onMove = (e) => {
-        const delta = e.clientX - startX;
-        const newLeftWidth = Math.max(minWidth, Math.min(maxWidth, startLeftWidth + delta));
-        const actualDelta = newLeftWidth - startLeftWidth;
-        leftEl.style.width = newLeftWidth + 'px';
-        rightEl.style.width = Math.max(minWidth, startRightWidth - actualDelta) + 'px';
-      };
-      const onUp = () => {
-        handle.classList.remove('dragging');
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup', onUp);
-      };
-      document.addEventListener('mousemove', onMove);
-      document.addEventListener('mouseup', onUp);
-      e.preventDefault();
-    });
-  }
-
-  setupRowResizeHandle(handle, topEl, minHeight, maxHeight) {
-    if (!handle || !topEl) return;
-    handle.addEventListener('mousedown', (e) => {
-      const startY = e.clientY;
-      const startHeight = topEl.offsetHeight;
-      handle.classList.add('dragging');
-      document.body.style.cursor = 'row-resize';
-      document.body.style.userSelect = 'none';
-
-      const onMove = (e) => {
-        const delta = e.clientY - startY;
-        const newHeight = Math.max(minHeight, Math.min(maxHeight || 9999, startHeight + delta));
-        topEl.style.flex = 'none';
-        topEl.style.height = newHeight + 'px';
-      };
-      const onUp = () => {
-        handle.classList.remove('dragging');
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
-        document.removeEventListener('mousemove', onMove);
-        document.removeEventListener('mouseup', onUp);
-      };
-      document.addEventListener('mousemove', onMove);
-      document.addEventListener('mouseup', onUp);
-      e.preventDefault();
-    });
-  }
-
   setupEventListeners() {
     // Click anywhere in the output area focuses the input
     this.replOutput.addEventListener('click', () => {
@@ -334,21 +241,6 @@ class PicoRubyDebugger {
           this.inputEditable.contentEditable !== 'false') {
         this.inputEditable.focus();
         this.moveCursorToEnd();
-      }
-    });
-
-    // Keyboard shortcuts
-    document.addEventListener('keydown', (e) => {
-      if (!this.isPaused) return;
-      if (e.key === 'F8') {
-        e.preventDefault();
-        this.debugContinue();
-      } else if (e.key === 'F11') {
-        e.preventDefault();
-        this.debugStep();
-      } else if (e.key === 'F10') {
-        e.preventDefault();
-        this.debugNext();
       }
     });
   }
@@ -362,7 +254,7 @@ class PicoRubyDebugger {
         }
 
         return this.evalInPage(
-          'typeof window.picorubyModule._mrb_debug_get_status'
+          'typeof window.picorubyModule._mrb_eval_string'
         ).then(apiResult => {
           if (apiResult === 'undefined') {
             this.updateStatus('Release build detected — use a debug PicoRuby.wasm package');
@@ -376,7 +268,7 @@ class PicoRubyDebugger {
 
           this.isConnected = true;
           this.updateStatus('Connected to PicoRuby');
-          this.startDebugPolling();
+          this.startIrbPolling();
           this.checkComponentDebugMode();
         });
       })
@@ -386,325 +278,110 @@ class PicoRubyDebugger {
       });
   }
 
-  // -- Debug status polling --
+  // -- binding.irb session --
 
-  startDebugPolling() {
-    if (this.debugPollInterval) return;
+  startIrbPolling() {
+    if (this.irbPollInterval) return;
 
-    this.debugPollInterval = setInterval(() => {
-      this.pollDebugStatus();
+    this.irbPollInterval = setInterval(() => {
+      this.pollIrb();
     }, 200);
   }
 
-  stopDebugPolling() {
-    if (this.debugPollInterval) {
-      clearInterval(this.debugPollInterval);
-      this.debugPollInterval = null;
+  stopIrbPolling() {
+    if (this.irbPollInterval) {
+      clearInterval(this.irbPollInterval);
+      this.irbPollInterval = null;
     }
   }
 
-  pollDebugStatus() {
+  // Takes the output of the session. This reads window.picorubyIrb only
+  // and calls nothing of the wasm module.
+  pollIrb() {
     this.evalInPage(`
       (function() {
-        try {
-          const Module = window.picorubyModule;
-          if (!Module || typeof Module.ccall !== 'function') return null;
-          if (typeof Module._mrb_debug_get_status === 'undefined') return null;
-          const jsonStr = Module.ccall('mrb_debug_get_status', 'string', [], []);
-          return JSON.parse(jsonStr);
-        } catch(e) {
-          return null;
-        }
+        const io = window.picorubyIrb;
+        if (!io) return { active: false, output: '' };
+        return { active: io.active === true, output: io.output.splice(0).join('') };
       })()
-    `).then(status => {
-      if (!status) return;
-      if (status.mode === 'paused') {
-        const newPause = status.pause_id !== this.pauseId;
-        if (!this.isPaused || newPause) {
-          this.enterDebugMode(status);
-        }
-      } else if (this.isPaused) {
-        this.exitDebugMode();
-      }
+    `).then(state => {
+      if (!state) return;
+      if (state.active && !this.inIrb) this.enterIrbMode();
+      // A session can start and end between two polls: show its output
+      if (state.output) this.appendIrbOutput(state.output);
+      if (!state.active && (this.inIrb || this.irbPrompt)) this.exitIrbMode();
     }).catch(() => {});
   }
 
-  enterDebugMode(status) {
-    this.isPaused = true;
-    this.pauseId = status.pause_id;
-    this.setDebugButtonsEnabled(true);
-    this.enableInput();
+  // Sends the lines of code to IRB
+  sendIrbInput(code) {
+    const lines = code.split('\n');
+    this.evalInPage(`
+      (function() {
+        const io = window.picorubyIrb;
+        if (!io || io.active !== true) return false;
+        for (const line of ${JSON.stringify(lines)}) io.input.push(line);
+        return true;
+      })()
+    `).then(sent => {
+      if (sent) {
+        // IRB answers in some milliseconds: do not wait for the next poll
+        setTimeout(() => this.pollIrb(), 50);
+      } else {
+        this.appendReplError('No binding.irb session runs');
+      }
+    }).catch(err => {
+      this.appendReplError('DevTools error: ' + err.message);
+    });
+  }
+
+  // Shows the text up to the last newline, and keeps the rest (the
+  // prompt) as the prompt of the input line
+  appendIrbOutput(text) {
+    const buf = this.irbPrompt + text;
+    const idx = buf.lastIndexOf('\n');
+    if (0 <= idx) {
+      this.appendIrbText(buf.slice(0, idx));
+    }
+    this.irbPrompt = buf.slice(idx + 1);
     this.updatePrompt();
-    const file = status.file || '(unknown)';
-    const line = status.line || 0;
-    this.updateStatus(`Paused at ${file}:${line}`, true);
+    this.replOutput.scrollTop = this.replOutput.scrollHeight;
+  }
 
-    // Show pause info in REPL
-    this.appendReplInfo(`-- Paused at ${file}:${line} --`);
+  appendIrbText(text) {
+    this.clearEmptyState();
+    const div = document.createElement('div');
+    div.className = 'repl-irb-output';
+    div.textContent = text;
+    this.replOutput.insertBefore(div, this.currentInputLine);
+  }
 
-    // Fetch locals and callstack
-    this.fetchLocals();
-    this.fetchCallstack();
-
+  enterIrbMode() {
+    this.inIrb = true;
+    this.irbPrompt = '';
+    this.updatePrompt();
+    this.updateStatus('binding.irb: type exit to resume the program', true);
     if (this.inputEditable) {
       this.inputEditable.focus();
       this.moveCursorToEnd();
     }
   }
 
-  exitDebugMode() {
-    this.isPaused = false;
-    this.setDebugButtonsEnabled(false);
+  exitIrbMode() {
+    if (this.irbPrompt) this.appendIrbText(this.irbPrompt);
+    this.inIrb = false;
+    this.irbPrompt = '';
+    this.updatePrompt();
     this.updateStatus('Connected to PicoRuby');
-    this.localsContent.innerHTML = '<div class="empty-state">Not paused</div>';
-    this.callstackContent.innerHTML = '<div class="empty-state">Not paused</div>';
-    this.disableInput();
-  }
-
-  disableInput() {
-    if (!this.currentInputLine || !this.inputEditable) return;
-    this.inputEditable.contentEditable = 'false';
-    this.currentInputLine.classList.add('session-ended');
-    const prompt = this.currentInputLine.querySelector('.repl-prompt');
-    if (prompt) prompt.textContent = '-- session ended --';
-  }
-
-  enableInput() {
-    if (!this.currentInputLine || !this.inputEditable) return;
-    this.inputEditable.contentEditable = 'true';
-    this.currentInputLine.classList.remove('session-ended');
-  }
-
-  // -- Debug actions --
-
-  /* Handle the response from continue/step/next.
-   * If the task synchronously re-paused, the C function returns the
-   * paused status directly (mode === 'paused'); otherwise it returns
-   * a running/stepping status and we fall back to polling. */
-  handleDebugActionResult(result) {
-    if (result.mode === 'paused') {
-      this.enterDebugMode(result);
-    } else {
-      this.pollDebugStatus();
-    }
-  }
-
-  debugContinue() {
-    this.evalInPage(`
-      (function() {
-        try {
-          const Module = window.picorubyModule;
-          const jsonStr = Module.ccall('mrb_debug_continue', 'string', [], []);
-          return JSON.parse(jsonStr);
-        } catch(e) {
-          return { error: e.toString() };
-        }
-      })()
-    `).then(result => {
-      if (result.error) {
-        this.appendReplError('Continue error: ' + result.error);
-      } else {
-        this.appendReplInfo('-- Continued --');
-        this.handleDebugActionResult(result);
-      }
-    }).catch(err => {
-      this.appendReplError('Continue error: ' + err.message);
-    });
-  }
-
-  debugStep() {
-    this.evalInPage(`
-      (function() {
-        try {
-          const Module = window.picorubyModule;
-          const jsonStr = Module.ccall('mrb_debug_step', 'string', [], []);
-          return JSON.parse(jsonStr);
-        } catch(e) {
-          return { error: e.toString() };
-        }
-      })()
-    `).then(result => {
-      if (result.error) {
-        this.appendReplError('Step error: ' + result.error);
-      } else {
-        this.handleDebugActionResult(result);
-      }
-    }).catch(err => {
-      this.appendReplError('Step error: ' + err.message);
-    });
-  }
-
-  debugNext() {
-    this.evalInPage(`
-      (function() {
-        try {
-          const Module = window.picorubyModule;
-          const jsonStr = Module.ccall('mrb_debug_next', 'string', [], []);
-          return JSON.parse(jsonStr);
-        } catch(e) {
-          return { error: e.toString() };
-        }
-      })()
-    `).then(result => {
-      if (result.error) {
-        this.appendReplError('Next error: ' + result.error);
-      } else {
-        this.handleDebugActionResult(result);
-      }
-    }).catch(err => {
-      this.appendReplError('Next error: ' + err.message);
-    });
-  }
-
-  // -- Locals & Callstack --
-
-  fetchLocals() {
-    this.evalInPage(`
-      (function() {
-        try {
-          const Module = window.picorubyModule;
-          const jsonStr = Module.ccall('mrb_debug_get_locals', 'string', [], []);
-          return JSON.parse(jsonStr);
-        } catch(e) {
-          return { error: e.toString() };
-        }
-      })()
-    `).then(locals => {
-      if (locals.error) {
-        this.localsContent.innerHTML =
-          '<div class="empty-state">' + this.escapeHtml(locals.error) + '</div>';
-        return;
-      }
-      this.displayLocals(locals);
-    }).catch(() => {
-      this.localsContent.innerHTML = '<div class="empty-state">Failed to load</div>';
-    });
-  }
-
-  displayLocals(locals) {
-    let html = '';
-    for (const [name, value] of Object.entries(locals)) {
-      html += `
-        <div class="variable-item">
-          <span class="variable-name">${this.escapeHtml(name)}</span>
-          <span class="variable-sep">=</span>
-          <span class="variable-value">${this.escapeHtml(value)}</span>
-        </div>`;
-    }
-    if (!html) {
-      html = '<div class="empty-state">No local variables</div>';
-    }
-    this.localsContent.innerHTML = html;
-  }
-
-  fetchCallstack() {
-    this.evalInPage(`
-      (function() {
-        try {
-          const Module = window.picorubyModule;
-          const jsonStr = Module.ccall('mrb_debug_get_callstack', 'string', [], []);
-          return JSON.parse(jsonStr);
-        } catch(e) {
-          return { error: e.toString() };
-        }
-      })()
-    `).then(stack => {
-      if (stack.error) {
-        this.callstackContent.innerHTML =
-          '<div class="empty-state">' + this.escapeHtml(stack.error) + '</div>';
-        return;
-      }
-      this.displayCallstack(stack);
-    }).catch(() => {
-      this.callstackContent.innerHTML = '<div class="empty-state">Failed to load</div>';
-    });
-  }
-
-  displayCallstack(frames) {
-    if (!Array.isArray(frames) || frames.length === 0) {
-      this.callstackContent.innerHTML = '<div class="empty-state">No frames</div>';
-      return;
-    }
-
-    let html = '';
-    frames.forEach((frame, idx) => {
-      const cls = idx === 0 ? 'stack-frame active' : 'stack-frame';
-      html += `
-        <div class="${cls}">
-          <div class="stack-frame-method">${this.escapeHtml(frame.method)}</div>
-          <div class="stack-frame-location">${this.escapeHtml(frame.file)}:${frame.line}</div>
-        </div>`;
-    });
-    this.callstackContent.innerHTML = html;
+    this.replOutput.scrollTop = this.replOutput.scrollHeight;
   }
 
   // -- REPL --
 
-  parseDebugCommand(input) {
-    const cmd = input.trim();
-    switch (cmd) {
-      case 'c': case 'continue': return 'continue';
-      case 's': case 'step':     return 'step';
-      case 'n': case 'next':     return 'next';
-      case 'h': case 'help':     return 'help';
-      default:                   return null;
-    }
-  }
-
-  executeDebugCommand(cmd, entry) {
-    switch (cmd) {
-      case 'continue': {
-        const info = document.createElement('div');
-        info.className = 'repl-info';
-        info.textContent = '=> continue';
-        entry.appendChild(info);
-        this.debugContinue();
-        break;
-      }
-      case 'step': {
-        const info = document.createElement('div');
-        info.className = 'repl-info';
-        info.textContent = '=> step';
-        entry.appendChild(info);
-        this.debugStep();
-        break;
-      }
-      case 'next': {
-        const info = document.createElement('div');
-        info.className = 'repl-info';
-        info.textContent = '=> next';
-        entry.appendChild(info);
-        this.debugNext();
-        break;
-      }
-      case 'help': {
-        const lines = [
-          'Debug commands:',
-          '  c, continue  - Resume execution',
-          '  s, step      - Step into',
-          '  n, next      - Step over',
-          '  h, help      - Show this help',
-          '',
-          'Keyboard shortcuts:',
-          '  F8  - Continue',
-          '  F11 - Step into',
-          '  F10 - Step over',
-        ];
-        lines.forEach(line => {
-          const info = document.createElement('div');
-          info.className = 'repl-info';
-          info.textContent = line || '\u00A0';
-          entry.appendChild(info);
-        });
-        break;
-      }
-    }
-    this.replOutput.scrollTop = this.replOutput.scrollHeight;
-  }
-
   getPromptText() {
+    if (this.inIrb) return this.irbPrompt;
     const num = String(this.lineNumber).padStart(3, '0');
-    return this.isPaused ? `irb(debug):${num}> ` : `irb:${num}> `;
+    return `irb:${num}> `;
   }
 
   updatePrompt() {
@@ -712,7 +389,7 @@ class PicoRubyDebugger {
     const prompt = this.currentInputLine.querySelector('.repl-prompt');
     if (!prompt) return;
     prompt.textContent = this.getPromptText();
-    if (this.isPaused) {
+    if (this.inIrb) {
       prompt.classList.add('debug');
     } else {
       prompt.classList.remove('debug');
@@ -834,7 +511,7 @@ class PicoRubyDebugger {
   enableComponentDebug() {
     if (!this.componentsPanel) return;
     this.componentsPanel.classList.add('visible');
-    const h = document.getElementById('sidebarComponentsHandle');
+    const h = document.getElementById('replComponentsHandle');
     if (h) h.classList.remove('hidden');
     setTimeout(() => {
       this.refreshComponents();

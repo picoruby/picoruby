@@ -1,0 +1,181 @@
+# Binding#irb of the wasm debug build: IRB of CRuby on the binding. Its
+# input and output go through globalThis.picorubyIrb, the JavaScript
+# object that the DevTools panel of the debugger reads and writes:
+#
+#   active  true while a session runs
+#   input   an Array of lines for IRB to read: the panel pushes them
+#   output  an Array of text that IRB wrote: the panel takes it
+#
+# The session runs in the task that called binding.irb. While IRB waits
+# for a line, the task sleeps, and the other tasks and the page go on.
+# WasmIRB::LOCKFILE, the Gemfile.lock of picoruby-bin-picoirb, comes from
+# a file that mrbgem.rake writes.
+
+module WasmIRB
+  # The time between two looks at the input, in milliseconds
+  POLL_MS = 20
+
+  @gem_path = ["/picoruby/gems"]
+  @active = false
+
+  class << self
+    # The directories that have the gems of the lock
+    attr_accessor :gem_path
+
+    # Puts the gems of the lock on $LOAD_PATH, loads IRB, and returns the
+    # class of the input method. Raises LoadError, with one line for each
+    # part of the message, when the gems cannot be loaded.
+    def setup
+      input_method = @input_method
+      return input_method if input_method
+      lock = Gem::Lockfile.parse(LOCKFILE)
+      skipped = Gem.skipped_specs.size
+      Gem.setup(lock, @gem_path, strict: false)
+      missing = Gem.skipped_specs[skipped, Gem.skipped_specs.size - skipped] || []
+      unless missing.empty?
+        raise LoadError, [
+          "these gems are not installed: #{missing.join(", ")}",
+          "looked in: #{@gem_path.join(":")}",
+          "set WasmIRB.gem_path to the directories that have them"
+        ].join("\n")
+      end
+      prism = lock.specs["prism"]
+      if prism && prism.version != Prism::VERSION
+        raise LoadError, [
+          "the lock has prism #{prism.version}, but this PicoRuby compiles Prism #{Prism::VERSION}",
+          "the Ruby files of prism must be of the same version as its C sources"
+        ].join("\n")
+      end
+      require "irb"
+      klass = Class.new(IRB::InputMethod)
+      klass.include(Input)
+      @input_method = klass
+    end
+
+    # The object globalThis.picorubyIrb, made when there is none
+    def io
+      io = JS.global[:picorubyIrb]
+      return io if io.is_a?(JS::Object)
+      io = JS.global.create_object
+      io[:active] = false
+      io[:input] = JS.global.create_array
+      io[:output] = JS.global.create_array
+      JS.global[:picorubyIrb] = io
+      io
+    end
+
+    # Runs an IRB session on binding. Returns nil at once when a session
+    # runs already, as the panel has one input and one output.
+    def start(binding, show_code)
+      return nil if @active
+      input_method = setup
+      path = binding.source_location&.first
+      unless IRB.initialized?
+        IRB.setup(path, argv: [])
+        # IRB.setup takes no prompt and verbose messages, since STDIN is
+        # not a TTY: the panel shows a prompt and no such messages
+        IRB.conf[:PROMPT_MODE] = :DEFAULT
+        IRB.conf[:VERBOSE] = false
+      end
+      js = io
+      out = StringIO.new
+      stdout = $stdout
+      stderr = $stderr
+      @active = true
+      js[:active] = true
+      # What the code of the session writes goes to the panel too
+      $stdout = out
+      $stderr = out
+      begin
+        workspace = IRB::WorkSpace.new(binding)
+        out.print(workspace.code_around_binding) if show_code
+        irb = IRB::Irb.new(workspace, input_method.new(js, out), from_binding: true)
+        irb.context.irb_path = File.expand_path(path) if path
+        irb.run(IRB.conf)
+      ensure
+        flush(js, out)
+        $stdout = stdout
+        $stderr = stderr
+        js[:active] = false
+        @active = false
+      end
+      nil
+    end
+
+    # Moves the text of out to the output of js
+    def flush(js, out)
+      text = out.string
+      return if text.empty?
+      output = js[:output]
+      output.push(text) if output.is_a?(JS::Object)
+      out.string = ""
+    end
+  end
+
+  # The methods of the input method of IRB. WasmIRB.setup puts them on a
+  # subclass of IRB::InputMethod, which exists after IRB is loaded.
+  module Input
+    def initialize(js, out)
+      @js = js
+      @out = out
+      @prompt = ""
+      @line_no = 0
+      @line = []
+    end
+
+    # Writes the prompt and waits for a line. The panel shows the line
+    # after the prompt itself.
+    def gets
+      @out.print(@prompt)
+      WasmIRB.flush(@js, @out)
+      line = next_line
+      while line.nil?
+        sleep_ms POLL_MS
+        line = next_line
+      end
+      line = line.to_s
+      line += "\n" unless line.end_with?("\n")
+      @line[@line_no += 1] = line
+    end
+
+    def eof?
+      false
+    end
+
+    def readable_after_eof?
+      true
+    end
+
+    def prompting?
+      true
+    end
+
+    def line(line_no)
+      @line[line_no]
+    end
+
+    def encoding
+      Encoding::UTF_8
+    end
+
+    def inspect
+      "WasmIRB input method"
+    end
+
+    # The first line of the input, taken from it, or nil when there is none
+    private def next_line
+      input = @js[:input]
+      input.is_a?(JS::Object) ? input.shift : nil
+    end
+  end
+
+  # Binding#irb. WasmIRB prepends it to Binding, so that it comes before
+  # the Binding#irb of IRB, which reads STDIN.
+  module BindingIRB
+    def irb(show_code: true)
+      WasmIRB.start(self, show_code)
+    end
+  end
+end
+
+Binding.prepend(WasmIRB::BindingIRB)

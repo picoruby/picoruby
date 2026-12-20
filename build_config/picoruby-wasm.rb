@@ -63,7 +63,6 @@ MRuby::CrossBuild.new("picoruby-wasm#{ENV['PICORB_DEBUG'] ? '-debug' : ''}") do 
   conf.gembox "stdlib"
 
   if ENV['PICORB_DEBUG']
-    conf.cc.defines << "MRB_USE_DEBUG_HOOK"
     conf.gem gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-binding"
     # CRuby's IRB, in the debug build only
     conf.gembox "irb"
@@ -71,6 +70,10 @@ MRuby::CrossBuild.new("picoruby-wasm#{ENV['PICORB_DEBUG'] ? '-debug' : ''}") do 
   conf.gem gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-math"
   conf.gem gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-bigint"
   conf.gem core: 'picoruby-wasm'
+  if ENV['PICORB_DEBUG']
+    # Binding#irb: CRuby's IRB in the DevTools panel of the debugger
+    conf.gem core: 'picoruby-wasm-irb'
+  end
   conf.gem core: 'picoruby-indexeddb'
   conf.gem core: 'picoruby-funicular'
   conf.gem core: 'picoruby-markdown'
