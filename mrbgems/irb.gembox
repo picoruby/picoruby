@@ -1,0 +1,27 @@
+# The gems that CRuby's IRB and Reline need on top of the other gemboxes,
+# and that nothing else in the build uses. A build that takes this
+# gembox also needs these defines, set before any gem:
+#
+#   MRB_USE_REFINEMENTS      IRB refines Binding for its completion
+#   MRC_PRISM_SERIALIZATION  picoruby-prism keeps the serialization API
+#
+# They stay in the build config: a define added here would miss the gems
+# declared before this gembox.
+MRuby::GemBox.new do |conf|
+  conf.gem gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-exception-ext"
+  # \X (grapheme clusters) for picoruby-regexp: the Unicode tables a
+  # microcontroller build leaves out. Not lazy: \X needs it before any
+  # require.
+  conf.gem core: "picoruby-regexp-ext"
+  # String#grapheme_clusters over the tables of picoruby-regexp-ext
+  conf.gem core: "picoruby-string-grapheme"
+  # The Prism Ruby API (Prism.parse, Prism.lex) over the Prism that
+  # mruby-compiler compiles
+  conf.gem core: "picoruby-prism"
+  # Module#ruby2_keywords and Proc#ruby2_keywords that mark nothing, so
+  # that CRuby libraries such as delegate load
+  conf.gem core: "picoruby-ruby2_keywords"
+  # Encoding#name on the constants of Encoding, and Encoding::EUC_JP as a
+  # name only, which CRuby libraries such as IRB use
+  conf.gem core: "picoruby-encoding-ext"
+end
