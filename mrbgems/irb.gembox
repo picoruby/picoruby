@@ -39,6 +39,7 @@ MRuby::GemBox.new do |conf|
   #   mruby-symbol-ext          Symbol#end_with? (IRB::RubyLex)
   #   mruby-errno               Errno (IRB::ColorPrinter)
   #   mruby-exit                SystemExit (IRB::Irb#eval_input)
+  #   mruby-compar-ext          Comparable#clamp (Reline::LineEditor)
   mruby_gems = "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems"
   %w[
     mruby-task-thread
@@ -50,6 +51,7 @@ MRuby::GemBox.new do |conf|
     mruby-symbol-ext
     mruby-errno
     mruby-exit
+    mruby-compar-ext
   ].each { |g| conf.gem gemdir: "#{mruby_gems}/#{g}" }
   # Gem.setup over the lock of IRB's gems
   conf.gem core: "picoruby-rubygems"
