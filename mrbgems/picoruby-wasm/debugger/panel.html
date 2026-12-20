@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <title>PicoRuby.WASM Debugger</title>
+  <link rel="stylesheet" href="vendor/xterm/xterm.css">
   <style>
     * {
       margin: 0;
@@ -41,10 +42,6 @@
       color: #f0c674;
     }
 
-    .repl-prompt.debug {
-      color: #f0c674;
-    }
-
     /* Content */
     .content {
       flex: 1;
@@ -52,75 +49,18 @@
       overflow: hidden;
     }
 
-    /* Left panel: REPL */
+    /* Left panel: the terminal of IRB */
     .repl-panel {
       flex: 1;
       display: flex;
       flex-direction: column;
       min-width: 0;
+      padding: 4px 0 0 8px;
     }
 
-    .repl-output {
+    .terminal {
       flex: 1;
-      padding: 8px;
-      overflow-y: auto;
-      font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
-      font-size: 11px;
-      cursor: text;
-    }
-
-    .repl-entry {
-      margin-bottom: 8px;
-    }
-
-    .repl-input-line {
-      color: #569cd6;
-    }
-
-    .repl-output-line {
-      color: #ce9178;
-      margin-left: 16px;
-    }
-
-    .repl-error {
-      color: #f48771;
-      margin-left: 16px;
-    }
-
-    .repl-info {
-      color: #608b4e;
-      margin-left: 16px;
-    }
-
-    /* The output of a binding.irb session, as IRB wrote it */
-    .repl-irb-output {
-      color: #cccccc;
-      white-space: pre-wrap;
-      word-break: break-all;
-    }
-
-    .repl-current-input {
-      display: flex;
-      align-items: baseline;
-      padding: 2px 0;
-    }
-
-    .repl-prompt {
-      color: #569cd6;
-      font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
-      white-space: pre;
-      user-select: none;
-      flex-shrink: 0;
-    }
-
-    .repl-input-editable {
-      flex: 1;
-      color: #cccccc;
-      outline: none;
-      white-space: pre-wrap;
-      word-break: break-all;
-      min-width: 4px;
-      caret-color: #cccccc;
+      min-height: 0;
     }
 
     .sidebar-section {
@@ -271,46 +211,6 @@
       display: inline-block;
     }
 
-    .repl-output-row {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-    }
-
-    .copy-btn {
-      flex-shrink: 0;
-      margin-left: 8px;
-      padding: 1px 6px;
-      background: transparent;
-      color: #666;
-      border: 1px solid #454545;
-      border-radius: 3px;
-      font-size: 10px;
-      cursor: pointer;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      opacity: 0;
-      transition: opacity 0.15s;
-    }
-
-    .repl-entry:hover .copy-btn {
-      opacity: 1;
-    }
-
-    .copy-btn:hover {
-      color: #cccccc;
-      border-color: #888;
-    }
-
-    .copy-btn:active {
-      background: #333;
-    }
-
-    .copy-btn.copied {
-      color: #4ec9b0;
-      border-color: #4ec9b0;
-      opacity: 1;
-    }
-
     .empty-state {
       padding: 16px;
       text-align: center;
@@ -346,17 +246,9 @@
   </div>
 
   <div class="content">
-    <!-- REPL panel -->
+    <!-- The terminal of IRB (xterm.js) -->
     <div class="repl-panel">
-      <div class="repl-output" id="replOutput">
-        <div class="empty-state">
-          PicoRuby.WASM Debugger<br><br>
-          Type Ruby code and press Enter.<br>
-          Write <code>binding.irb</code> in your code to stop there.<br>
-          IRB of CRuby then runs here on that binding.<br>
-          Type <code>exit</code> to resume the program.
-        </div>
-      </div>
+      <div class="terminal" id="terminal"></div>
     </div>
 
     <div class="resize-handle-col hidden" id="replComponentsHandle"></div>
@@ -378,6 +270,8 @@
     </div>
   </div>
 
+  <script src="vendor/xterm/xterm.js"></script>
+  <script src="vendor/xterm/addon-fit.js"></script>
   <script src="panel.js"></script>
 </body>
 </html>

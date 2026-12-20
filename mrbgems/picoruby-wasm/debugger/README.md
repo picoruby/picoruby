@@ -5,8 +5,8 @@ applications in the browser.
 
 ## Features
 
-- **REPL** - Evaluate Ruby expressions in the context of the running application
-- **`binding.irb`** - Stop the program and run IRB of CRuby on that binding
+- **IRB terminal** - Run IRB of CRuby with Reline in a terminal, with completion and colors
+- **`binding.irb`** - Stop the program and run IRB on that binding
 - **Component inspector** - Browse the Funicular component tree and inspect state
 
 ## Requirements
@@ -60,18 +60,21 @@ rake wasm:debug
 
 ## Usage
 
-### REPL
+### IRB terminal
 
-Open the **PicoRuby** tab in Chrome DevTools. The REPL is available as long as
-a page with `window.picorubyModule` (debug build) is open.
+Open the **PicoRuby** tab in Chrome DevTools. The panel shows a terminal
+(xterm.js) when a page with `window.picorubyModule` (debug build) is open.
+Press Enter in the terminal to start IRB at the top level of the page:
 
 ```
-irb:001> 1 + 1
+irb(main):001> 1 + 1
 => 2
-irb:002> puts "hello"
-hello
-=> nil
+irb(main):002> exit
 ```
+
+IRB reads the keys through Reline, as in a terminal of CRuby. Completion
+candidates appear while you type. Press Tab to select one. Colors, multiline
+input and the history of the session also work. The history is not saved.
 
 ### IRB with `binding.irb`
 
@@ -85,7 +88,7 @@ end
 ```
 
 When the program reaches `binding.irb`, IRB of CRuby starts on that binding.
-The panel shows the code around the line and the prompt of IRB:
+The terminal shows the code around the line and the prompt of IRB:
 
 ```
 From: app/my_class.rb @ line 2 :
@@ -104,8 +107,13 @@ Use the commands of IRB, such as `show_source`, `ls` and `help`. Type `exit`
 to resume the program.
 
 The session runs in the task that called `binding.irb`. While IRB waits for a
-line, this task sleeps, and the other tasks and the page continue. Call
+key, this task sleeps, and the other tasks and the page continue. Call
 `binding.irb` in a task. An event handler that runs synchronously cannot wait.
+
+One session runs at a time. A `binding.irb` of another task waits until the
+session ends, and the status bar shows the number of them. Type `exit` in the
+top-level IRB to let them start. A `binding.irb` in the code of the session
+returns `nil` at once.
 
 The gem `picoruby-wasm-irb` gives `Binding#irb`. It loads IRB and its gems
 from `WasmIRB.gem_path` (default `["/picoruby/gems"]`) in the file system of
@@ -117,7 +125,7 @@ files in the directory. The debug npm package contains `irb-gems.json`.
 
 When the page uses [Funicular](https://picoruby.org/funicular) with debug mode
 enabled (`$__funicular_debug__ = true`), a **Components** panel appears
-alongside the REPL showing the live component tree. Click any component to
+alongside the terminal showing the live component tree. Click any component to
 inspect its state and instance variables.
 
 ## Reproducing the panel's calls under Node
@@ -164,15 +172,15 @@ Chrome Web Store Developer Dashboard.
 
 **Short description** (132 chars max):
 
-> Debug PicoRuby.WASM applications from Chrome DevTools: REPL, IRB on binding.irb, and the Funicular component inspector.
+> Debug PicoRuby.WASM applications from Chrome DevTools: an IRB terminal, IRB on binding.irb, and the Funicular component inspector.
 
 **Detailed description**:
 
 > PicoRuby Debugger adds a dedicated panel to Chrome DevTools for inspecting and debugging web applications built with PicoRuby.WASM.
 >
 > Features:
-> - Interactive Ruby REPL evaluated in the context of the running PicoRuby instance
-> - Stop the program with binding.irb anywhere in your Ruby source, and run IRB of CRuby on that binding
+> - A terminal that runs IRB of CRuby with Reline in the running PicoRuby instance, with completion and colors
+> - Stop the program with binding.irb anywhere in your Ruby source, and run IRB on that binding
 > - Browse the Funicular component tree and inspect component state
 >
 > Requirements: PicoRuby.WASM debug build (rake wasm:debug). Release builds are not supported.
@@ -190,3 +198,7 @@ only within DevTools. See the full [Privacy Policy](https://picoruby.org/picorub
 ## License
 
 MIT - see the [PicoRuby repository](https://github.com/picoruby/picoruby) for details.
+
+The extension contains xterm.js 6.0.0 and its fit addon 0.11.0 in
+`vendor/xterm/`. They are under the MIT license. See `vendor/xterm/LICENSE`
+and `vendor/xterm/LICENSE.addon-fit`.

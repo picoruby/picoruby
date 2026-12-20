@@ -1,201 +1,141 @@
 // PicoRuby.WASM Debugger - DevTools panel script
 
+// The time between two reads of the output of the page, in milliseconds
+const POLL_ACTIVE_MS = 20;
+const POLL_IDLE_MS = 200;
+
+// The JavaScript that makes window.picorubyIrb of the page, as
+// picoruby-wasm-irb (WasmIRB.io) does, when there is none
+const ENSURE_IO = `
+  if (!window.picorubyIrb) {
+    window.picorubyIrb = { active: false, input: [], output: [], rows: 24, cols: 80, waiting: 0 };
+  }
+  const io = window.picorubyIrb;
+`;
+
+const IDLE_HINT =
+  '\x1b[2mPress Enter to start IRB at the top level.\n' +
+  'binding.irb in the program starts IRB here. Type exit to resume the program.\x1b[0m\n';
+
 class PicoRubyDebugger {
   constructor() {
     this.status = document.getElementById('status');
-    this.replOutput = document.getElementById('replOutput');
+    this.terminalEl = document.getElementById('terminal');
 
     // Component debug elements
     this.componentsPanel = document.getElementById('componentsPanel');
     this.componentTree = document.getElementById('componentTree');
     this.componentInspector = document.getElementById('componentInspector');
 
-    // A binding.irb session runs (picoruby-wasm-irb). Its input and output
-    // go through window.picorubyIrb of the page.
-    this.inIrb = false;
-    // The text after the last newline of the session's output: the prompt
-    this.irbPrompt = '';
+    // An IRB session runs in the page (picoruby-wasm-irb). Its bytes go
+    // through window.picorubyIrb of the page.
+    this.active = false;
+    this.waiting = 0;
     this.isConnected = false;
-    this.irbPollInterval = null;
+    this.pollTimer = null;
+    // The strings from the terminal that wait for the page, and whether
+    // an eval that sends them runs
+    this.pendingInput = [];
+    this.sending = false;
+    this.starting = false;
+
     this.selectedComponentId = null;
     this.expandedComponents = new Set();
     this.autoRefreshInterval = null;
     this.lastComponentTreeHash = null;
-    this.lineNumber = 1;
 
-    // Console input state
-    this.currentInputLine = null;
-    this.inputEditable = null;
-    this.history = [];
-    this.historyIndex = -1;
-
-    this.setupEventListeners();
+    this.setupTerminal();
     this.setupResizeHandles();
-    this.createInputLine();
     this.checkConnection();
   }
 
-  // -- Console input --
+  // -- Terminal --
 
-  createInputLine() {
-    const line = document.createElement('div');
-    line.className = 'repl-current-input';
+  setupTerminal() {
+    this.term = new Terminal({
+      convertEol: true,
+      cursorBlink: true,
+      fontFamily: "Menlo, Monaco, 'Courier New', monospace",
+      fontSize: 12,
+      scrollback: 5000,
+      theme: { background: '#1e1e1e', foreground: '#cccccc' }
+    });
+    this.fitAddon = new FitAddon.FitAddon();
+    this.term.loadAddon(this.fitAddon);
+    this.term.open(this.terminalEl);
+    this.fitAddon.fit();
 
-    const prompt = document.createElement('span');
-    prompt.className = 'repl-prompt';
-    if (this.inIrb) prompt.classList.add('debug');
-    prompt.textContent = this.getPromptText();
-
-    const editable = document.createElement('span');
-    editable.className = 'repl-input-editable';
-    editable.contentEditable = 'true';
-    editable.spellcheck = false;
-    editable.autocorrect = 'off';
-    editable.autocapitalize = 'off';
-
-    line.appendChild(prompt);
-    line.appendChild(editable);
-    this.replOutput.appendChild(line);
-
-    this.currentInputLine = line;
-    this.inputEditable = editable;
-
-    editable.addEventListener('keydown', (e) => this.handleInputKeydown(e));
-    editable.addEventListener('paste', (e) => this.handlePaste(e));
-    editable.focus();
+    // Each string from the terminal goes to the page as it is: one key,
+    // or a paste. Reline tells them apart by that.
+    this.term.onData((data) => this.handleTerminalData(data));
+    this.term.onResize(({ rows, cols }) => this.sendSize(rows, cols));
+    new ResizeObserver(() => this.fitAddon.fit()).observe(this.terminalEl);
+    this.term.focus();
   }
 
-  handleInputKeydown(e) {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      this.submitInput(this.inputEditable.textContent);
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      this.historyBack();
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      this.historyForward();
+  handleTerminalData(data) {
+    if (!this.isConnected) return;
+    if (this.active) {
+      this.pendingInput.push(data);
+      this.flushInput();
+    } else if (data === '\r') {
+      this.startToplevel();
     }
   }
 
-  handlePaste(e) {
-    e.preventDefault();
-    const text = e.clipboardData.getData('text/plain');
-    document.execCommand('insertText', false, text);
-  }
-
-  historyBack() {
-    if (this.history.length === 0) return;
-    if (this.historyIndex < this.history.length - 1) this.historyIndex++;
-    this.inputEditable.textContent =
-      this.history[this.history.length - 1 - this.historyIndex];
-    this.moveCursorToEnd();
-  }
-
-  historyForward() {
-    if (this.historyIndex <= 0) {
-      this.historyIndex = -1;
-      this.inputEditable.textContent = '';
-      return;
-    }
-    this.historyIndex--;
-    this.inputEditable.textContent =
-      this.history[this.history.length - 1 - this.historyIndex];
-    this.moveCursorToEnd();
-  }
-
-  moveCursorToEnd() {
-    const range = document.createRange();
-    const sel = window.getSelection();
-    range.selectNodeContents(this.inputEditable);
-    range.collapse(false);
-    sel.removeAllRanges();
-    sel.addRange(range);
-  }
-
-  submitInput(code) {
-    // Freeze the current input line
-    const promptText = this.getPromptText();
-    const frozenEntry = this.currentInputLine;
-    frozenEntry.className = 'repl-entry';
-    frozenEntry.innerHTML =
-      `<div class="repl-input-line">${this.escapeHtml(promptText)}${this.escapeHtml(code)}</div>`;
-
-    if (code.trim()) {
-      this.history.push(code);
-      this.historyIndex = -1;
-    }
-
-    // In a binding.irb session, IRB reads every line, an empty one too,
-    // and writes the next prompt
-    if (this.inIrb) {
-      this.irbPrompt = '';
-      this.createInputLine();
-      this.clearEmptyState();
-      this.replOutput.scrollTop = this.replOutput.scrollHeight;
-      this.sendIrbInput(code);
-      return;
-    }
-
-    this.lineNumber++;
-
-    // Create new input line at bottom
-    this.createInputLine();
-    this.updatePrompt();
-    this.clearEmptyState();
-    this.replOutput.scrollTop = this.replOutput.scrollHeight;
-
-    if (!code.trim()) return;
-
+  // Sends the strings from the terminal in order, one eval at a time
+  flushInput() {
+    if (this.sending || this.pendingInput.length === 0) return;
+    const strings = this.pendingInput.splice(0);
+    this.sending = true;
     this.evalInPage(`
       (function() {
-        if (typeof window.picorubyModule === 'undefined') {
-          return { error: 'PicoRuby not available' };
-        }
+        ${ENSURE_IO}
+        for (const s of ${JSON.stringify(strings)}) io.input.push(s);
+        return true;
+      })()
+    `).catch(() => {}).finally(() => {
+      this.sending = false;
+      this.flushInput();
+    });
+  }
+
+  sendSize(rows, cols) {
+    this.evalInPage(`
+      (function() {
+        ${ENSURE_IO}
+        io.rows = ${rows};
+        io.cols = ${cols};
+        return true;
+      })()
+    `).catch(() => {});
+  }
+
+  // Starts IRB on TOPLEVEL_BINDING in a new task of the page
+  startToplevel() {
+    if (this.starting) return;
+    this.starting = true;
+    this.term.write('\x1b[2mStarting IRB...\x1b[0m\n');
+    this.evalInPage(`
+      (function() {
         try {
           const jsonStr = window.picorubyModule.ccall(
-            'mrb_eval_string', 'string', ['string'], [${JSON.stringify(code)}]);
+            'mrb_eval_string', 'string', ['string'], ['WasmIRB.start_toplevel']);
           return JSON.parse(jsonStr);
-        } catch(e) {
+        } catch (e) {
           return { error: e.toString() };
         }
       })()
     `).then(response => {
-      if (response.error) {
-        const errorLine = document.createElement('div');
-        errorLine.className = 'repl-error';
-        errorLine.textContent = response.error;
-        frozenEntry.appendChild(errorLine);
-      } else {
-        const row = document.createElement('div');
-        row.className = 'repl-output-row';
-
-        const outputLine = document.createElement('div');
-        outputLine.className = 'repl-output-line';
-        outputLine.textContent = '=> ' + response.result;
-
-        const inputLine = frozenEntry.querySelector('.repl-input-line');
-        const copyText = (inputLine ? inputLine.textContent : '') +
-                         '\n=> ' + response.result;
-        const copyBtn = document.createElement('button');
-        copyBtn.className = 'copy-btn';
-        copyBtn.textContent = 'Copy';
-        copyBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          this.copyToClipboard(copyText, copyBtn);
-        });
-
-        row.appendChild(outputLine);
-        row.appendChild(copyBtn);
-        frozenEntry.appendChild(row);
+      if (response && response.error) {
+        this.term.write(`\x1b[31m${response.error}\x1b[0m\n`);
+        this.starting = false;
       }
-      this.replOutput.scrollTop = this.replOutput.scrollHeight;
+      // The session starts in some time: the next poll shows it
+      setTimeout(() => { this.starting = false; }, 1000);
     }).catch(err => {
-      const errorLine = document.createElement('div');
-      errorLine.className = 'repl-error';
-      errorLine.textContent = 'DevTools error: ' + err.message;
-      frozenEntry.appendChild(errorLine);
-      this.replOutput.scrollTop = this.replOutput.scrollHeight;
+      this.term.write(`\x1b[31mDevTools error: ${err.message}\x1b[0m\n`);
+      this.starting = false;
     });
   }
 
@@ -234,17 +174,6 @@ class PicoRubyDebugger {
     });
   }
 
-  setupEventListeners() {
-    // Click anywhere in the output area focuses the input
-    this.replOutput.addEventListener('click', () => {
-      if (this.inputEditable &&
-          this.inputEditable.contentEditable !== 'false') {
-        this.inputEditable.focus();
-        this.moveCursorToEnd();
-      }
-    });
-  }
-
   checkConnection() {
     this.evalInPage('typeof window.picorubyModule')
       .then(result => {
@@ -258,17 +187,19 @@ class PicoRubyDebugger {
         ).then(apiResult => {
           if (apiResult === 'undefined') {
             this.updateStatus('Release build detected — use a debug PicoRuby.wasm package');
-            this.appendReplInfo(
+            this.term.write(
               'This page uses a release build of PicoRuby.WASM.\n' +
               'The debug API is not available.\n' +
-              'Switch to @picoruby/wasm-wasi@X.Y.Z-debug or @picoruby/wasm-wasi@head-debug to use the debugger.'
+              'Switch to @picoruby/wasm-wasi@X.Y.Z-debug or @picoruby/wasm-wasi@head-debug to use the debugger.\n'
             );
             return;
           }
 
           this.isConnected = true;
           this.updateStatus('Connected to PicoRuby');
-          this.startIrbPolling();
+          this.term.write(IDLE_HINT);
+          this.sendSize(this.term.rows, this.term.cols);
+          this.poll();
           this.checkComponentDebugMode();
         });
       })
@@ -278,148 +209,64 @@ class PicoRubyDebugger {
       });
   }
 
-  // -- binding.irb session --
+  // -- IRB session --
 
-  startIrbPolling() {
-    if (this.irbPollInterval) return;
-
-    this.irbPollInterval = setInterval(() => {
-      this.pollIrb();
-    }, 200);
-  }
-
-  stopIrbPolling() {
-    if (this.irbPollInterval) {
-      clearInterval(this.irbPollInterval);
-      this.irbPollInterval = null;
-    }
-  }
-
-  // Takes the output of the session. This reads window.picorubyIrb only
-  // and calls nothing of the wasm module.
-  pollIrb() {
+  // Takes the output of the page and schedules the next poll. This reads
+  // window.picorubyIrb only and calls nothing of the wasm module.
+  poll() {
     this.evalInPage(`
       (function() {
         const io = window.picorubyIrb;
-        if (!io) return { active: false, output: '' };
-        return { active: io.active === true, output: io.output.splice(0).join('') };
+        if (!io) return { active: false, output: '', waiting: 0 };
+        return {
+          active: io.active === true,
+          output: io.output.splice(0).join(''),
+          waiting: io.waiting || 0
+        };
       })()
     `).then(state => {
       if (!state) return;
-      if (state.active && !this.inIrb) this.enterIrbMode();
+      if (state.active && !this.active) this.enterSession();
       // A session can start and end between two polls: show its output
-      if (state.output) this.appendIrbOutput(state.output);
-      if (!state.active && (this.inIrb || this.irbPrompt)) this.exitIrbMode();
-    }).catch(() => {});
-  }
-
-  // Sends the lines of code to IRB
-  sendIrbInput(code) {
-    const lines = code.split('\n');
-    this.evalInPage(`
-      (function() {
-        const io = window.picorubyIrb;
-        if (!io || io.active !== true) return false;
-        for (const line of ${JSON.stringify(lines)}) io.input.push(line);
-        return true;
-      })()
-    `).then(sent => {
-      if (sent) {
-        // IRB answers in some milliseconds: do not wait for the next poll
-        setTimeout(() => this.pollIrb(), 50);
-      } else {
-        this.appendReplError('No binding.irb session runs');
+      if (state.output) this.term.write(state.output);
+      if (!state.active && this.active) this.exitSession();
+      if (state.waiting !== this.waiting) {
+        this.waiting = state.waiting;
+        this.updateSessionStatus();
       }
-    }).catch(err => {
-      this.appendReplError('DevTools error: ' + err.message);
+    }).catch(() => {}).finally(() => {
+      const ms = this.active ? POLL_ACTIVE_MS : POLL_IDLE_MS;
+      this.pollTimer = setTimeout(() => this.poll(), ms);
     });
   }
 
-  // Shows the text up to the last newline, and keeps the rest (the
-  // prompt) as the prompt of the input line
-  appendIrbOutput(text) {
-    const buf = this.irbPrompt + text;
-    const idx = buf.lastIndexOf('\n');
-    if (0 <= idx) {
-      this.appendIrbText(buf.slice(0, idx));
+  enterSession() {
+    this.active = true;
+    this.starting = false;
+    this.updateSessionStatus();
+    this.term.focus();
+  }
+
+  exitSession() {
+    this.active = false;
+    this.pendingInput = [];
+    this.term.write('\n' + IDLE_HINT);
+    this.updateSessionStatus();
+  }
+
+  updateSessionStatus() {
+    if (!this.active) {
+      this.updateStatus('Connected to PicoRuby');
+      return;
     }
-    this.irbPrompt = buf.slice(idx + 1);
-    this.updatePrompt();
-    this.replOutput.scrollTop = this.replOutput.scrollHeight;
-  }
-
-  appendIrbText(text) {
-    this.clearEmptyState();
-    const div = document.createElement('div');
-    div.className = 'repl-irb-output';
-    div.textContent = text;
-    this.replOutput.insertBefore(div, this.currentInputLine);
-  }
-
-  enterIrbMode() {
-    this.inIrb = true;
-    this.irbPrompt = '';
-    this.updatePrompt();
-    this.updateStatus('binding.irb: type exit to resume the program', true);
-    if (this.inputEditable) {
-      this.inputEditable.focus();
-      this.moveCursorToEnd();
+    let message = 'IRB: type exit to resume the program';
+    if (0 < this.waiting) {
+      message += ` (${this.waiting} binding.irb waiting for this session)`;
     }
-  }
-
-  exitIrbMode() {
-    if (this.irbPrompt) this.appendIrbText(this.irbPrompt);
-    this.inIrb = false;
-    this.irbPrompt = '';
-    this.updatePrompt();
-    this.updateStatus('Connected to PicoRuby');
-    this.replOutput.scrollTop = this.replOutput.scrollHeight;
-  }
-
-  // -- REPL --
-
-  getPromptText() {
-    if (this.inIrb) return this.irbPrompt;
-    const num = String(this.lineNumber).padStart(3, '0');
-    return `irb:${num}> `;
-  }
-
-  updatePrompt() {
-    if (!this.currentInputLine) return;
-    const prompt = this.currentInputLine.querySelector('.repl-prompt');
-    if (!prompt) return;
-    prompt.textContent = this.getPromptText();
-    if (this.inIrb) {
-      prompt.classList.add('debug');
-    } else {
-      prompt.classList.remove('debug');
-    }
+    this.updateStatus(message, true);
   }
 
   // -- Helper methods --
-
-  appendReplInfo(message) {
-    this.clearEmptyState();
-    const div = document.createElement('div');
-    div.className = 'repl-info';
-    div.textContent = message;
-    this.replOutput.insertBefore(div, this.currentInputLine);
-    this.replOutput.scrollTop = this.replOutput.scrollHeight;
-  }
-
-  appendReplError(message) {
-    this.clearEmptyState();
-    const div = document.createElement('div');
-    div.className = 'repl-error';
-    div.textContent = message;
-    this.replOutput.insertBefore(div, this.currentInputLine);
-    this.replOutput.scrollTop = this.replOutput.scrollHeight;
-  }
-
-  clearEmptyState() {
-    const empty = this.replOutput.querySelector('.empty-state');
-    if (empty) empty.remove();
-  }
 
   updateStatus(message, paused) {
     this.status.textContent = message;
@@ -451,38 +298,6 @@ class PicoRubyDebugger {
     const div = document.createElement('div');
     div.textContent = text;
     return div.innerHTML;
-  }
-
-  copyToClipboard(text, btn) {
-    const done = () => {
-      btn.textContent = 'Copied!';
-      btn.classList.add('copied');
-      setTimeout(() => {
-        btn.textContent = 'Copy';
-        btn.classList.remove('copied');
-      }, 1500);
-    };
-
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done).catch(() => {
-        this.copyFallback(text);
-        done();
-      });
-    } else {
-      this.copyFallback(text);
-      done();
-    }
-  }
-
-  copyFallback(text) {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    document.body.removeChild(ta);
   }
 
   // -- Component Debug Mode (Funicular) --

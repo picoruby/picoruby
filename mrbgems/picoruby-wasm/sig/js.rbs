@@ -81,6 +81,7 @@ module JS
     def shift: () -> untyped
     def parse: (String text) -> untyped
     def keys: (JS::Object object) -> JS::Object
+    def splice: (Integer start, ?Integer delete_count) -> JS::Object
     def content: () -> String
     def classList: () -> JS::Object
     def add: (*String class_names) -> bool

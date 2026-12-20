@@ -136,10 +136,11 @@
         <li>Open DevTools (F12) and select the <strong>PicoRuby</strong> tab.</li>
         <li>Click the <strong>Start Tutorial</strong> button below.</li>
         <li>Follow the numbered steps in order. Each step tells you
-          what to type in the input at the bottom of the PicoRuby panel.</li>
+          what to type in the terminal of the PicoRuby panel.</li>
       </ol>
       <p class="note">
-        <code>binding.irb</code> starts IRB of CRuby in the panel. The first
+        <code>binding.irb</code> starts IRB of CRuby in the terminal of the
+        panel. The first
         <code>binding.irb</code> fetches <code>irb-gems.json</code> (about
         6 MB) and loads IRB, so the first prompt takes a few seconds.
         While IRB waits for a line, only the task that called
@@ -189,7 +190,7 @@ answer = "#{name} v#{total}"</code></pre>
 
       <!-- ====== Pause 1 ====== -->
       <div class="pause-label">Pause 1 &mdash; Learning the basics</div>
-      <p>The panel shows the prompt of IRB, such as
+      <p>The terminal shows the prompt of IRB, such as
          <code>irb(Object):001&gt;</code>.</p>
 
       <div class="step">
@@ -202,9 +203,14 @@ answer = "#{name} v#{total}"</code></pre>
       </div>
 
       <div class="step">
-        <div class="step-heading"><span class="step-num">2</span>Call a method</div>
-        Type: <code>langs.size</code>
+        <div class="step-heading"><span class="step-num">2</span>Complete a method name</div>
+        Type: <code>langs.siz</code>
         <div class="expected">
+          A list of candidates appears under the input while you type.
+        </div>
+        Press <code>Tab</code>, then <code>Enter</code>.
+        <div class="expected">
+          Tab completes the input to <code>langs.size</code>.
           <em>=&gt; 3</em>
         </div>
       </div>
@@ -343,10 +349,10 @@ answer = "#{name} v#{total}"</code></pre>
       </div>
 
       <p class="note">
-        <strong>Note:</strong> One IRB session runs at a time. A
-        <code>binding.irb</code> while a session runs returns
-        <code>nil</code> at once. When no session runs, the input of the
-        panel evaluates Ruby at the top level.
+        <strong>Note:</strong> One IRB session runs at a time. When no
+        session runs, press Enter in the terminal to start IRB at the top
+        level. While it runs, a <code>binding.irb</code> of the program
+        waits until you type <code>exit</code>.
       </p>
     </div>
 

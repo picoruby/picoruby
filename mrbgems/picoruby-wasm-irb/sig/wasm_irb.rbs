@@ -2,10 +2,11 @@ module WasmIRB
   # the Gemfile.lock of picoruby-bin-picoirb, from a file that mrbgem.rake writes
   LOCKFILE: String
   POLL_MS: Integer
+  WAIT_MS: Integer
 
   self.@gem_path: Array[String]
   self.@gems_url: String?
-  self.@active: bool
+  self.@owner: Task?
   self.@input_method: Class?
 
   def self.gem_path: () -> Array[String]
@@ -16,25 +17,52 @@ module WasmIRB
   def self.install_gems: (String dir) -> void
   def self.io: () -> JS::Object
   def self.start: (Binding binding, bool show_code) -> nil
-  def self.flush: (JS::Object js, StringIO out) -> void
+  def self.start_toplevel: () -> bool
+  def self.js_int: (untyped value, Integer default) -> Integer
+  def self.winsize: (JS::Object js) -> [Integer, Integer]
+  private def self.wait_for_session: () -> void
+  private def self.session: (Binding binding, bool show_code) -> void
   private def self.mkdir_p: (String dir) -> void
 
-  module Input
-    @js: JS::Object
-    @out: StringIO
-    @prompt: String
-    @line_no: Integer
-    @line: Array[String]
+  module TerminalInputMethod
+    @stdin: Terminal::In
+    @stdout: Terminal::Out
 
-    def initialize: (JS::Object js, StringIO out) -> void
-    def gets: () -> String
-    def eof?: () -> bool
-    def readable_after_eof?: () -> bool
-    def prompting?: () -> bool
-    def line: (Integer line_no) -> String?
-    def encoding: () -> Encoding
-    def inspect: () -> String
-    private def next_line: () -> untyped
+    def initialize: (untyped completor, Terminal::In input, Terminal::Out out) -> void
+  end
+
+  module Terminal
+    class In
+      @js: JS::Object
+      @bytes: Array[Integer]
+      @out: Out?
+
+      def initialize: (JS::Object js) -> void
+      attr_accessor out: Out?
+      def wait_readable: (?Float? timeout) -> In?
+      def getbyte: () -> Integer?
+      def getc: () -> String?
+      def ungetc: (untyped c) -> nil
+      def readpartial: (Integer maxlen) -> String
+      def tty?: () -> bool
+      def raw: (**untyped) { (In) -> untyped } -> untyped
+      def raw!: (**untyped) -> nil
+      def cooked!: (**untyped) -> nil
+      def winsize: () -> [Integer, Integer]
+      def winsize=: (untyped size) -> void
+      def external_encoding: () -> Encoding
+      private def fill: () -> void
+    end
+
+    class Out < StringIO
+      @js: JS::Object
+
+      def initialize: (JS::Object js) -> void
+      def write: (*untyped args) -> Integer
+      def drain: () -> void
+      def tty?: () -> bool
+      def winsize: () -> [Integer, Integer]
+    end
   end
 
   module BindingIRB : Binding
@@ -52,6 +80,13 @@ module IRB
   class InputMethod
   end
 
+  class RelineInputMethod < InputMethod
+    def initialize: (untyped completor) -> void
+  end
+
+  class RegexpCompletor
+  end
+
   class WorkSpace
     def initialize: (Binding binding) -> void
     def code_around_binding: () -> String
@@ -66,4 +101,13 @@ module IRB
     def context: () -> Context
     def run: (Hash[Symbol, untyped] conf) -> untyped
   end
+end
+
+# The parts of Reline that WasmIRB calls. Reline comes from a gem at run
+# time and has no RBS here.
+module Reline
+  def self.input=: (untyped io) -> untyped
+  def self.output=: (untyped io) -> untyped
+  def self.add_dialog_proc: (Symbol name, untyped p) -> void
+  def self.dig_perfect_match_proc=: (untyped p) -> untyped
 end

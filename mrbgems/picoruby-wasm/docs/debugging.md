@@ -1,7 +1,7 @@
 # Debugging PicoRuby.wasm Applications
 
-PicoRuby.wasm ships with a Chrome DevTools extension. The extension gives an
-interactive Ruby REPL, IRB of CRuby on `binding.irb`, and an inspector of
+PicoRuby.wasm ships with a Chrome DevTools extension. The extension gives a
+terminal that runs IRB of CRuby, IRB on `binding.irb`, and an inspector of
 Funicular components.
 
 ## Requirements
@@ -11,7 +11,7 @@ Funicular components.
 
 The debug API (`mrb_eval_string` and others) is compiled only into debug builds.
 Production builds (`@latest`) do not include it.
-When the extension detects a release build it shows an error and the REPL
+When the extension detects a release build it shows an error and the terminal
 remains inactive.
 
 ## Installation
@@ -60,15 +60,28 @@ def calculate(x, y)
 end
 ```
 
-When the program reaches `binding.irb`, the panel shows the code around the
-line and the prompt of IRB, such as `irb(#<Calculator>):001>`. Use the
-commands of IRB, such as `show_source`, `ls` and `help`. Type `exit` to
+When the program reaches `binding.irb`, the terminal of the panel shows the
+code around the line and the prompt of IRB, such as `irb(#<Calculator>):001>`.
+Use the commands of IRB, such as `show_source`, `ls` and `help`. Type `exit` to
 resume the program.
 
+IRB reads the keys through Reline, as in a terminal of CRuby:
+
+- Completion candidates appear while you type. Press Tab to select one.
+- IRB colors the input and the results.
+- Multiline input, such as a `def`, gets the indentation of IRB.
+- The up and down arrow keys move through the history of the session.
+
+The session does not save the history, and IRB shows no document dialog. The
+wasm module has no ri data for the dialog.
+
 The session runs in the task that called `binding.irb`. While IRB waits for a
-line, this task sleeps, and the other tasks and the page continue. Call
+key, this task sleeps, and the other tasks and the page continue. Call
 `binding.irb` in a task. An event handler that runs synchronously cannot wait.
-A second `binding.irb` while a session runs returns `nil` at once.
+
+One session runs at a time. A `binding.irb` of another task waits until the
+session ends. The status bar of the panel shows the number of them. A
+`binding.irb` in the code of the session returns `nil` at once.
 
 The gem `picoruby-wasm-irb` gives `Binding#irb` in debug builds only. It loads
 IRB and its gems from `WasmIRB.gem_path` (default `["/picoruby/gems"]`) in the
@@ -90,25 +103,24 @@ It contains about 5.8 MB of Ruby files (about 0.9 MB with gzip).
 The fetch and the load of IRB occur again after each page load. The HTTP
 cache of the browser keeps `irb-gems.json` between page loads.
 
-## REPL
+## IRB at the top level
 
-The REPL is available at all times. When no IRB session runs, the REPL
-evaluates expressions in the top-level context.
+When no session runs, press Enter in the terminal. IRB then starts on
+`TOPLEVEL_BINDING` in a new task of the page:
 
 ```
-irb:001> 1 + 1
-=> 2
-irb:002> MyClass.instance_methods(false)
+irb(main):001> MyClass.instance_methods(false)
 => [:foo, :bar]
+irb(main):002> exit
 ```
 
-Input history is navigable with the up/down arrow keys.
-The **Copy** button on each entry copies the input and output together.
+While this session runs, a `binding.irb` of the program waits. Type `exit` to
+let it start.
 
 ## Funicular component inspector
 
 When the page uses [Funicular](https://picoruby.org/funicular) with the debug
-global enabled, a **Components** panel appears alongside the REPL:
+global enabled, a **Components** panel appears alongside the terminal:
 
 ```ruby
 $__funicular_debug__ = true
@@ -133,13 +145,22 @@ The JavaScript calls into the WASM module via `window.picorubyModule.ccall`:
 | `mrb_get_component_debug_info`  | Funicular component tree           |
 | `mrb_get_component_state_by_id` | Funicular component state          |
 
-An IRB session uses no C function. Its input and output go through
-`window.picorubyIrb`, a JavaScript object with these properties:
+The panel calls `mrb_eval_string` with `WasmIRB.start_toplevel` to start IRB
+at the top level. An IRB session uses no other C function. Its bytes go
+through `window.picorubyIrb`, a JavaScript object with these properties:
 
-| Property | Purpose                                                 |
-|----------|---------------------------------------------------------|
-| `active` | `true` while a session runs                             |
-| `input`  | an Array of lines for IRB: the extension pushes them    |
-| `output` | an Array of text that IRB wrote: the extension takes it |
+| Property  | Purpose                                                          |
+|-----------|------------------------------------------------------------------|
+| `active`  | `true` while a session runs                                      |
+| `input`   | an Array of strings from the terminal: the extension pushes them |
+| `output`  | an Array of strings for the terminal: the extension takes them   |
+| `rows`    | the number of rows of the terminal: the extension sets it        |
+| `cols`    | the number of columns of the terminal: the extension sets it     |
+| `waiting` | the number of `binding.irb` calls that wait for the session      |
 
-The extension reads `window.picorubyIrb` every 200 ms.
+Each string of `input` is what the terminal sent at once: one key, or a
+paste. Reline treats the bytes that come together as a paste, in which Enter
+is a newline. The extension pushes each string as it is.
+
+The extension reads `window.picorubyIrb` every 20 ms while a session runs,
+and every 200 ms at other times.

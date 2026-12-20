@@ -1,13 +1,20 @@
-# Binding#irb of the wasm debug build: IRB of CRuby on the binding. Its
-# input and output go through globalThis.picorubyIrb, the JavaScript
-# object that the DevTools panel of the debugger reads and writes:
+# Binding#irb of the wasm debug build: IRB of CRuby with Reline on the
+# binding, in the terminal (xterm.js) of the DevTools panel of the
+# debugger. The bytes of the terminal go through globalThis.picorubyIrb,
+# the JavaScript object that the panel reads and writes:
 #
-#   active  true while a session runs
-#   input   an Array of lines for IRB to read: the panel pushes them
-#   output  an Array of text that IRB wrote: the panel takes it
+#   active   true while a session runs
+#   input    an Array of strings that the terminal sent: the keys
+#   output   an Array of strings for the terminal: the panel takes them
+#   rows     the size of the terminal: the panel sets them
+#   cols
+#   waiting  the number of binding.irb calls that wait for the session
 #
-# The session runs in the task that called binding.irb. While IRB waits
-# for a line, the task sleeps, and the other tasks and the page go on.
+# The session runs in the task that called binding.irb. While Reline
+# waits for a key, the task sleeps, and the other tasks and the page go
+# on. One session runs at a time: a binding.irb of another task waits
+# until the session ends, and a binding.irb in the session's own task
+# returns nil at once.
 #
 # The first session fetches the Ruby files of IRB and its gems, the gems
 # of WasmIRB::LOCKFILE, from irb-gems.json beside picoruby.js (`rake
@@ -17,11 +24,14 @@
 
 module WasmIRB
   # The time between two looks at the input, in milliseconds
-  POLL_MS = 20
+  POLL_MS = 10
+  # The time between two looks at a running session, in milliseconds
+  WAIT_MS = 50
 
   @gem_path = ["/picoruby/gems"]
   @gems_url = nil
-  @active = false
+  @owner = nil
+  @input_method = nil
 
   class << self
     # The directories that have the gems of the lock. When the first one
@@ -30,9 +40,9 @@ module WasmIRB
     # The URL of irb-gems.json, in place of the one beside picoruby.js
     attr_writer :gems_url
 
-    # Puts the gems of the lock on $LOAD_PATH, loads IRB, and returns the
-    # class of the input method. Raises LoadError, with one line for each
-    # part of the message, when the gems cannot be loaded.
+    # Puts the gems of the lock on $LOAD_PATH, loads IRB and Reline, and
+    # returns the class of the input method. Raises LoadError, with one
+    # line for each part of the message, when the gems cannot be loaded.
     def setup
       input_method = @input_method
       return input_method if input_method
@@ -57,8 +67,12 @@ module WasmIRB
         ].join("\n")
       end
       require "irb"
-      klass = Class.new(IRB::InputMethod)
-      klass.include(Input)
+      require "reline"
+      # IRB::RelineInputMethod opens STDIN and STDOUT, and its gets gives
+      # them to Reline each time: the subclass puts the terminal in their
+      # place
+      klass = Class.new(IRB::RelineInputMethod)
+      klass.include(TerminalInputMethod)
       @input_method = klass
     end
 
@@ -122,60 +136,117 @@ module WasmIRB
       io[:active] = false
       io[:input] = JS.global.create_array
       io[:output] = JS.global.create_array
+      io[:rows] = 24
+      io[:cols] = 80
+      io[:waiting] = 0
       JS.global[:picorubyIrb] = io
       io
     end
 
-    # Runs an IRB session on binding. Returns nil at once when a session
-    # runs already, as the panel has one input and one output.
+    # Runs an IRB session on binding. Returns nil at once when the session
+    # of this task runs already; waits while a session of another task
+    # runs.
     def start(binding, show_code)
-      return nil if @active
-      # Set before setup, which can wait for the gems: a binding.irb of
-      # another task meanwhile returns nil too
-      @active = true
+      task = Task.current
+      owner = @owner
+      return nil if owner && owner == task
+      wait_for_session if owner
+      @owner = task
       begin
-        input_method = setup
-        path = binding.source_location&.first
-        unless IRB.initialized?
-          IRB.setup(path, argv: [])
-          # IRB.setup takes no prompt and verbose messages, since STDIN is
-          # not a TTY: the panel shows a prompt and no such messages
-          IRB.conf[:PROMPT_MODE] = :DEFAULT
-          IRB.conf[:VERBOSE] = false
-        end
-        js = io
-        out = StringIO.new
-        stdout = $stdout
-        stderr = $stderr
-        js[:active] = true
-        # What the code of the session writes goes to the panel too
-        $stdout = out
-        $stderr = out
-        begin
-          workspace = IRB::WorkSpace.new(binding)
-          out.print(workspace.code_around_binding) if show_code
-          irb = IRB::Irb.new(workspace, input_method.new(js, out), from_binding: true)
-          irb.context.irb_path = File.expand_path(path) if path
-          irb.run(IRB.conf)
-        ensure
-          flush(js, out)
-          $stdout = stdout
-          $stderr = stderr
-          js[:active] = false
-        end
+        session(binding, show_code)
       ensure
-        @active = false
+        @owner = nil
       end
       nil
     end
 
-    # Moves the text of out to the output of js
-    def flush(js, out)
-      text = out.string
-      return if text.empty?
-      output = js[:output]
-      output.push(text) if output.is_a?(JS::Object)
-      out.string = ""
+    # Starts an IRB session on TOPLEVEL_BINDING in a new task, unless a
+    # session runs. The panel calls this when Enter is pressed outside a
+    # session. A failure goes to the terminal.
+    def start_toplevel
+      return false if @owner
+      Task.new do
+        begin
+          WasmIRB.start(TOPLEVEL_BINDING, false)
+        rescue Exception => e
+          output = WasmIRB.io[:output]
+          if output.is_a?(JS::Object)
+            output.push("#{e.class}: #{e.message}\n")
+          end
+        end
+      end
+      true
+    end
+
+    # A number of JavaScript as an Integer, or default for anything else
+    def js_int(value, default)
+      return value if value.is_a?(Integer)
+      return value.to_i if value.is_a?(Float)
+      default
+    end
+
+    # The size of the terminal that the panel set
+    def winsize(js)
+      [js_int(js[:rows], 24), js_int(js[:cols], 80)]
+    end
+
+    private def wait_for_session
+      js = io
+      js[:waiting] = js_int(js[:waiting], 0) + 1
+      begin
+        sleep_ms WAIT_MS while @owner
+      ensure
+        js[:waiting] = js_int(js[:waiting], 1) - 1
+      end
+    end
+
+    private def session(binding, show_code)
+      input_method = setup
+      path = binding.source_location&.first
+      unless IRB.initialized?
+        IRB.setup(path, argv: [])
+        # IRB.setup takes no prompt and verbose messages, since STDIN is
+        # not a TTY: the terminal is one
+        IRB.conf[:PROMPT_MODE] = :DEFAULT
+        IRB.conf[:VERBOSE] = false
+        # Nowhere to save the history in a page
+        IRB.conf[:SAVE_HISTORY] = nil
+        # ENV of a page has no TERM, from which IRB decides on colors
+        IRB.conf[:USE_COLORIZE] = true
+      end
+      js = io
+      # Keys pressed before the session are not for it
+      queue = js[:input]
+      queue.splice(0) if queue.is_a?(JS::Object)
+      input = Terminal::In.new(js)
+      out = Terminal::Out.new(js)
+      input.out = out
+      stdout = $stdout
+      stderr = $stderr
+      js[:active] = true
+      # What the code of the session writes goes to the terminal too
+      $stdout = out
+      $stderr = out
+      begin
+        Reline.input = input
+        Reline.output = out
+        im = input_method.new(IRB::RegexpCompletor.new, input, out)
+        # No ri data in the module: no document dialog, and no document
+        # on a perfect match
+        Reline.add_dialog_proc(:show_doc, nil)
+        Reline.dig_perfect_match_proc = nil
+        workspace = IRB::WorkSpace.new(binding)
+        out.print(workspace.code_around_binding) if show_code
+        irb = IRB::Irb.new(workspace, im, from_binding: true)
+        # A script of the page has no file, such as "-e"
+        irb.context.irb_path = File.expand_path(path) if path && File.exist?(path)
+        irb.run(IRB.conf)
+      ensure
+        out.drain
+        $stdout = stdout
+        $stderr = stderr
+        js[:active] = false
+      end
     end
 
     private def mkdir_p(dir)
@@ -185,60 +256,135 @@ module WasmIRB
     end
   end
 
-  # The methods of the input method of IRB. WasmIRB.setup puts them on a
-  # subclass of IRB::InputMethod, which exists after IRB is loaded.
-  module Input
-    def initialize(js, out)
-      @js = js
-      @out = out
-      @prompt = ""
-      @line_no = 0
-      @line = []
+  # The initialize of the input method: WasmIRB.setup includes it in a
+  # subclass of IRB::RelineInputMethod, which exists after IRB is loaded
+  module TerminalInputMethod
+    def initialize(completor, input, out)
+      super(completor)
+      @stdin = input
+      @stdout = out
     end
+  end
 
-    # Writes the prompt and waits for a line. The panel shows the line
-    # after the prompt itself.
-    def gets
-      @out.print(@prompt)
-      WasmIRB.flush(@js, @out)
-      line = next_line
-      while line.nil?
-        sleep_ms POLL_MS
-        line = next_line
+  # The terminal of the panel as the IO objects that Reline and IRB use
+  module Terminal
+    # The keys from globalThis.picorubyIrb.input, as bytes. Each string of
+    # the input is what the terminal sent at once, such as one key or a
+    # paste. In takes one string at a time, and wait_readable(0) looks at
+    # the rest of that string only: Reline takes the bytes that are ready
+    # after a key for a paste, in which Enter is a newline.
+    class In
+      def initialize(js)
+        @js = js
+        @bytes = []
+        @out = nil
       end
-      line = line.to_s
-      line += "\n" unless line.end_with?("\n")
-      @line[@line_no += 1] = line
+
+      # The output, which wait_readable drains before it sleeps
+      attr_accessor :out
+
+      def wait_readable(timeout = nil)
+        @out&.drain
+        return (@bytes.empty? ? nil : self) if timeout == 0
+        deadline = timeout ? Time.now + timeout : nil
+        while true
+          fill if @bytes.empty?
+          return self unless @bytes.empty?
+          return nil if deadline && deadline <= Time.now
+          sleep_ms POLL_MS
+        end
+      end
+
+      def getbyte
+        wait_readable
+        @bytes.shift
+      end
+
+      def getc
+        b = getbyte
+        b&.chr
+      end
+
+      def ungetc(c)
+        c.to_s.bytes.reverse_each { |b| @bytes.unshift(b) }
+        nil
+      end
+
+      def readpartial(maxlen)
+        wait_readable
+        s = String.new
+        while 0 < maxlen && !@bytes.empty?
+          s << @bytes.shift.to_i.chr
+          maxlen -= 1
+        end
+        s
+      end
+
+      def tty?
+        true
+      end
+
+      def raw(**)
+        yield self
+      end
+
+      def raw!(**)
+        nil
+      end
+
+      def cooked!(**)
+        nil
+      end
+
+      def winsize
+        WasmIRB.winsize(@js)
+      end
+
+      def winsize=(_size)
+      end
+
+      def external_encoding
+        Encoding::UTF_8
+      end
+
+      # Takes the next string of the input, if any
+      private def fill
+        queue = @js[:input]
+        return unless queue.is_a?(JS::Object)
+        s = queue.shift
+        s.to_s.each_byte { |b| @bytes << b } unless s.nil?
+      end
     end
 
-    def eof?
-      false
-    end
+    # The text for globalThis.picorubyIrb.output
+    class Out < StringIO
+      def initialize(js)
+        super()
+        @js = js
+      end
 
-    def readable_after_eof?
-      true
-    end
+      def write(*args)
+        n = super
+        drain
+        n
+      end
 
-    def prompting?
-      true
-    end
+      # Moves what was written to the output of the page
+      def drain
+        text = string
+        return if text.empty?
+        self.string = ""
+        output = @js[:output]
+        output.push(text) if output.is_a?(JS::Object)
+      end
 
-    def line(line_no)
-      @line[line_no]
-    end
+      def tty?
+        true
+      end
 
-    def encoding
-      Encoding::UTF_8
-    end
-
-    def inspect
-      "WasmIRB input method"
-    end
-
-    # The first line of the input, taken from it, or nil when there is none
-    private def next_line
-      input = @js[:input]
-      input.is_a?(JS::Object) ? input.shift : nil
+      def winsize
+        WasmIRB.winsize(@js)
+      end
     end
   end
 
