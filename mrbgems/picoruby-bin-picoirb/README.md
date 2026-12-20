@@ -24,10 +24,28 @@ Then run `rake picoirb:gems` again.
 `picoirb` takes the options of IRB (`-v`, `--noautocomplete` and the others).
 It reads `~/.irbrc` and writes `~/.irb_history`, as the `irb` of CRuby does.
 
+## binding.irb
+
+Any program of the host build can call `binding.irb`, with no `require`.
+This is the same as in CRuby:
+
+```ruby
+def f
+  x = 42
+  binding.irb   # IRB starts here, and sees x
+end
+f
+```
+
+The first call loads IRB from the gems below.
+IRB then replaces `Binding#irb` with its own, and the call goes on to it.
+When a gem is missing, `binding.irb` raises `LoadError`.
+The message names the missing gems.
+
 ## The gems
 
 `Gemfile.lock` of this gem sets the version of each gem.
-The build puts the lock into the executable, because an installed `picoirb` has no source tree.
+The build puts the lock into every executable of the host build, because an installed one has no source tree.
 
 - `irb`, `reline`, `pp` and `prism`, and their dependencies.
 - The default gems of CRuby that IRB requires at start (`delegate`, `fileutils`, `forwardable`, `shellwords`, `singleton`, `tempfile`, `tmpdir`).
@@ -50,15 +68,16 @@ Keep only the `ruby` platform in the lock (`bundle lock --remove-platform`).
 
 ## Where picoirb looks for the gems
 
-`picoirb` looks in these directories, in this order:
+`picoirb` and `binding.irb` look in these directories, in this order:
 
-1. `lib/picoruby/gems` next to the `bin` directory of the executable.
-   For `bin/picoirb` of the repository, this is `build/host/lib/picoruby/gems`.
+1. `lib/picoruby/gems` next to the `bin` directory of the executable (`RbConfig::CONFIG["prefix"]`).
+   For `bin/picoirb` and `bin/picoruby` of the repository, this is `build/host/lib/picoruby/gems`.
 2. The directories of `GEM_PATH` and `GEM_HOME`.
 
 The directories of `RUBYLIB` come before the gems on `$LOAD_PATH`, as in CRuby.
 
 When a gem is missing, `picoirb` shows the missing gems and stops with the exit status 1.
+`binding.irb` raises `LoadError` instead.
 
 ## rbenv
 

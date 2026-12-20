@@ -1,9 +1,11 @@
 module PicoIRB
-  # defined by picoirb.c
-  EXECUTABLE: String
+  # the Gemfile.lock of this gem, from a file that mrbgem.rake writes
   LOCKFILE: String
 
   def self.gem_path: () -> Array[String]
-  def self.abort_with: (Array[String] lines) -> bot
   def self.setup: () -> void
+end
+
+class Binding
+  def irb: () -> untyped
 end
