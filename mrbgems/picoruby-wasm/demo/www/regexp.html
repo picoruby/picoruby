@@ -241,11 +241,11 @@
         results << assert_equal("Hello ", md_hira.pre_match, "UTF-8: hiragana class pre_match")
         results << assert_equal(" World", md_hira.post_match, "UTF-8: hiragana class post_match")
 
-        # Unicode property escape requires the 'u' flag, which we auto-add.
-        # NOTE: JS RegExp accepts \p{Script=Hiragana} (or sc=Hiragana). The
-        # Onigmo shorthand \p{Hiragana} is not portable to JS RegExp.
-        md_prop = Regexp.new("\\p{sc=Hiragana}+").match("Hello こんにちは World")
-        results << assert_equal("こんにちは", md_prop[0], "UTF-8: \\p{sc=Hiragana} match (auto-u flag)")
+        # Character properties. picoruby-regexp knows the POSIX class
+        # names (Alpha, Digit, Lower, Upper, Word and so on), not scripts.
+        md_prop = Regexp.new("\\p{Lower}+").match("ABabcD")
+        results << assert_equal("abc", md_prop[0], "\\p{Lower} match")
+        results << assert_equal("AB", "abABc"[Regexp.new("\\P{Lower}+")], "\\P{Lower} match")
 
         # Multiple captures spanning multibyte boundaries.
         md_caps = Regexp.new("(\\d+)(\\D+)(\\d+)").match("12あいう34")
@@ -259,7 +259,7 @@
         results << assert_equal(5, md_caps.begin(3), "UTF-8: cap3 begin")
         results << assert_equal(7, md_caps.end(3), "UTF-8: cap3 end")
 
-        # Astral plane (emoji): 'u' flag should make . match a full code point.
+        # Astral plane (emoji): . matches a full code point.
         md_emoji = Regexp.new("a(.)b").match("a😀b")
         results << assert_equal("😀", md_emoji[1], "UTF-8: astral . capture")
         results << assert_equal(1, md_emoji.begin(1), "UTF-8: astral begin")
@@ -306,6 +306,35 @@
         results << assert_equal(1,
           "a😀b" =~ Regexp.new("😀"),
           "UTF-8: =~ char index across astral")
+
+        # ---- Ruby syntax and methods (the JS RegExp did not have them) ----
+
+        # String#scan and String#split with a Regexp
+        results << assert_equal(["1", "2"], "a1b2".scan(/\d/), "String#scan")
+        results << assert_equal([["k1", "v1"], ["k2", "v2"]],
+          "k1=v1 k2=v2".scan(/(\w+)=(\w+)/),
+          "String#scan with groups")
+        results << assert_equal(["a", "😀", "b"], "a😀b".scan(/./), "UTF-8: String#scan by code point")
+        results << assert_equal(["a", "b", "c"], "a, b,c".split(/,\s*/), "String#split with a Regexp")
+
+        # $~, $1 and named captures
+        "k=v" =~ /(?<key>\w+)=(?<val>\w+)/
+        results << assert_equal("k", $~[:key], "$~[:key] named capture")
+        results << assert_equal("v", $2, "$2 after =~")
+        results << assert_equal(["key", "val"], $~.names, "MatchData#names")
+        "xa.by".sub("a.b", "-")
+        results << assert_equal("x", $~.pre_match, "$~ after sub with a String pattern")
+
+        # Anchors, escapes, POSIX brackets and the x flag
+        results << assert_equal(nil, "ab\ncd" =~ /\Acd/, "\\A matches only at the start of the string")
+        results << assert_equal(3, "ab\ncd" =~ /^cd/, "^ matches at the start of a line")
+        results << assert_equal(0, "dead" =~ /\h+\z/, "\\h and \\z")
+        results << assert_equal(1, "x1y" =~ /[[:digit:]]/, "POSIX bracket [[:digit:]]")
+        results << assert_equal(true, "abc".match?(/a b c/x), "x flag ignores spaces")
+
+        # sub and gsub with a String pattern match the String as it is
+        results << assert_equal("a-b-c", "a.b.c".gsub(".", "-"), "gsub with a String pattern")
+        results << assert_equal("&lt;b&gt;", "<b>".gsub("<", "&lt;").gsub(">", "&gt;"), "gsub String pattern: HTML escape")
 
         pass_count = 0
         fail_count = 0
