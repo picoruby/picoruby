@@ -14,3 +14,7 @@ npm/mrbc/debug/mrbc.js
 npm/mrbc/debug/mrbc.wasm
 npm/mrbc/package.json
 npm/**/*.tgz
+# What "Pack extension" of chrome://extensions writes beside debugger/:
+# the package and its private key
+debugger.crx
+debugger.pem
