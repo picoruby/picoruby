@@ -22,6 +22,17 @@ MRuby::Gem::Specification.new('picoruby-require') do |spec|
   # picogems to be required in Ruby
   picogems = Hash.new
   mgems = Array.new
+  # The gems the build initializes on require instead of at boot (mruby's
+  # spec.lazy_init; the mruby VM only): the name require takes => the
+  # mrbgem name, for mrb_gem_init_by_name(). They are not loaded features
+  # at boot, and extern initializes them.
+  lazy_gems = Hash.new
+  # The CRuby feature that an mruby gem stands for, required under that
+  # name too: a CRuby library says require "monitor", not "task-monitor"
+  cruby_features = {
+    "task-thread" => "thread",
+    "task-monitor" => "monitor",
+  }
   task :collect_gems => "#{mrbgems_dir}/gem_init.c" do
     build.gems.each do |gem|
       if gem.name.start_with?("picoruby-") && !gem.name.start_with?("picoruby-bin-")
@@ -33,17 +44,27 @@ MRuby::Gem::Specification.new('picoruby-require') do |spec|
                       else
                         "NULL"
                       end
-        picogems[gem.require_name || File.basename(mrbfile, ".c")] = {
+        require_name = gem.require_name || File.basename(mrbfile, ".c")
+        picogems[require_name] = {
           mrbfile: mrbfile,
           initializer: initializer
         }
+        # built in, as the mruby gems are: require only says so
+        mgems.concat(gem.require_features)
+        if gem.lazy_init
+          lazy_gems[require_name] = gem.name
+          gem.require_features.each { |feature| lazy_gems[feature] = gem.name }
+        end
         rbfiles = Dir.glob("#{gem.dir}/mrblib/**/*.rb").sort
         unless rbfiles.empty?
-          file mrbfile => rbfiles do |t|
+          # The mrbc binary is a prerequisite, as it is for every gem's
+          # gem_init.c (lib/mruby/gem.rb). Without it, this task runs before
+          # mrbc is built when the gem list puts picoruby-require early.
+          file mrbfile => [build.mrbcfile, *rbfiles] do |t|
             mkdir_p File.dirname(t.name)
             File.open(t.name, 'w') do |f|
               name = "picogem_#{File.basename(t.name, ".c").gsub('-','_')}"
-              mrbc.run(f, t.prerequisites, name, cdump: false)
+              mrbc.run(f, rbfiles, name, cdump: false)
               if initializer != "NULL"
                 f.puts
                 f.puts "void #{initializer}(mrbc_vm *vm);"
@@ -52,7 +73,13 @@ MRuby::Gem::Specification.new('picoruby-require') do |spec|
           end
         end
       elsif gem.name.start_with?("mruby-")
-        mgems << gem.name.sub(/\Amruby-?/,'')
+        mgem = gem.name.sub(/\Amruby-?/,'')
+        mgems << mgem
+        mgems << cruby_features[mgem] if cruby_features[mgem]
+        if gem.lazy_init
+          lazy_gems[mgem] = gem.name
+          lazy_gems[cruby_features[mgem]] = gem.name if cruby_features[mgem]
+        end
       end
     end
   end

@@ -1,5 +1,5 @@
 module DRb
-  class DRbError < StandardError
+  class DRbError < RuntimeError
   end
 
   class DRbConnError < DRbError

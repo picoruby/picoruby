@@ -368,7 +368,7 @@
     randomize_btn.addEventListener('click') do |event|
       new_data = []
       8.times do
-        rand_val = RNG.random_int % 100 / 100.0
+        rand_val = rand(100) / 100.0
         new_data << (20 + (rand_val * 80).to_i)
       end
       new_colors = new_data.map { |v| get_bar_color(v) }

@@ -1,6 +1,6 @@
 MRuby::GemBox.new do |conf|
   conf.gem core: "picoruby-dfu"
-  conf.gem core: "picoruby-rng"
+  conf.gem core: "picoruby-random"
   conf.gem core: 'picoruby-base16'
   conf.gem core: 'picoruby-base64'
   conf.gem core: 'picoruby-json'
@@ -13,7 +13,13 @@ MRuby::GemBox.new do |conf|
     conf.gem core: "picoruby-eval"
   end
   conf.gem core: "picoruby-marshal"
-  conf.gem core: 'picoruby-data'
+  # Data: mruby's own gem on mruby (members as methods, ==, with, keyword
+  # new), the small one on mruby/c
+  if vm_mrubyc?
+    conf.gem core: 'picoruby-data'
+  else
+    conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-data"
+  end
   unless wasm?
     # Not useful on WASM. terminus and karmatic_arcade also pull in
     # picoruby-bdffont, so excluding them here keeps it out of WASM too.
@@ -33,6 +39,9 @@ MRuby::GemBox.new do |conf|
     conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-numeric-ext"
     conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-kernel-ext"
     conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-string-ext"
+    # String#force_encoding: a binary result (Base64.decode64) can be read
+    # as UTF-8 again
+    conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-encoding"
     conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-array-ext"
     conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-hash-ext"
     conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-sprintf"
@@ -41,6 +50,13 @@ MRuby::GemBox.new do |conf|
     conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-error"
     conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-math"
     conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-pack"
+    # Enumerator (external iteration on mruby-fiber) and Enumerator::Lazy.
+    # Their core: dependencies would be looked up in this mrbgems/, so
+    # fiber and enum-ext are named here first.
+    conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-fiber"
+    conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-enum-ext"
+    conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-enumerator"
+    conf.gem gemdir: "picoruby-mruby/lib/mruby/mrbgems/mruby-enum-lazy"
   end
   unless wasm?
     # WASM has its own Regexp over the JavaScript RegExp (picoruby-wasm)

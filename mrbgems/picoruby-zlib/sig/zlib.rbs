@@ -1,0 +1,278 @@
+module Zlib
+  VERSION: String
+  ZLIB_VERSION: String
+  MAX_WBITS: Integer
+  NO_COMPRESSION: Integer
+  BEST_SPEED: Integer
+  BEST_COMPRESSION: Integer
+  DEFAULT_COMPRESSION: Integer
+  NO_FLUSH: Integer
+  PARTIAL_FLUSH: Integer
+  SYNC_FLUSH: Integer
+  FULL_FLUSH: Integer
+  FINISH: Integer
+  BLOCK: Integer
+  DEF_MEM_LEVEL: Integer
+  MAX_MEM_LEVEL: Integer
+  DEFAULT_STRATEGY: Integer
+  FILTERED: Integer
+  HUFFMAN_ONLY: Integer
+  RLE: Integer
+  FIXED: Integer
+  BINARY: Integer
+  TEXT: Integer
+  ASCII: Integer
+  UNKNOWN: Integer
+  OS_MSDOS: Integer
+  OS_AMIGA: Integer
+  OS_VMS: Integer
+  OS_UNIX: Integer
+  OS_VMCMS: Integer
+  OS_ATARI: Integer
+  OS_OS2: Integer
+  OS_MACOS: Integer
+  OS_ZSYSTEM: Integer
+  OS_CPM: Integer
+  OS_TOPS20: Integer
+  OS_WIN32: Integer
+  OS_QDOS: Integer
+  OS_RISCOS: Integer
+  OS_UNKNOWN: Integer
+  OS_CODE: Integer
+
+  class Error < StandardError
+  end
+  class StreamEnd < Error
+  end
+  class NeedDict < Error
+  end
+  class DataError < Error
+  end
+  class StreamError < Error
+  end
+  class MemError < Error
+  end
+  class BufError < Error
+  end
+  class VersionError < Error
+  end
+  class InProgressError < Error
+  end
+
+  # The C
+  def self.crc32: (?String? str, ?Integer crc) -> Integer
+  def self.adler32: (?String? str, ?Integer adler) -> Integer
+  def self.crc_table: () -> Array[Integer]
+  def self.__inflate: (String str, Integer window_bits) -> [String, Integer, Symbol?]
+  def self.__stream_header: (String str, Integer window_bits) -> [Symbol, Integer]?
+  def self.__inflate_blocks: (String str, Integer bit, Integer go, String window) -> [String, Integer, Integer, bool]
+  def self.__deflate_block: (String str, Integer level, bool final) -> String
+
+  def self.zlib_version: () -> String
+  def self.__check_level: (untyped level) -> nil
+  def self.inflate: (String str) -> String
+  def self.gunzip: (String str) -> String
+  def self.__raise_gzip_fault: (Symbol? fault) -> nil
+  def self.__zlib_header: (Integer level) -> String
+  def self.__gzip_header: (Integer level, Integer mtime, String? name, String? comment) -> String
+  def self.__be32: (Integer n) -> String
+  def self.__le32: (Integer n) -> String
+  def self.deflate: (String str, ?Integer? level) -> String
+  def self.gzip: (String str, ?level: Integer?, ?strategy: Integer?) -> String
+
+  class ZStream
+    @in: String
+    @total_in: Integer
+    @total_out: Integer
+    @finished: bool
+    @closed: bool
+
+    attr_reader total_in: Integer
+    attr_reader total_out: Integer
+    def initialize: () -> void
+    def avail_in: () -> Integer
+    def avail_out: () -> Integer
+    def data_type: () -> Integer
+    def finished?: () -> bool
+    alias stream_end? finished?
+    def closed?: () -> bool
+    alias ended? closed?
+    def __check_window_bits: (Integer wb, bool deflate) -> nil
+    def close: () -> nil
+    alias end close
+    def flush_next_in: () -> String
+    def flush_next_out: () -> String
+    def reset: () -> nil
+    def __check_ready: () -> void
+  end
+
+  class Deflate < ZStream
+    @level: Integer
+    @window_bits: Integer
+    @header_written: bool
+    @synced: bool
+    @check: Integer
+    @size: Integer
+
+    def self.deflate: (String str, ?Integer level) -> String
+    def initialize: (?Integer? level, ?Integer? window_bits, ?Integer mem_level, ?Integer strategy) -> void
+    def __kind: () -> Symbol
+    def __initial_check: () -> Integer
+    def adler: () -> Integer
+    def deflate: (String str, ?Integer flush) -> String
+    def <<: (String str) -> self
+    def flush: (?Integer flush) -> String
+    def finish: () -> String
+    def params: (Integer? level, Integer strategy) -> nil
+    def set_dictionary: (String dict) -> void
+    def __feed: (String str) -> nil
+    def __emit: (bool final) -> String
+  end
+
+  class Inflate < ZStream
+    @window_bits: Integer
+    @unused: String?
+    @adler: Integer
+    @kind: Symbol?
+    @bit: Integer
+    @go: Integer
+    @window: String
+    @done: bool
+    @crc: Integer
+    @size: Integer
+
+    attr_reader unused: String?
+    def self.inflate: (String str) -> String
+    def initialize: (?Integer? window_bits) -> void
+    def adler: () -> Integer
+    def inflate: (?String? str) -> String
+    def <<: (String str) -> self
+    def finish: () -> String
+    def sync: (String str) -> bool
+    def sync_point?: () -> bool
+    def set_dictionary: (String dict) -> void
+    def add_dictionary: (String dict) -> void
+    def __start: () -> nil
+    def __keep_unused: (String s) -> nil
+    def __run: (bool must) -> String
+    def __count: (String data) -> nil
+    def __trailer: (bool must) -> nil
+    def __be32: (String s, Integer i) -> Integer
+    def __le32: (String s, Integer i) -> Integer
+  end
+
+  class GzipFile
+    interface _IO
+      def read: (?Integer? len) -> String?
+      def write: (String str) -> Integer
+      def close: () -> untyped
+      def respond_to?: (Symbol name) -> bool
+    end
+
+    class Error < Zlib::Error
+    end
+    class NoFooter < Error
+    end
+    class CRCError < Error
+    end
+    class LengthError < Error
+    end
+
+    @io: untyped
+    @level: Integer
+    @closed: bool
+    @sync: bool
+    @mtime: Integer?
+    @orig_name: String?
+    @comment: String?
+    @os_code: Integer
+
+    attr_reader orig_name: String?
+    attr_reader comment: String?
+    attr_reader os_code: Integer
+    attr_reader level: Integer
+    attr_accessor sync: bool
+    def self.wrap: (*untyped args) -> untyped
+                 | (*untyped args) { (untyped gz) -> untyped } -> untyped
+    def self.__wrap: (bool close_on_error, *untyped args) ?{ (untyped gz) -> untyped } -> untyped
+    def initialize: (untyped io, Integer? level) -> void
+    def to_io: () -> untyped
+    def closed?: () -> bool
+    def mtime: () -> Time
+    def close: () -> untyped
+    def finish: () -> untyped
+    def __check_open: () -> void
+  end
+
+  class GzipWriter < GzipFile
+    @in: String
+    @crc: Integer
+    @size: Integer
+    @pos: Integer
+    @header_written: bool
+    @finished: bool
+
+    def self.open: (String | Pathname path, ?Integer? level, ?Integer? strategy) ?{ (GzipWriter gz) -> untyped } -> untyped
+    def initialize: (untyped io, ?Integer? level, ?Integer? strategy) -> void
+    def crc: () -> Integer
+    def mtime=: (Time | Integer time) -> Integer
+    def orig_name=: (String name) -> String
+    def comment=: (String comment) -> String
+    def write: (*untyped strs) -> Integer
+    def <<: (untyped str) -> self
+    def print: (*untyped args) -> nil
+    def puts: (*untyped args) -> nil
+    def putc: (Integer | String c) -> (Integer | String)
+    def printf: (String fmt, *untyped args) -> nil
+    def pos: () -> Integer
+    alias tell pos
+    def flush: (?Integer flush) -> self
+    def finish: () -> untyped
+    def __check_writable: () -> void
+    def __check_header_unwritten: () -> void
+    def __write_header: () -> nil
+  end
+
+  class GzipReader < GzipFile
+    @data: String
+    @fault: Symbol?
+    @unused: String?
+    @pos: Integer
+    @lineno: Integer
+    @crc: Integer
+    @finished: bool
+
+    attr_accessor lineno: Integer
+    attr_reader unused: String?
+    def self.open: (String | Pathname path, **untyped opts) ?{ (GzipReader gz) -> untyped } -> untyped
+    def initialize: (untyped io, **untyped opts) -> void
+    def crc: () -> Integer
+    def external_encoding: () -> Encoding
+    def read: (?Integer? len, ?String? outbuf) -> String?
+    def readpartial: (Integer len, ?String? outbuf) -> String?
+    def getc: () -> String?
+    def readchar: () -> String
+    def getbyte: () -> Integer?
+    def readbyte: () -> Integer
+    def ungetc: (Integer | String c) -> nil
+    alias ungetbyte ungetc
+    def __utf8: (String s) -> String
+    def __binary: (String s) -> String
+    def __char_end: (String d, Integer from, Integer stop, Integer size) -> Integer
+    def gets: (?(String | Integer)? sep, ?Integer? limit) -> String?
+    def readline: (?(String | Integer)? sep, ?Integer? limit) -> String
+    def readlines: (?(String | Integer)? sep, ?Integer? limit) -> Array[String]
+    def each_line: (?(String | Integer)? sep, ?Integer? limit) { (String line) -> untyped } -> self
+    alias each each_line
+    def each_byte: () { (Integer byte) -> untyped } -> self
+    def each_char: () { (String char) -> untyped } -> self
+    def eof?: () -> bool
+    alias eof eof?
+    def rewind: () -> Integer
+    def pos: () -> Integer
+    alias tell pos
+    def finish: () -> untyped
+    def __note_end: () -> nil
+    def __parse_header: (String bytes) -> nil
+  end
+end

@@ -20,6 +20,25 @@ class TCPSocketTest < Picotest::Test
     assert_true(SocketError.ancestors.include?(StandardError))
   end
 
+  # A socket that is an IO dups its descriptor, as in CRuby. A socket
+  # that keeps its connection in C cannot be copied (issue #614). The
+  # client connects before any accept: the listen queue takes it.
+  def test_tcp_socket_dup
+    server = TCPServer.new("127.0.0.1", 18136)
+    client = TCPSocket.new("127.0.0.1", 18136)
+    if Object.const_defined?(:IO) && client.is_a?(IO)
+      copy = client.dup
+      assert_true(copy.fileno != client.fileno)
+      copy.close
+      assert_false(client.closed?)
+    else
+      assert_raise(TypeError) { client.dup }
+      assert_raise(TypeError) { client.clone } if client.respond_to?(:clone)
+    end
+    client.close
+    server.close
+  end
+
   # DNS-dependent tests (invalid host) are not run here because they
   # require network access.  The C layer is tested on microcontroller
   # builds where hardfault prevention matters most.

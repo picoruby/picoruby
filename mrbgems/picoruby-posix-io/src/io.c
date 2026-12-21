@@ -1938,6 +1938,50 @@ c_io_sync_eq(mrbc_vm *vm, mrbc_value v[], int argc)
   fptr->sync = (sync.tt != MRBC_TT_FALSE);
 }
 
+/*
+ * io.dup -> a stream of its own descriptor on the same open file.
+ * As in mruby-io, the copy starts with an empty read buffer.
+ */
+static void
+c_io_dup(mrbc_vm *vm, mrbc_value v[], int argc)
+{
+  if (v[0].tt != MRBC_TT_OBJECT) return;  /* the class: Object#dup leaves it */
+
+  struct picorb_io *orig = io_get_open_fptr(vm, v[0]);
+  if (orig == NULL) return; /* raised */
+
+  int fd = dup(orig->fd);
+  if (fd == -1) {
+    mrbc_raise(vm, MRBC_CLASS(RuntimeError), "dup failed");
+    return;
+  }
+  int fd2 = -1;
+  if (orig->fd2 != -1) {
+    fd2 = dup(orig->fd2);
+    if (fd2 == -1) {
+      close(fd);
+      mrbc_raise(vm, MRBC_CLASS(RuntimeError), "dup failed");
+      return;
+    }
+  }
+
+  mrbc_value copy = mrbc_instance_new(vm, v[0].instance->cls, sizeof(struct picorb_io));
+  struct picorb_io *fptr = (struct picorb_io *)copy.instance->data;
+  io_alloc(fptr);
+  fptr->fd = fd;
+  fptr->fd2 = fd2;
+  fptr->pid = orig->pid;
+  fptr->readable = orig->readable;
+  fptr->writable = orig->writable;
+  fptr->sync = orig->sync;
+  fptr->is_socket = orig->is_socket;
+  io_init_buf(vm, fptr);
+  io_fd_cloexec(vm, fd);
+  if (fd2 != -1) io_fd_cloexec(vm, fd2);
+  mrbc_kv_dup(&v[0].instance->ivar, &copy.instance->ivar);
+  SET_RETURN(copy);
+}
+
 /* initialization */
 
 void
@@ -1947,6 +1991,8 @@ mrbc_posix_io_init(mrbc_vm *vm)
   mrbc_class *mrbc_class_IO = mrbc_define_class(vm, "IO", mrbc_class_object);
 
   mrbc_define_destructor(mrbc_class_IO, mrbc_io_free);
+
+  mrbc_define_method(vm, mrbc_class_IO, "dup", c_io_dup);
 
   // class methods
   mrbc_define_method(vm, mrbc_class_IO, "new", c_io_new);

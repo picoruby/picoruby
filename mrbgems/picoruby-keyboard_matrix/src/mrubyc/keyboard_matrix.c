@@ -3,6 +3,7 @@
  */
 
 #include <mrubyc.h>
+#include "picoruby/nocopy.h"
 #include <string.h>
 
 static void
@@ -127,6 +128,8 @@ mrbc_keyboard_matrix_init(mrbc_vm *vm)
 {
   mrbc_class *kb_matrix_class = mrbc_define_class(vm, "KeyboardMatrix", mrbc_class_object);
   mrbc_define_destructor(kb_matrix_class, mrbc_kb_matrix_free);
+  /* a copy would scan the same pins */
+  picorb_define_nocopy(vm, kb_matrix_class);
 
   mrbc_define_method(vm, kb_matrix_class, "new", c_new);
   mrbc_define_method(vm, kb_matrix_class, "scan", c_scan);

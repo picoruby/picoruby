@@ -4,6 +4,13 @@
 #include "hmac.h"
 
 static void
+mrbc_hmac_free(mrbc_value *self)
+{
+  /* Does nothing after digest or hexdigest, which free the context */
+  MbedTLS_hmac_free(self->instance->data);
+}
+
+static void
 c_new(mrbc_vm *vm, mrbc_value *v, int argc)
 {
   mrbc_value self = mrbc_instance_new(vm, v->cls, MbedTLS_hmac_instance_size());
@@ -13,7 +20,23 @@ c_new(mrbc_vm *vm, mrbc_value *v, int argc)
 
   int ret = MbedTLS_hmac_init(hmac_instance, algorithm, key.string->data, key.string->size);
   if (ret != HMAC_SUCCESS) {
+    mrbc_decref(&self);
     mrbc_raise(vm, MRBC_CLASS(ArgumentError), "HMAC init failed");
+    return;
+  }
+  SET_RETURN(self);
+}
+
+/* Object#dup makes the copy with no data area, and the methods of the
+ * copy then read past it as an md context. The copy gets a clone of the
+ * context, with the key and the input so far. */
+static void
+c_dup(mrbc_vm *vm, mrbc_value *v, int argc)
+{
+  mrbc_value self = mrbc_instance_new(vm, v->instance->cls, MbedTLS_hmac_instance_size());
+  if (MbedTLS_hmac_clone(self.instance->data, v->instance->data) != HMAC_SUCCESS) {
+    mrbc_decref(&self);
+    mrbc_raise(vm, MRBC_CLASS(RuntimeError), "HMAC clone failed");
     return;
   }
   SET_RETURN(self);
@@ -68,7 +91,6 @@ c_digest(mrbc_vm *vm, mrbc_value *v, int argc)
   }
   MbedTLS_hmac_free(hmac_instance);
   mrbc_value digest = mrbc_string_new(vm, output, sizeof(output));
-  mrbc_incref(&v[0]);
   SET_RETURN(digest);
 }
 
@@ -93,7 +115,6 @@ c_hexdigest(mrbc_vm *vm, mrbc_value *v, int argc)
   }
   hexdigest[64] = '\0';
   mrbc_value result = mrbc_string_new_cstr(vm, hexdigest);
-  mrbc_incref(&v[0]);
   SET_RETURN(result);
 }
 
@@ -101,7 +122,9 @@ void
 gem_mbedtls_hmac_init(mrbc_vm *vm, mrbc_class *module_MbedTLS)
 {
   mrbc_class *class_MbedTLS_HMAC = mrbc_define_class_under(vm, module_MbedTLS, "HMAC", mrbc_class_object);
+  mrbc_define_destructor(class_MbedTLS_HMAC, mrbc_hmac_free);
   mrbc_define_method(vm, class_MbedTLS_HMAC, "new", c_new);
+  mrbc_define_method(vm, class_MbedTLS_HMAC, "dup", c_dup);
   mrbc_define_method(vm, class_MbedTLS_HMAC, "update", c_update);
   mrbc_define_method(vm, class_MbedTLS_HMAC, "reset", c_reset);
   mrbc_define_method(vm, class_MbedTLS_HMAC, "digest", c_digest);
