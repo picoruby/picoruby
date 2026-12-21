@@ -67,9 +67,13 @@ end
   the only one with hardware chip select, but nRF52840 anomaly 198
   corrupts its transmit data, and the workaround has to lock RAM blocks
   through an undocumented register around every transfer.
-- SPIM0/1/2 share hardware with TWIM and TWIS of the same index, so a
-  given unit number serves either SPI or I2C, never both. `SPI.new`
-  fails on a unit that I2C already drives. Assign different unit numbers.
+- SPIM0 and SPIM1 share hardware with TWIM and TWIS of the same index, so
+  unit 0 or 1 serves either SPI or I2C, never both. `SPI.new` fails on a
+  unit that I2C already drives. `NRF52_SPI2` has no such limit. Use it
+  when both I2C units are in use.
+- The first `SPI.new` fixes the SCK, COPI and CIPO pins of a unit. A later
+  `SPI.new` on the same unit with different pins fails until the board
+  restarts.
 - Any pin can carry any signal: the peripheral selects pins from its own
   side, so there is no fixed pin table as on RP2040.
 - `cipo_pin:` may be omitted for a write-only device. `sck_pin:` and
