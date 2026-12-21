@@ -1080,8 +1080,11 @@ literal_find(const char *s, mrb_int len, mrb_int pos, const char *needle, mrb_in
  * Regexp: the pattern matches itself, so a byte search finds what the
  * engine would. Only where the result is the same: a pattern that is not
  * empty, a replacement with no backslash (no \0, \1 or \k<name> to
- * expand), and a pattern and a subject that are both UTF-8 (in valid
- * UTF-8 a match of the bytes starts and ends on characters). Answers
+ * expand), and a pattern and a subject that are both valid UTF-8 (in
+ * valid UTF-8 a match of the bytes starts and ends on characters; a
+ * String of broken bytes, such as a byteslice in a character, can match
+ * in a character). mrb_str_valid_encoding_p() keeps its answer on the
+ * String, so a String is read for it once at most. Answers
  * undef where it does not apply, so the caller takes the Regexp path;
  * otherwise the new String, or nil without a match. $~ follows, with the
  * pattern String as its regexp until something asks (md_regexp). */
@@ -1091,7 +1094,8 @@ sub_literal(mrb_state *mrb, mrb_value self, mrb_value pattern, mrb_value repl, m
   mrb_int plen = RSTRING_LEN(pattern);
   mrb_int rlen = RSTRING_LEN(repl);
   if (plen == 0 || RSTR_BINARY_P(mrb_str_ptr(pattern)) || RSTR_BINARY_P(mrb_str_ptr(self)) ||
-      memchr(RSTRING_PTR(repl), '\\', (size_t)rlen) != NULL) {
+      memchr(RSTRING_PTR(repl), '\\', (size_t)rlen) != NULL ||
+      !mrb_str_valid_encoding_p(mrb, pattern) || !mrb_str_valid_encoding_p(mrb, self)) {
     return mrb_undef_value();
   }
   const char *s = RSTRING_PTR(self);

@@ -44,6 +44,17 @@ class RegexpStringPatternTest < Picotest::Test
     assert_equal "axb", "a\xFFb".b.gsub("\xFF".b, "x")
   end
 
+  # A pattern of broken UTF-8 takes the Regexp path too, so that a byte
+  # search does not match in a character. CRuby raises RegexpError here;
+  # the Regexp path finds no match.
+  def test_broken_utf8_takes_the_regexp_path
+    return if RUBY_ENGINE == "mruby/c"
+    s = "\u00E9"
+    pattern = s.byteslice(1, 1)
+    assert_equal [0xC3, 0xA9], s.sub(pattern, "x").bytes
+    assert_equal [0xC3, 0xA9], s.gsub(pattern, "x").bytes
+  end
+
   def test_last_match
     return if RUBY_ENGINE == "mruby/c"
     "あいあう".gsub("あ", "x")
