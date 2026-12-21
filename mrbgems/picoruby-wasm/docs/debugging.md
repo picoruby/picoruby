@@ -66,9 +66,13 @@ end
 ```
 
 When the program reaches `binding.irb`, the terminal of the panel shows the
-code around the line and the prompt of IRB, such as `irb(#<Calculator>):001>`.
-Use the commands of IRB, such as `show_source`, `ls` and `help`. Type `exit` to
-resume the program.
+prompt of IRB, such as `irb(#<Calculator>):001>`. Use the commands of IRB,
+such as `ls` and `help`. Type `exit` to resume the program.
+
+Before the prompt, the terminal shows the code around the line, but only when
+the source file exists in the file system of the wasm module. A script of the
+page (`<script type="text/ruby">`) or a compiled `.mrb` has no such file, so
+the code does not show for them.
 
 IRB reads the keys through Reline, as in a terminal of CRuby:
 

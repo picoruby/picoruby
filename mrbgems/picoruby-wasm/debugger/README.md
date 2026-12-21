@@ -93,7 +93,10 @@ end
 ```
 
 When the program reaches `binding.irb`, IRB of CRuby starts on that binding.
-The terminal shows the code around the line and the prompt of IRB:
+The terminal shows the prompt of IRB. Before it, the terminal shows the code
+around the line, but only when the source file exists in the file system of
+the wasm module. A script of the page (`<script type="text/ruby">`) or a
+compiled `.mrb` has no such file, so the code does not show for them:
 
 ```
 From: app/my_class.rb @ line 2 :
