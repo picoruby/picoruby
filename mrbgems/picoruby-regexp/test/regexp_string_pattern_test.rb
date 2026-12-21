@@ -78,6 +78,20 @@ class RegexpStringPatternTest < Picotest::Test
     assert_raise(IndexError) { md[:name] }
   end
 
+  # A pattern longer than the engine takes (2045 bytes) still substitutes.
+  # Its MatchData answers names with no Regexp; only regexp raises.
+  def test_last_match_long_pattern
+    return if RUBY_ENGINE == "mruby/c"
+    s = "a" * 3000
+    assert_equal "x", s.sub(s, "x")
+    md = $~
+    assert_equal [], md.names
+    assert_equal({}, md.named_captures)
+    assert_raise(IndexError) { md[:name] }
+    assert_equal s, md[0]
+    assert_raise(RegexpError) { md.regexp }
+  end
+
   def test_last_match_regexp_frozen
     return if RUBY_ENGINE == "mruby/c"
     "xa.by".sub("a.b", "-")

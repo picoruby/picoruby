@@ -640,8 +640,13 @@ md_resolve(mrb_state *mrb, mrb_value self, picorb_match_data *md, mrb_value arg,
     *idx = mrb_as_int(mrb, arg);
     return md_index(md, idx);
   }
-  picorb_regexp *re = get_regexp(mrb, md_regexp(mrb, self));
-  int g = picorb_rx_group_named(re->prog, md->caps, (const uint8_t *)name, (size_t)nlen);
+  /* A String pattern has no named group, and a long one makes no Regexp
+   * (pattern too large): answer without one */
+  int g = -1;
+  if (!mrb_string_p(mrb_iv_get(mrb, self, MRB_IVSYM(regexp)))) {
+    picorb_regexp *re = get_regexp(mrb, md_regexp(mrb, self));
+    g = picorb_rx_group_named(re->prog, md->caps, (const uint8_t *)name, (size_t)nlen);
+  }
   if (g < 0) mrb_raisef(mrb, E_INDEX_ERROR, "undefined group name reference: %l", name, (size_t)nlen);
   *idx = g;
   return TRUE;
@@ -971,6 +976,16 @@ static mrb_value
 mrb_match_data_bytes_p(mrb_state *mrb, mrb_value self)
 {
   return mrb_bool_value(get_match_data(mrb, self)->bytes);
+}
+
+/* MatchData#__literal? -> a sub or gsub with a String pattern made it,
+ * and it has the String in place of a Regexp (see md_regexp): the
+ * pattern has no named group */
+static mrb_value
+mrb_match_data_literal_p(mrb_state *mrb, mrb_value self)
+{
+  get_match_data(mrb, self);
+  return mrb_bool_value(mrb_string_p(mrb_iv_get(mrb, self, MRB_IVSYM(regexp))));
 }
 
 /* String#__binary? -> the String is binary (String#b) */
@@ -1727,6 +1742,7 @@ mrb_picoruby_regexp_gem_init(mrb_state *mrb)
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM(__smatch), mrb_regexp_smatch, MRB_ARGS_REQ(4));
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM_Q(__bytes), mrb_regexp_bytes_p, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM_Q(__bytes), mrb_match_data_bytes_p, MRB_ARGS_NONE());
+  mrb_define_method_id(mrb, class_MatchData, MRB_SYM_Q(__literal), mrb_match_data_literal_p, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, string_class, MRB_SYM_Q(__binary), mrb_string_binary_p, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM_Q(__has_high), mrb_regexp_has_high_p, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, string_class, MRB_SYM_Q(__has_high), mrb_string_has_high_p, MRB_ARGS_NONE());
