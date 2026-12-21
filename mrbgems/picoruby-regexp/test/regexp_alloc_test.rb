@@ -44,9 +44,10 @@ class RegexpAllocTest < Picotest::Test
     return unless RUBY_ENGINE == "mruby"   # mruby/c has no String#freeze
     s = "GET /up".freeze
     re = /GET (\S+)/
+    s =~ re                              # the first match makes the scope's MatchData
     n = objects_per_call { s =~ re }
     return unless n
-    assert_equal 1, n                    # the MatchData alone
+    assert_equal 0, n                    # refilled: no copy of the subject, no new MatchData
     s =~ re
     assert_true $~.string.equal?(s)
     assert_equal "/up", $1
@@ -56,8 +57,9 @@ class RegexpAllocTest < Picotest::Test
     s = "GET /up"
     re = /GET (\S+)/
     x = "x"
+    s.sub(re, x)                         # the first match makes the scope's MatchData
     n = objects_per_call { s.sub(re, x) }
     return unless n
-    assert_equal 3, n                    # result + MatchData + its subject copy
+    assert_equal 1, n                    # the result; the MatchData is refilled
   end
 end

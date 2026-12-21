@@ -36,6 +36,7 @@ typedef struct {
   int32_t *caps;       /* nsave byte offsets, -1 for a group not taken */
   int nsave;
   mrb_bool bytes;      /* the match ran by byte: offsets are reported as bytes */
+  mrb_bool busy;       /* Ruby code has seen this object: never refilled */
 } picorb_match_data;
 
 static struct RClass *class_Regexp;
@@ -328,9 +329,53 @@ regexp_run(mrb_state *mrb, picorb_regexp *re, mrb_value str, mrb_int cpos, int32
   return hit;
 }
 
+static mrb_value last_match(mrb_state *mrb);
+
+/* The subject a MatchData keeps: str itself when it is frozen, the frozen
+ * copy `kept` of an earlier match when it is the same text (bytes and
+ * encoding), else a frozen copy, as CRuby's rb_str_new_frozen makes one. */
 static mrb_value
-match_data_new(mrb_state *mrb, mrb_value re_obj, mrb_value str, const int32_t *caps, int nsave, mrb_bool bytes)
+frozen_subject(mrb_state *mrb, mrb_value str, mrb_value kept)
 {
+  if (mrb_frozen_p(mrb_obj_ptr(str))) return str;
+  if (mrb_string_p(kept) && RSTRING_LEN(kept) == RSTRING_LEN(str) &&
+      RSTR_BINARY_P(mrb_str_ptr(kept)) == RSTR_BINARY_P(mrb_str_ptr(str)) &&
+      memcmp(RSTRING_PTR(kept), RSTRING_PTR(str), (size_t)RSTRING_LEN(str)) == 0) {
+    return kept;
+  }
+  mrb_value frozen = mrb_str_dup(mrb, str);
+  mrb_obj_freeze(mrb, frozen);
+  return frozen;
+}
+
+/* The MatchData for a match of re_obj over str. With reuse, the calling
+ * scope's $~ is refilled in place while nothing has seen it (its only
+ * reference is the scope's slot, so the refill cannot be observed), as
+ * CRuby does short of its MATCH_BUSY flag; a MatchData that reached Ruby
+ * code (busy) is left intact and a new object is made. reuse is for a match that is published
+ * as $~ and nowhere else: a caller that hands the MatchData to Ruby code
+ * passes FALSE, or __smatch, which leaves $~ alone, would change it. */
+static mrb_value
+match_data_new(mrb_state *mrb, mrb_value re_obj, mrb_value str, const int32_t *caps, int nsave, mrb_bool bytes, mrb_bool reuse)
+{
+  mrb_value cur = reuse ? last_match(mrb) : mrb_nil_value();
+  if (mrb_data_p(cur) && DATA_TYPE(cur) == &match_data_type) {
+    picorb_match_data *old = (picorb_match_data *)DATA_PTR(cur);
+    if (old && !old->busy) {
+      mrb_value frozen = frozen_subject(mrb, str, mrb_iv_get(mrb, cur, MRB_IVSYM(string)));
+      if (old->nsave != nsave) {
+        int32_t *grown = (int32_t *)mrb_realloc_simple(mrb, old->caps, sizeof(int32_t) * (size_t)nsave);
+        if (!grown) raise_nomem(mrb);
+        old->caps = grown;
+        old->nsave = nsave;
+      }
+      memcpy(old->caps, caps, sizeof(int32_t) * (size_t)nsave);
+      old->bytes = bytes;
+      mrb_iv_set(mrb, cur, MRB_IVSYM(string), frozen);
+      mrb_iv_set(mrb, cur, MRB_IVSYM(regexp), re_obj);
+      return cur;
+    }
+  }
   int32_t *copy = (int32_t *)mrb_malloc_simple(mrb, sizeof(int32_t) * (size_t)nsave);
   picorb_match_data *md = (picorb_match_data *)mrb_malloc_simple(mrb, sizeof(picorb_match_data));
   if (!copy || !md) {
@@ -342,22 +387,27 @@ match_data_new(mrb_state *mrb, mrb_value re_obj, mrb_value str, const int32_t *c
   md->caps = copy;
   md->nsave = nsave;
   md->bytes = bytes;
+  md->busy = FALSE;
 
   struct RData *data = mrb_data_object_alloc(mrb, class_MatchData, md, &match_data_type);
   mrb_value obj = mrb_obj_value(data);
-  mrb_value frozen = str;
-  if (!mrb_frozen_p(mrb_obj_ptr(str))) {
-    frozen = mrb_str_dup(mrb, str);
-    mrb_obj_freeze(mrb, frozen);
-  }
-  mrb_iv_set(mrb, obj, MRB_IVSYM(string), frozen);
+  mrb_iv_set(mrb, obj, MRB_IVSYM(string), frozen_subject(mrb, str, mrb_nil_value()));
   mrb_iv_set(mrb, obj, MRB_IVSYM(regexp), re_obj);
   return obj;
 }
 
+/* md has reached Ruby code: it is never refilled from now on */
+static void
+match_data_expose(mrb_state *mrb, mrb_value md)
+{
+  if (mrb_data_p(md) && DATA_TYPE(md) == &match_data_type && DATA_PTR(md)) {
+    ((picorb_match_data *)DATA_PTR(md))->busy = TRUE;
+  }
+}
+
 /* MatchData#initialize_copy(other), for dup and clone: mruby makes the
  * copy with no data and copies @string and @regexp; the copy gets the
- * capture positions of its own */
+ * capture positions of its own, and is seen by the code that made it */
 static mrb_value
 mrb_match_data_init_copy(mrb_state *mrb, mrb_value copy)
 {
@@ -382,6 +432,7 @@ mrb_match_data_init_copy(mrb_state *mrb, mrb_value copy)
   md->caps = caps;
   md->nsave = from->nsave;
   md->bytes = from->bytes;
+  md->busy = TRUE;
   match_data_free(mrb, DATA_PTR(copy));
   mrb_data_init(copy, md, &match_data_type);
   return copy;
@@ -393,7 +444,8 @@ mrb_match_data_init_copy(mrb_state *mrb, mrb_value copy)
  * it was written in. The name $~ dispatches to the same slot through the
  * virtual global registered at init, so Ruby code reading or assigning it
  * sees what the engine published. The compiler reads $&, $1, $` and $'
- * through $~ (MatchData#__group and friends below). */
+ * through $~ (MatchData#__group and friends below), so a scope that reads
+ * them has seen its MatchData, which is then kept intact (match_data_new). */
 static void
 set_last_match(mrb_state *mrb, mrb_value md)
 {
@@ -409,7 +461,9 @@ last_match(mrb_state *mrb)
 static mrb_value
 backref_gv_get(mrb_state *mrb)
 {
-  return last_match(mrb);
+  mrb_value md = last_match(mrb);
+  match_data_expose(mrb, md);
+  return md;
 }
 
 /* $~ = v: nil or a MatchData, as in CRuby */
@@ -419,19 +473,20 @@ backref_gv_set(mrb_state *mrb, mrb_value v)
   if (!mrb_nil_p(v) && !(mrb_data_p(v) && DATA_TYPE(v) == &match_data_type)) {
     mrb_raisef(mrb, E_TYPE_ERROR, "wrong argument type %C (expected MatchData)", mrb_obj_class(mrb, v));
   }
+  match_data_expose(mrb, v);
   set_last_match(mrb, v);
 }
 
 /* the whole match: MatchData or nil, and $~ follows */
 static mrb_value
-regexp_match_at(mrb_state *mrb, mrb_value re_obj, mrb_value str, mrb_int cpos)
+regexp_match_at(mrb_state *mrb, mrb_value re_obj, mrb_value str, mrb_int cpos, mrb_bool reuse)
 {
   picorb_regexp *re = get_regexp(mrb, re_obj);
   int32_t caps[PICORB_RX_MAX_NSAVE];
   mrb_value md = mrb_nil_value();
   mrb_bool bytes;
   if (regexp_run(mrb, re, str, cpos, caps, FALSE, &bytes)) {
-    md = match_data_new(mrb, re_obj, str, caps, (int)re->prog[1], bytes);
+    md = match_data_new(mrb, re_obj, str, caps, (int)re->prog[1], bytes, reuse);
   }
   set_last_match(mrb, md);
   return md;
@@ -460,7 +515,7 @@ md_offset_value(mrb_state *mrb, mrb_value str, const picorb_match_data *md, int3
 static mrb_value
 regexp_index_of(mrb_state *mrb, mrb_value re_obj, mrb_value str)
 {
-  mrb_value md = regexp_match_at(mrb, re_obj, str, 0);
+  mrb_value md = regexp_match_at(mrb, re_obj, str, 0, TRUE);
   if (mrb_nil_p(md)) return md;
   picorb_match_data *m = get_match_data(mrb, md);
   return md_offset_value(mrb, str, m, m->caps[0]);
@@ -485,7 +540,9 @@ mrb_regexp_match(mrb_state *mrb, mrb_value self)
   mrb_get_args(mrb, "o|i", &str, &pos);
   if (mrb_nil_p(str)) return mrb_nil_value();
   str = regexp_target_str(mrb, str);
-  return regexp_match_at(mrb, self, str, pos);
+  mrb_value md = regexp_match_at(mrb, self, str, pos, FALSE);
+  match_data_expose(mrb, md);
+  return md;
 }
 
 /* Regexp#match?(str, pos = 0) -> true or false */
@@ -508,7 +565,7 @@ mrb_regexp_eqq(mrb_state *mrb, mrb_value self)
   mrb_get_args(mrb, "o", &obj);
   if (mrb_symbol_p(obj)) obj = mrb_sym_str(mrb, mrb_symbol(obj));
   if (!mrb_string_p(obj)) return mrb_false_value();
-  return mrb_bool_value(!mrb_nil_p(regexp_match_at(mrb, self, obj, 0)));
+  return mrb_bool_value(!mrb_nil_p(regexp_match_at(mrb, self, obj, 0, TRUE)));
 }
 
 /* Regexp#=~(str) -> Integer or nil */
@@ -691,6 +748,7 @@ mrb_regexp_s_last_match(mrb_state *mrb, mrb_value klass)
   mrb_int idx;
   mrb_int argc = mrb_get_args(mrb, "|o", &arg);
   mrb_value md = last_match(mrb);
+  if (argc == 0) match_data_expose(mrb, md);
   if (argc == 0 || mrb_nil_p(md)) return md;
   picorb_match_data *m = get_match_data(mrb, md);
   if (!md_resolve(mrb, md, m, arg, &idx)) return mrb_nil_value();
@@ -836,7 +894,9 @@ mrb_string_match(mrb_state *mrb, mrb_value self)
   mrb_value pattern;
   mrb_int pos = 0;
   mrb_get_args(mrb, "o|i", &pattern, &pos);
-  return regexp_match_at(mrb, ensure_regexp(mrb, pattern), self, pos);
+  mrb_value md = regexp_match_at(mrb, ensure_regexp(mrb, pattern), self, pos, FALSE);
+  match_data_expose(mrb, md);
+  return md;
 }
 
 /* String#match?(pattern, pos = 0) -> true or false */
@@ -881,7 +941,9 @@ mrb_symbol_match(mrb_state *mrb, mrb_value self)
   mrb_value pattern;
   mrb_int pos = 0;
   mrb_get_args(mrb, "o|i", &pattern, &pos);
-  return regexp_match_at(mrb, ensure_regexp(mrb, pattern), sym_str(mrb, self), pos);
+  mrb_value md = regexp_match_at(mrb, ensure_regexp(mrb, pattern), sym_str(mrb, self), pos, FALSE);
+  match_data_expose(mrb, md);
+  return md;
 }
 
 /* Symbol#match?(pattern, pos = 0) -> true or false */
@@ -925,7 +987,9 @@ mrb_regexp_bmatch(mrb_state *mrb, mrb_value self)
   int32_t caps[PICORB_RX_MAX_NSAVE];
   mrb_bool bytes;
   if (!regexp_run_bytes(mrb, re, str, bpos, caps, FALSE, &bytes)) return mrb_nil_value();
-  return match_data_new(mrb, self, str, caps, (int)re->prog[1], bytes);
+  mrb_value md = match_data_new(mrb, self, str, caps, (int)re->prog[1], bytes, FALSE);
+  match_data_expose(mrb, md);
+  return md;
 }
 
 /* Regexp#__smatch(str, byte_pos, anchored, fixed_anchor) -> MatchData or
@@ -956,7 +1020,9 @@ mrb_regexp_smatch(mrb_state *mrb, mrb_value self)
   for (int i = 0; i < nsave; i++) {
     if (caps[i] >= 0) caps[i] += (int32_t)off;
   }
-  return match_data_new(mrb, self, str, caps, nsave, by);
+  mrb_value md = match_data_new(mrb, self, str, caps, nsave, by, FALSE);
+  match_data_expose(mrb, md);
+  return md;
 }
 
 /* Regexp#__bytes? -> the pattern was compiled by byte (n, or a binary
@@ -1077,7 +1143,7 @@ sub_string(mrb_state *mrb, mrb_value self, mrb_value re_obj, mrb_value repl, mrb
     mrb_raisef(mrb, E_INDEX_ERROR, "undefined group name reference: %l", (const char *)bad_name, bad_len);
   }
   regexp_check_exec(mrb, re);
-  set_last_match(mrb, n ? match_data_new(mrb, re_obj, self, last, (int)re->prog[1], bytes) : mrb_nil_value());
+  set_last_match(mrb, n ? match_data_new(mrb, re_obj, self, last, (int)re->prog[1], bytes, TRUE) : mrb_nil_value());
   return n ? c.out : mrb_nil_value();
 }
 
@@ -1144,7 +1210,7 @@ sub_literal(mrb_state *mrb, mrb_value self, mrb_value pattern, mrb_value repl, m
     pat = mrb_str_dup(mrb, pattern);
     mrb_obj_freeze(mrb, pat);
   }
-  set_last_match(mrb, match_data_new(mrb, pat, self, caps, 2, FALSE));
+  set_last_match(mrb, match_data_new(mrb, pat, self, caps, 2, FALSE, TRUE));
   return out;
 }
 
@@ -1289,7 +1355,7 @@ mrb_string_start_with(mrb_state *mrb, mrb_value self)
       mrb_value md = mrb_nil_value();
       mrb_bool bytes;
       if (regexp_run_bytes(mrb, re, self, 0, caps, FALSE, &bytes) && caps[0] == 0) {
-        md = match_data_new(mrb, pre, self, caps, (int)re->prog[1], bytes);
+        md = match_data_new(mrb, pre, self, caps, (int)re->prog[1], bytes, TRUE);
       }
       set_last_match(mrb, md);
       if (!mrb_nil_p(md)) return mrb_true_value();
@@ -1336,7 +1402,7 @@ scan_all(mrb_state *mrb, mrb_value self, mrb_value re_obj)
   int32_t last[PICORB_RX_MAX_NSAVE];
   int n = picorb_rx_scan(re->prog, re->scratch, (const uint8_t *)RSTRING_PTR(self), (size_t)RSTRING_LEN(self), bytes, last, scan_match, &c);
   regexp_check_exec(mrb, re);
-  set_last_match(mrb, n ? match_data_new(mrb, re_obj, self, last, (int)re->prog[1], bytes) : mrb_nil_value());
+  set_last_match(mrb, n ? match_data_new(mrb, re_obj, self, last, (int)re->prog[1], bytes, TRUE) : mrb_nil_value());
   return c.out;
 }
 
@@ -1498,7 +1564,7 @@ mrb_string_index(mrb_state *mrb, mrb_value self)
   mrb_value pat;
   mrb_int pos = 0;
   mrb_get_args(mrb, "o|i", &pat, &pos);
-  mrb_value md = regexp_match_at(mrb, re, self, pos);
+  mrb_value md = regexp_match_at(mrb, re, self, pos, TRUE);
   if (mrb_nil_p(md)) return md;
   return match_start(mrb, self, md);
 }
@@ -1522,7 +1588,7 @@ regexp_rmatch_at(mrb_state *mrb, mrb_value re_obj, mrb_value str, mrb_int cpos)
     mrb_bool hit = picorb_rx_rindex(re->prog, re->scratch, s, len, (size_t)b, bytes, caps);
     regexp_check_exec(mrb, re);
     if (hit) {
-      md = match_data_new(mrb, re_obj, str, caps, (int)re->prog[1], bytes);
+      md = match_data_new(mrb, re_obj, str, caps, (int)re->prog[1], bytes, TRUE);
     }
   }
   set_last_match(mrb, md);
@@ -1552,7 +1618,7 @@ aref_common(mrb_state *mrb, mrb_value self, mrb_sym fallback_name)
   mrb_value pat;
   mrb_value cap = mrb_nil_value();
   mrb_get_args(mrb, "o|o", &pat, &cap);
-  mrb_value md = regexp_match_at(mrb, re, self, 0);
+  mrb_value md = regexp_match_at(mrb, re, self, 0, TRUE);
   if (mrb_nil_p(md)) return md;
   picorb_match_data *m = get_match_data(mrb, md);
   mrb_int idx = 0;
@@ -1584,7 +1650,7 @@ mrb_string_slice_bang(mrb_state *mrb, mrb_value self)
   mrb_value cap = mrb_nil_value();
   mrb_get_args(mrb, "o|o", &pat, &cap);
   mrb_check_frozen_value(mrb, self);
-  mrb_value md = regexp_match_at(mrb, re, self, 0);
+  mrb_value md = regexp_match_at(mrb, re, self, 0, TRUE);
   if (mrb_nil_p(md)) return md;
   picorb_match_data *m = get_match_data(mrb, md);
   mrb_int idx = 0;
@@ -1638,7 +1704,7 @@ partition_common(mrb_state *mrb, mrb_value self, mrb_bool from_right)
   mrb_int b = -1, e = -1;
   if (regexp_p(mrb, pat)) {
     mrb_value md = from_right ? regexp_rmatch_at(mrb, pat, self, RSTRING_LEN(self))
-                              : regexp_match_at(mrb, pat, self, 0);
+                              : regexp_match_at(mrb, pat, self, 0, TRUE);
     if (!mrb_nil_p(md)) {
       picorb_match_data *m = get_match_data(mrb, md);
       b = m->caps[0];
