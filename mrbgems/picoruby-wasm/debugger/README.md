@@ -16,8 +16,13 @@ applications in the browser.
 
 The debugger requires the debug API (`mrb_eval_string` and others). Only debug
 builds have it. The production package (`@picoruby/wasm-wasi@latest`) does not include
-it. When a release build is detected the panel shows an error and the REPL
+it. When a release build is detected the panel shows an error and the terminal
 remains inactive.
+
+This extension (0.3.0 and later) needs a debug build of 4.1.0 or later. An
+older debug build has the step debugger of the extension 0.2. With such a
+build, the terminal shows a message and remains inactive. The component
+inspector continues to work.
 
 ### Using the debug package (no local build required)
 
@@ -115,6 +120,10 @@ session ends, and the status bar shows the number of them. Type `exit` in the
 top-level IRB to let them start. A `binding.irb` in the code of the session
 returns `nil` at once.
 
+When no panel reads the page, `binding.irb` writes a warning in the console of
+the page after one second. The program continues to wait. Open the PicoRuby
+panel to show the session.
+
 The gem `picoruby-wasm-irb` gives `Binding#irb`. It loads IRB and its gems
 from `WasmIRB.gem_path` (default `["/picoruby/gems"]`) in the file system of
 the wasm module. When this directory does not exist, the first `binding.irb`
@@ -183,7 +192,7 @@ Chrome Web Store Developer Dashboard.
 > - Stop the program with binding.irb anywhere in your Ruby source, and run IRB on that binding
 > - Browse the Funicular component tree and inspect component state
 >
-> Requirements: PicoRuby.WASM debug build (rake wasm:debug). Release builds are not supported.
+> Requirements: PicoRuby.WASM debug build 4.1.0 or later (rake wasm:debug). Release builds are not supported.
 >
 > Open source: https://github.com/picoruby/picoruby
 

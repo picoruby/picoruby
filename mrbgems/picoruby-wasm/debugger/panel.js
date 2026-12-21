@@ -4,6 +4,10 @@
 const POLL_ACTIVE_MS = 20;
 const POLL_IDLE_MS = 200;
 
+// The protocol between this panel and the debug build of the page, as
+// mrb_debug_protocol() of picoruby-wasm (src/mruby/debugger.c) returns it
+const PROTOCOL = 1;
+
 // The JavaScript that makes window.picorubyIrb of the page, as
 // picoruby-wasm-irb (WasmIRB.io) does, when there is none
 const ENSURE_IO = `
@@ -195,12 +199,31 @@ class PicoRubyDebugger {
             return;
           }
 
-          this.isConnected = true;
-          this.updateStatus('Connected to PicoRuby');
-          this.term.write(IDLE_HINT);
-          this.sendSize(this.term.rows, this.term.cols);
-          this.poll();
-          this.checkComponentDebugMode();
+          return this.evalInPage(`
+            (function() {
+              const m = window.picorubyModule;
+              return {
+                protocol: typeof m._mrb_debug_protocol === 'function' ? m._mrb_debug_protocol() : null,
+                stepDebugger: typeof m._mrb_debug_continue === 'function'
+              };
+            })()
+          `).then(build => {
+            const message = this.protocolMessage(build);
+            if (message) {
+              this.updateStatus(message.status);
+              this.term.write(message.text);
+              // The older debug builds have the same API for components
+              if (build.protocol === null) this.checkComponentDebugMode();
+              return;
+            }
+
+            this.isConnected = true;
+            this.updateStatus('Connected to PicoRuby');
+            this.term.write(IDLE_HINT);
+            this.sendSize(this.term.rows, this.term.cols);
+            this.poll();
+            this.checkComponentDebugMode();
+          });
         });
       })
       .catch(err => {
@@ -209,15 +232,48 @@ class PicoRubyDebugger {
       });
   }
 
+  // The message for a debug build of the page that this panel cannot work
+  // with, or null. A debug build without mrb_debug_protocol() is older
+  // than the terminal: it has the step debugger of the extension 0.2.
+  protocolMessage(build) {
+    if (build.protocol === null || build.stepDebugger) {
+      return {
+        status: 'Older debug build detected: update the PicoRuby.wasm package',
+        text:
+          'This page uses a debug build of PicoRuby.WASM that is older than the IRB terminal.\n' +
+          'binding.irb in this build stops the program, and this debugger cannot resume it.\n' +
+          'Switch to @picoruby/wasm-wasi@4.1.0-debug or a later -debug version, or to @picoruby/wasm-wasi@head-debug.\n'
+      };
+    }
+    if (PROTOCOL < build.protocol) {
+      return {
+        status: 'Newer debug build detected: update the PicoRuby debugger',
+        text:
+          `This page uses a debug build of PicoRuby.WASM with protocol ${build.protocol}.\n` +
+          `This debugger knows protocol ${PROTOCOL}. Update the PicoRuby debugger extension.\n`
+      };
+    }
+    if (build.protocol < PROTOCOL) {
+      return {
+        status: 'Older debug build detected: update the PicoRuby.wasm package',
+        text:
+          `This page uses a debug build of PicoRuby.WASM with protocol ${build.protocol}.\n` +
+          `This debugger needs protocol ${PROTOCOL}. Update the @picoruby/wasm-wasi package.\n`
+      };
+    }
+    return null;
+  }
+
   // -- IRB session --
 
   // Takes the output of the page and schedules the next poll. This reads
-  // window.picorubyIrb only and calls nothing of the wasm module.
+  // and writes window.picorubyIrb only, and calls nothing of the wasm
+  // module. panelSeen tells picoruby-wasm-irb that a panel reads it.
   poll() {
     this.evalInPage(`
       (function() {
-        const io = window.picorubyIrb;
-        if (!io) return { active: false, output: '', waiting: 0 };
+        ${ENSURE_IO}
+        io.panelSeen = Date.now();
         return {
           active: io.active === true,
           output: io.output.splice(0).join(''),

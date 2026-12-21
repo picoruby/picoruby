@@ -96,6 +96,20 @@ static void append_json_string(char **ptr, size_t *remaining, const char *str) {
   *ptr = p;
 }
 
+/*
+ * The protocol between this build and the DevTools panel of the debugger
+ * extension. The panel shows a message, in place of the terminal, when
+ * the number is not the one it knows. Increment it at each change that
+ * a panel of an older version cannot follow.
+ *   1: the terminal of IRB through globalThis.picorubyIrb
+ */
+#define PICORB_DEBUG_PROTOCOL 1
+
+EMSCRIPTEN_KEEPALIVE
+int mrb_debug_protocol(void) {
+  return PICORB_DEBUG_PROTOCOL;
+}
+
 // Get all global variables as JSON
 EMSCRIPTEN_KEEPALIVE
 const char* mrb_get_globals_json(void) {

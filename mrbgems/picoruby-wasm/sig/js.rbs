@@ -39,6 +39,9 @@ module JS
     # Browser dialogs
     def confirm: (String message) -> bool
 
+    # Console
+    def warn: (*untyped data) -> void
+
     # Event Handling
     def addEventListener: (String event_type, ?sync: bool, ?capture: bool, ?once: bool, ?passive: bool?, ?stop_propagation: bool) { (JS::Event event) -> void } -> Integer
     def self.removeEventListener: (Integer callback_id) -> bool

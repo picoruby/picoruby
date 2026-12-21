@@ -9,12 +9,14 @@
 #   rows     the size of the terminal: the panel sets them
 #   cols
 #   waiting  the number of binding.irb calls that wait for the session
+#   panelSeen  the time of the last read of the panel (Date.now)
 #
 # The session runs in the task that called binding.irb. While Reline
 # waits for a key, the task sleeps, and the other tasks and the page go
 # on. One session runs at a time: a binding.irb of another task waits
 # until the session ends, and a binding.irb in the session's own task
-# returns nil at once.
+# returns nil at once. When no panel reads picorubyIrb, a binding.irb
+# writes a warning in the console of the page and waits all the same.
 #
 # The first session fetches the Ruby files of IRB and its gems, the gems
 # of WasmIRB::LOCKFILE, from irb-gems.json beside picoruby.js (`rake
@@ -27,6 +29,9 @@ module WasmIRB
   POLL_MS = 10
   # The time between two looks at a running session, in milliseconds
   WAIT_MS = 50
+  # The time after which a binding.irb that no panel reads gives a
+  # warning, in milliseconds
+  PANEL_MS = 1000
 
   @gem_path = ["/picoruby/gems"]
   @gems_url = nil
@@ -150,6 +155,7 @@ module WasmIRB
       task = Task.current
       owner = @owner
       return nil if owner && owner == task
+      warn_without_panel(binding)
       wait_for_session if owner
       @owner = task
       begin
@@ -188,6 +194,27 @@ module WasmIRB
     # The size of the terminal that the panel set
     def winsize(js)
       [js_int(js[:rows], 24), js_int(js[:cols], 80)]
+    end
+
+    # Writes a warning in the console of the page when no panel reads
+    # picorubyIrb in PANEL_MS: the panel of the debugger 0.3.0 or later
+    # writes the time in panelSeen at each read. Another task looks, so
+    # that the session does not wait for it.
+    private def warn_without_panel(binding)
+      js = io
+      seen = js[:panelSeen]
+      location = binding.source_location
+      where = location ? " at #{location[0]}:#{location[1]}" : ""
+      Task.new do
+        sleep_ms PANEL_MS
+        console = JS.global[:console]
+        if js[:panelSeen] == seen && console.is_a?(JS::Object)
+          console.warn(
+            "binding.irb#{where} waits for IRB in the PicoRuby debugger 0.3.0 or later.\n" \
+            "Open the PicoRuby panel in DevTools."
+          )
+        end
+      end
     end
 
     private def wait_for_session

@@ -14,6 +14,11 @@ Production builds (`@latest`) do not include it.
 When the extension detects a release build it shows an error and the terminal
 remains inactive.
 
+The extension 0.3.0 and later needs a debug build of 4.1.0 or later. An older
+debug build has the step debugger of the extension 0.2, which this extension
+does not have. With such a build, the terminal shows a message and remains
+inactive. The component inspector continues to work.
+
 ## Installation
 
 Install from the Chrome Web Store:
@@ -83,6 +88,11 @@ One session runs at a time. A `binding.irb` of another task waits until the
 session ends. The status bar of the panel shows the number of them. A
 `binding.irb` in the code of the session returns `nil` at once.
 
+When no panel reads the page, `binding.irb` writes a warning in the console of
+the page after one second. The program continues to wait. Open the PicoRuby
+panel in DevTools to show the session. The extension 0.2 does not read the
+page, so the warning comes with it too.
+
 The gem `picoruby-wasm-irb` gives `Binding#irb` in debug builds only. It loads
 IRB and its gems from `WasmIRB.gem_path` (default `["/picoruby/gems"]`) in the
 file system of the wasm module. The versions of the gems are those of the
@@ -144,19 +154,26 @@ The JavaScript calls into the WASM module via `window.picorubyModule.ccall`:
 | `mrb_eval_string`               | Evaluate Ruby in top-level context |
 | `mrb_get_component_debug_info`  | Funicular component tree           |
 | `mrb_get_component_state_by_id` | Funicular component state          |
+| `mrb_debug_protocol`            | Protocol number of the debug build |
+
+The extension compares the number of `mrb_debug_protocol` with the number it
+knows. When they are different, the terminal shows a message and remains
+inactive. A debug build without `mrb_debug_protocol` is older than the
+terminal.
 
 The panel calls `mrb_eval_string` with `WasmIRB.start_toplevel` to start IRB
 at the top level. An IRB session uses no other C function. Its bytes go
 through `window.picorubyIrb`, a JavaScript object with these properties:
 
-| Property  | Purpose                                                          |
-|-----------|------------------------------------------------------------------|
-| `active`  | `true` while a session runs                                      |
-| `input`   | an Array of strings from the terminal: the extension pushes them |
-| `output`  | an Array of strings for the terminal: the extension takes them   |
-| `rows`    | the number of rows of the terminal: the extension sets it        |
-| `cols`    | the number of columns of the terminal: the extension sets it     |
-| `waiting` | the number of `binding.irb` calls that wait for the session      |
+| Property    | Purpose                                                          |
+|-------------|------------------------------------------------------------------|
+| `active`    | `true` while a session runs                                      |
+| `input`     | an Array of strings from the terminal: the extension pushes them |
+| `output`    | an Array of strings for the terminal: the extension takes them   |
+| `rows`      | the number of rows of the terminal: the extension sets it        |
+| `cols`      | the number of columns of the terminal: the extension sets it     |
+| `waiting`   | the number of `binding.irb` calls that wait for the session      |
+| `panelSeen` | the time of the last read (`Date.now()`): the extension sets it  |
 
 Each string of `input` is what the terminal sent at once: one key, or a
 paste. Reline treats the bytes that come together as a paste, in which Enter
