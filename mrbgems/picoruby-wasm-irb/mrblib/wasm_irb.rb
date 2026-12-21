@@ -34,6 +34,8 @@ module WasmIRB
   # The time after which a binding.irb that no panel reads gives a
   # warning, in milliseconds
   PANEL_MS = 1000
+  # The file in the gem directory while install_gems writes the gems
+  INSTALLING = ".wasm_irb_installing"
 
   @gem_path = ["/picoruby/gems"]
   @gems_url = nil
@@ -42,7 +44,8 @@ module WasmIRB
 
   class << self
     # The directories that have the gems of the lock. When the first one
-    # does not exist, setup fetches the gems into it from gems_url.
+    # does not exist, or has INSTALLING of an install that stopped, setup
+    # fetches the gems into it from gems_url.
     attr_accessor :gem_path
     # The URL of irb-gems.json, in place of the one beside picoruby.js
     attr_writer :gems_url
@@ -54,7 +57,9 @@ module WasmIRB
       input_method = @input_method
       return input_method if input_method
       dir = @gem_path[0]
-      install_gems(dir) if dir && !File.directory?(dir)
+      if dir && (!File.directory?(dir) || File.exist?("#{dir}/#{INSTALLING}"))
+        install_gems(dir)
+      end
       lock = Gem::Lockfile.parse(LOCKFILE)
       skipped = Gem.skipped_specs.size
       Gem.setup(lock, @gem_path, strict: false)
@@ -97,7 +102,9 @@ module WasmIRB
     # Fetches the file of the gems of IRB, a JSON object of the path of
     # each file under the gem directory and its text, and writes the files
     # in dir. The task waits for the fetch; JSON.parse of JavaScript reads
-    # the text, much faster than a parser in Ruby.
+    # the text, much faster than a parser in Ruby. The file INSTALLING in
+    # dir stays while the files are written: when a write fails, the next
+    # setup writes them again.
     def install_gems(dir)
       url = gems_url
       text = nil #: String?
@@ -125,6 +132,9 @@ module WasmIRB
       return unless json.is_a?(JS::Object) && object.is_a?(JS::Object)
       files = json.parse(text)
       paths = object.keys(files).to_a
+      mark = "#{dir}/#{INSTALLING}"
+      mkdir_p(dir)
+      File.open(mark, "w") { |f| f.write(url) }
       i = 0
       n = paths.size
       while i < n
@@ -133,6 +143,7 @@ module WasmIRB
         File.open(path, "w") { |f| f.write(files[paths[i]].to_s) }
         i += 1
       end
+      File.unlink(mark)
     end
 
     # The object globalThis.picorubyIrb, made when there is none
@@ -157,7 +168,7 @@ module WasmIRB
     def start(binding, show_code)
       task = Task.current
       owner = @owner
-      return nil if owner && owner == task
+      return nil if owner && owner.equal?(task)
       unless waitable?
         raise RuntimeError, [
           "binding.irb cannot wait here: in a block that a C method calls (such as Array#sort { }),",
@@ -166,8 +177,7 @@ module WasmIRB
         ].join("\n")
       end
       warn_without_panel(binding)
-      wait_for_session if owner
-      @owner = task
+      wait_for_session(task) unless take_session(task)
       begin
         session(binding, show_code)
       ensure
@@ -227,11 +237,20 @@ module WasmIRB
       end
     end
 
-    private def wait_for_session
+    # Takes the session for task when no task has it. Returns whether task
+    # has it. `@owner ||= task` reads and writes @owner with no point where
+    # the VM can switch tasks between them: it switches only at a taken
+    # jump, at the entry of a method or a block, and at the return of a C
+    # function, and the jump of `||=` is not taken when @owner is nil.
+    private def take_session(task)
+      (@owner ||= task).equal?(task)
+    end
+
+    private def wait_for_session(task)
       js = io
       js[:waiting] = js_int(js[:waiting], 0) + 1
       begin
-        sleep_ms WAIT_MS while @owner
+        sleep_ms WAIT_MS until take_session(task)
       ensure
         js[:waiting] = js_int(js[:waiting], 1) - 1
       end

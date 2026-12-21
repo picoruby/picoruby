@@ -4,6 +4,7 @@ module WasmIRB
   POLL_MS: Integer
   WAIT_MS: Integer
   PANEL_MS: Integer
+  INSTALLING: String
 
   self.@gem_path: Array[String]
   self.@gems_url: String?
@@ -23,7 +24,8 @@ module WasmIRB
   def self.js_int: (untyped value, Integer default) -> Integer
   def self.winsize: (JS::Object js) -> [Integer, Integer]
   private def self.warn_without_panel: (Binding binding) -> void
-  private def self.wait_for_session: () -> void
+  private def self.take_session: (Task task) -> bool
+  private def self.wait_for_session: (Task task) -> void
   private def self.session: (Binding binding, bool show_code) -> void
   private def self.mkdir_p: (String dir) -> void
 
