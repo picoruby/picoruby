@@ -103,8 +103,8 @@ pkey = MbedTLS::PKey.new
 
 ## nRF52 notes
 
-- Entropy comes from the nRF52 RNG peripheral by way of picoruby-rng, which
-  leaves the hardware's bias correction on. `MBEDTLS_ENTROPY_HARDWARE_ALT`
+- Entropy comes from the nRF52 RNG peripheral by way of picoruby-random,
+  which leaves the hardware's bias correction on. `MBEDTLS_ENTROPY_HARDWARE_ALT`
   is enabled, so this is the library's only entropy source.
 - The DTLS retransmission timer reads the wall clock through
   `gettimeofday`, so it is exactly as good as the platform's clock. It

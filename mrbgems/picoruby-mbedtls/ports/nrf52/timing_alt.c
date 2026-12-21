@@ -12,7 +12,8 @@
 #include <stddef.h>
 #include <sys/time.h>
 
-#include "rng.h"
+#include "mbedtls/entropy.h"
+#include "picorb_random.h"
 
 #include "../../include/timing_alt.h"
 
@@ -87,15 +88,16 @@ mbedtls_timing_hardclock(void)
 /*
  * MBEDTLS_ENTROPY_HARDWARE_ALT is on, so this is the only entropy the
  * library gets. It comes from the nRF52 RNG peripheral through
- * picoruby-rng, which applies the bias correction the raw stream needs.
+ * picoruby-random, which applies the bias correction the raw stream
+ * needs and leaves the peripheral to a radio stack that owns it.
  */
 int
 mbedtls_hardware_poll(void *data, unsigned char *output, size_t len, size_t *olen)
 {
   (void)data;
 
-  for (size_t i = 0; i < len; i++) {
-    output[i] = rng_random_byte_impl();
+  if (picorb_random_bytes(output, len) != 0) {
+    return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
   }
   if (olen != NULL) {
     *olen = len;
