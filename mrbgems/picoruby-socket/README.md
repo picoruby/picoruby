@@ -14,7 +14,8 @@ CRuby-compatible Socket implementation for PicoRuby.
 - ✅ **TCPServer**: TCP server with accept and backlog support
 - ✅ **SSLSocket**: Secure TLS/SSL connections
 - ✅ **Certificate Verification**: VERIFY_PEER support on all platforms
-- ✅ **IO-compatible**: Works with code expecting IO-like objects
+- ✅ **IO objects**: on POSIX (mruby) the sockets are IO subclasses, so `IO.select`, `fileno`, `to_io` and the rest of IO work on them; elsewhere they are IO-like
+- ✅ **UNIX domain sockets**: `UNIXSocket` and `UNIXServer` on POSIX (mruby), IO objects like the TCP ones
 - ✅ **POSIX support**: Native sockets on Linux/macOS/Unix with OpenSSL
 - ✅ **RP2040 support**: LwIP stack with MbedTLS for microcontrollers
 - ✅ **ROM Certificates**: Efficient certificate loading from flash memory
@@ -112,21 +113,15 @@ ssl.connect
 
 #### On RP2040/Microcontrollers
 
-Use ROM-based certificates with physical memory addresses:
+Use the path of a PEM file on the device:
 
 ```ruby
 require 'socket'
 
-# Open CA certificate file from flash
-file = FAT::File.new("/flash/ca-bundle.crt", "r")
-addr = file.physical_address  # Get ROM address
-size = file.size
-file.close
-
-# Create SSL context with ROM certificate
+# Create SSL context
 ctx = SSLContext.new
-ctx.set_ca(addr, size)  # Load certificate from ROM address
-ctx.verify_mode = SSLContext::VERIFY_PEER
+ctx.ca_file = "/etc/ssl/ca.pem"            # PEM file on the device
+ctx.verify_mode = SSLContext::VERIFY_PEER  # Enable verification (default)
 
 # Connect to HTTPS server (direct mode, recommended for RP2040)
 ssl = SSLSocket.open('example.com', 443, ctx)
@@ -138,7 +133,11 @@ response = ssl.read(1024)
 ssl.close
 ```
 
-**Note**: On RP2040 and ESP32, `ctx.ca_file=` is not supported. Use `ctx.set_ca(addr, size)` instead to load certificates directly from ROM/flash memory.
+`ca_file=` reads the whole file into RAM. Use a file that contains only the necessary CA certificates.
+
+**Note**: If the firmware contains the PEM data at a known address, use `ctx.set_ca(addr, size)`. The byte after the data must be NUL, because MbedTLS reads `size + 1` bytes.
+
+**Security Warning**: On RP2040 and RP2350, always set a CA certificate. Without a CA certificate, `VERIFY_PEER` does not verify the server certificate, and the connection continues.
 
 #### Disable Certificate Verification (Not Recommended)
 
@@ -173,12 +172,88 @@ ctx.verify_mode = SSLContext::VERIFY_NONE  # Disable verification
 - `remote_host` - Get remote hostname
 - `remote_port` - Get remote port
 - `peeraddr` - Get peer address info
+- `remote_address` - The peer as an `Addrinfo`
+- `local_address` - This end as an `Addrinfo` (POSIX; nil on the embedded ports, which do not tell it)
+- `addr` - This end's address info (`["AF_INET", port, host, host]`; a placeholder on the embedded ports)
 - `send(data, flags = 0)` - Send with flags (flags ignored for now)
 - `recv(maxlen, flags = 0)` - Receive with flags (flags ignored for now)
+- `readpartial(maxlen)` - What is there, up to maxlen, waiting for the first byte
+- `read_nonblock(maxlen, buf = nil, exception: true)` - What is there without waiting; nil when nothing is pending, `:wait_readable` with `exception: false`
+- `ready?` - Bytes are waiting to be read
+- `shutdown(how = Socket::SHUT_RDWR)` - End one or both directions (POSIX)
+- `do_not_reverse_lookup=` - Taken and kept; `peeraddr` never looks a name up
+- `fileno`, `to_io`, `wait_readable(timeout = nil)`, `wait_writable(timeout = nil)`, `sync=`, `autoclose=` - IO's, on POSIX
+
+### TCPServer
+
+- `TCPServer.new(host, service, backlog = 5)` - Listen; `host` nil or "" is every interface
+- `TCPServer.for_fd(fd)` - A server on a listening descriptor (POSIX; IO's)
+- `accept` - The next connection, waiting for it; Ctrl-C raises Interrupt, a close from another task IOError
+- `accept_nonblock(exception: true)` - The next connection or, with none pending, nil; `:wait_readable` with `exception: false`
+- `accept_loop { |client| }` - `accept` forever
+
+### UNIXSocket
+
+A UNIX domain socket, on POSIX builds of the mruby VM (the host build, where mruby-io is in): an IO object like TCPSocket. Absent on the lwIP ports, which have no such socket.
+
+- `UNIXSocket.new(path)`, `UNIXSocket.open(path) { |sock| ... }` - Connect to the server listening at `path`; `Errno::ENOENT` when none does. `open` is `IO.open`'s: with a block it yields the socket and closes it afterwards
+- `UNIXSocket.pair(type = Socket::SOCK_STREAM, protocol = 0)`, `UNIXSocket.socketpair` - Two connected sockets, as `socketpair(2)` makes them
+- `path` - This end's bound path, `""` for a connected client
+- `addr` - `["AF_UNIX", path]`
+- `peeraddr` - `["AF_UNIX", peer_path]`; `""` for a peer with no path
+- `local_address`, `remote_address` - The two ends as `Addrinfo` (`unix?`, `unix_path`)
+- `remote_host`, `remote_port` - nil: no IP at either end
+- `read`, `write`, `gets`, `close`, `fileno`, `IO.select`, `wait_readable` and the rest - IO's, waiting on the task as the TCP sockets do
+
+A path longer than the platform's `sun_path` raises `ArgumentError`, as in CRuby.
+
+### UNIXServer
+
+Subclass of UNIXSocket; the same build.
+
+- `UNIXServer.new(path, backlog = 5)`, `UNIXServer.open(path, backlog = 5) { |server| ... }` - Listen at `path`; `Errno::EADDRINUSE` when a file is there already
+- `accept` - The next connection as a UNIXSocket, waiting for it; Ctrl-C raises Interrupt, a close from another task IOError
+- `accept_nonblock(exception: true)` - The next connection or, with none pending, nil; `:wait_readable` with `exception: false`
+- `accept_loop { |client| }` - `accept` forever
+- `path`, `addr` - The listening path
+
+Closing the server leaves the file at `path`, as CRuby does; whoever made it unlinks it.
 
 ### BasicSocket
 
-Base class for all socket types. Provides common socket and IO-compatible methods.
+Base class of the socket types. On POSIX builds of the mruby VM (the host, where mruby-io is in the build) it is a subclass of `IO`, and a socket is an IO stream over its descriptor: `close`, `fileno`, `IO.select` and the rest are IO's, and the reads and writes wait on their task (see below). On the lwIP ports (RP2040, ESP32) and on mruby/c it is a subclass of `Object`, with the IO-like methods written in Ruby (`BasicSocket::IOCompat`).
+
+Where mruby-io lacks a method of CRuby's IO (`readpartial`, `read_nonblock`, `write_nonblock`, `to_io`, `nonblock?`, `nonblock=`, `nonblock`, `IO::WaitReadable`), the gem defines it on `IO`, each only when IO has none; they go once mruby-io has them.
+
+The gem always replaces `wait_readable` and `wait_writable` of `IO`. When another task closes the stream during the wait, these methods return `self`. The methods of mruby-io raise `IOError` in that case.
+
+These methods are what CRuby's `io/wait` and `io/nonblock` add to IO. So `require "io/wait"` and `require "io/nonblock"` succeed in this build and load nothing more. The reads and writes of a socket wait on their task whether or not `nonblock=` set the flag.
+
+On POSIX, a read or a write that must wait holds only the task that calls it. IO's own methods wait in `read(2)` and `write(2)`, and that wait holds every task. So `BasicSocket` gives its own versions of these methods:
+
+- Reads: `gets`, `read`, `readpartial`, `readline`, `readlines`, `getc`, `getbyte`, `readchar`, `readbyte`, `eof?`
+- Writes: `write`, `<<`, `print`, `puts`, `putc`
+
+A read fills the read buffer of IO without a wait until IO's method can finish from the buffer. Between two fills, the read calls `wait_readable`. A write sends `write_nonblock` pieces and calls `wait_writable` between them. Thus a peer that stops halfway through a line, or that reads nothing, holds only its own task.
+
+In a task, `wait_readable` and `wait_writable` park the task on a `Task::Queue`. A scheduler service polls the descriptors of all parked tasks with one `poll(2)` call. The service runs at each task switch and at each idle tick. It wakes each task whose descriptor is ready. `accept` and `recvfrom` wait in the same way.
+
+The gem also replaces `IO.select` for every IO, not only for sockets. mruby-io's `IO.select` waits in `select(2)`, and that wait holds every task. The replacement keeps a timeout of 0 as mruby-io's. With any other timeout, it parks the task on the descriptors in the same way, and then asks mruby-io's `IO.select` with a timeout of 0. It checks again at least every 100 ms, for a descriptor that the table cannot watch.
+
+### Socket
+
+Subclass of BasicSocket that holds the constants, as in CRuby. Each is also in `Socket::Constants`.
+
+- `Socket::AF_UNSPEC`, `Socket::AF_INET`, `Socket::AF_INET6` - Address families (`PF_*` aliases too)
+- `Socket::AF_UNIX`, `Socket::PF_UNIX` - The UNIX family, on POSIX
+- `Socket::SOCK_STREAM`, `Socket::SOCK_DGRAM`, `Socket::SOCK_RAW` - Socket types
+- `Socket::IPPROTO_IP`, `Socket::IPPROTO_TCP`, `Socket::IPPROTO_UDP` - Protocols
+- `Socket::SHUT_RD`, `Socket::SHUT_WR`, `Socket::SHUT_RDWR` - `shutdown` directions
+
+The values are the platform's on POSIX and lwIP's elsewhere.
+
+- `Socket.tcp_server_sockets(host, port) { |sockets| }` - Listening sockets for the address (one, IPv4), closed after the block (POSIX)
+- `Socket.gethostname` - The host's name (POSIX)
 
 ### SSLContext
 
@@ -193,8 +268,8 @@ Base class for all socket types. Provides common socket and IO-compatible method
 
 #### Instance Methods
 
-- `ca_file=(path)` - Set CA certificate file path (POSIX only)
-- `set_ca(addr, size)` - Set CA certificate from ROM address (RP2040 and ESP32)
+- `ca_file=(path)` - Set CA certificate from a PEM file (all platforms; the embedded ports read the file into RAM)
+- `set_ca(addr, size)` - Set CA certificate from a memory address (RP2040 and ESP32)
 - `verify_mode=(mode)` - Set verification mode (VERIFY_NONE or VERIFY_PEER)
 - `verify_mode` - Get current verification mode
 
@@ -215,7 +290,7 @@ Base class for all socket types. Provides common socket and IO-compatible method
 - `remote_host` - Get remote hostname
 - `remote_port` - Get remote port
 
-All IO-compatible methods from BasicSocket are also available.
+The IO-like methods (`gets`, `puts`, `print`, `read`, `write`, `eof?`, `peeraddr`) come from `BasicSocket::IOCompat`. An SSLSocket is not an `IO` (as OpenSSL's is not in CRuby): where the sockets are IO objects it is a subclass of `Object`, elsewhere of `BasicSocket`.
 
 ## Implementation Status
 
@@ -267,7 +342,7 @@ All IO-compatible methods from BasicSocket are also available.
 - ✅ Raspberry Pi Pico (RP2040/RP2350)
 - Uses LwIP TCP/IP stack
 - MbedTLS for SSL/TLS
-- ROM-based CA certificates via `FAT::File#physical_address`
+- CA certificates from a PEM file (`ca_file=`) or a memory address (`set_ca`)
 - Supports both mruby and mruby/c VMs
 
 ## Architecture
@@ -285,6 +360,10 @@ All IO-compatible methods from BasicSocket are also available.
               ↓
 ┌─────────────────────────────────────┐
 │   mruby VM Bindings (src/mruby/)    │
+│   POSIX: BasicSocket < IO, the      │
+│   stream is mruby-io's; the gem's   │
+│   C hands descriptors over          │
+│   (socket_io.c)                     │
 └─────────────────────────────────────┘
               ↓
 ┌─────────────────────────────────────┐
@@ -320,7 +399,12 @@ This implementation aims for compatibility with CRuby's socket library, but with
 
 - ✅ Most common TCPSocket methods
 - ✅ IO-compatible methods (read, write, gets, puts)
-- ⚠️ `is_a?(IO)` returns false (duck typing approach)
+- ✅ `is_a?(IO)` on POSIX builds of the mruby VM; false on the lwIP ports and on mruby/c (duck typing there)
+- ⚠️ A bare `accept_nonblock` or `read_nonblock` answers nil when nothing is pending (CRuby raises `IO::EAGAINWaitReadable`); `exception: false` answers `:wait_readable` as CRuby does
+- ⚠️ `Addrinfo` covers IP addresses only, as `remote_address`, `local_address`, `Addrinfo.tcp` and `Addrinfo.udp` give them: `Addrinfo.tcp` and `Addrinfo.udp` keep the host as given (no name resolution), and there is no packed sockaddr. Where sockets are IO objects, `remote_address` and `local_address` give the IP address the socket reports; on the embedded ports `remote_address` gives the host as given to connect, and `local_address` is nil
+- ⚠️ A read, a write or an `IO.select` that must wait holds only its task (see BasicSocket), with these limits:
+  - Outside a task (the top level of a script), the wait checks the descriptors again every 10 ms.
+  - Inside a block that C calls (`each` of a C method, for example), the wait holds the other tasks too.
 - ⚠️ Some socket options not supported
 - ❌ Unix domain sockets not supported
 - ❌ Raw sockets not supported
@@ -337,7 +421,3 @@ MIT License - see LICENSE file for details
 
 - `picoruby-net-http` - Net::HTTP implementation (Phase 4)
 - `picoruby-mbedtls` - TLS/SSL support (Phase 5)
-
-## Design Documents
-
-See [docs/socket-design-plan.md](../../docs/socket-design-plan.md) for detailed design information.

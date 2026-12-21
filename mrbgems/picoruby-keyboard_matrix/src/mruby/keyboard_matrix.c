@@ -9,6 +9,7 @@
 #include <mruby/array.h>
 #include <mruby/hash.h>
 #include <mruby/presym.h>
+#include "picoruby/nocopy.h"
 
 #include <string.h>
 
@@ -68,8 +69,8 @@ mrb_scan(mrb_state *mrb, mrb_value self)
   key_event_t event;
   if (keyboard_matrix_scan(&event)) {
     mrb_value hash = mrb_hash_new_capa(mrb, 3);
-    mrb_hash_set(mrb, hash, mrb_symbol_value(MRB_SYM(row)), mrb_fixnum_value(event.row));
-    mrb_hash_set(mrb, hash, mrb_symbol_value(MRB_SYM(col)), mrb_fixnum_value(event.col));
+    mrb_hash_set(mrb, hash, mrb_symbol_value(MRB_SYM(row)), mrb_int_value(mrb, event.row));
+    mrb_hash_set(mrb, hash, mrb_symbol_value(MRB_SYM(col)), mrb_int_value(mrb, event.col));
     mrb_hash_set(mrb, hash, mrb_symbol_value(MRB_SYM(pressed)), mrb_bool_value(event.pressed));
     return hash;
   }
@@ -81,7 +82,7 @@ static mrb_value
 mrb_get_debounce_ms(mrb_state *mrb, mrb_value self)
 {
   uint32_t time = keyboard_matrix_get_debounce_ms();
-  return mrb_fixnum_value(time);
+  return mrb_int_value(mrb, time);
 }
 
 static mrb_value
@@ -90,7 +91,7 @@ mrb_set_debounce_ms(mrb_state *mrb, mrb_value self)
   mrb_int ms;
   mrb_get_args(mrb, "i", &ms);
   keyboard_matrix_set_debounce_ms(ms);
-  return mrb_fixnum_value(ms);
+  return mrb_int_value(mrb, ms);
 }
 
 void
@@ -98,6 +99,8 @@ mrb_picoruby_keyboard_matrix_gem_init(mrb_state *mrb)
 {
   struct RClass *kb_matrix_class = mrb_define_class_id(mrb, MRB_SYM(KeyboardMatrix), mrb->object_class);
   MRB_SET_INSTANCE_TT(kb_matrix_class, MRB_TT_DATA);
+  /* a copy would scan the same pins */
+  picorb_define_nocopy(mrb, kb_matrix_class);
 
   mrb_define_method_id(mrb, kb_matrix_class, MRB_SYM(initialize), mrb_initialize, MRB_ARGS_REQ(1) | MRB_ARGS_OPT(1));
   mrb_define_method_id(mrb, kb_matrix_class, MRB_SYM(scan), mrb_scan, MRB_ARGS_NONE());

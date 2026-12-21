@@ -1,6 +1,6 @@
 require 'socket'
 require 'base64'
-require 'rng'
+require 'random'
 require 'pack'
 
 module Net
@@ -36,24 +36,32 @@ module Net
       end
 
       def connect
-        # Wrap with SSL if using wss://
-        if @use_ssl
-          # Create default SSL context if not provided
-          unless @ssl_context
-            @ssl_context = SSLContext.new
-            @ssl_context.verify_mode = SSLContext::VERIFY_PEER
-          end
+        begin
+          # Wrap with SSL if using wss://
+          if @use_ssl
+            # Create default SSL context if not provided
+            unless @ssl_context
+              @ssl_context = SSLContext.new
+              @ssl_context.verify_mode = SSLContext::VERIFY_PEER
+            end
 
-          # Create SSL socket
-          socket = SSLSocket.open(@host, @port, @ssl_context)
-          socket.connect  # Perform SSL handshake
-          @socket = socket
-        else
-          @socket = TCPSocket.new(@host, @port)
+            # SSLSocket.open connects and performs the TLS handshake
+            @socket = SSLSocket.open(@host, @port, @ssl_context)
+          else
+            @socket = TCPSocket.new(@host, @port)
+          end
+        rescue => e
+          raise WebSocketError.new("Failed to connect to #{@host}:#{@port} - #{e.message}")
         end
 
         # Perform WebSocket handshake
-        perform_handshake
+        begin
+          perform_handshake
+        rescue => e
+          @socket.close
+          @socket = nil
+          raise e
+        end
 
         true
       end
@@ -183,13 +191,9 @@ module Net
 
       def perform_handshake
         # Generate Sec-WebSocket-Key
-        key_bytes = ""
-        ki = 0
-        while ki < 16
-          key_bytes << [RNG.random_int % 256].pack("C")
-          ki += 1
-        end
-        sec_key = Base64.encode64(key_bytes)
+        key_bytes = Random.urandom(16)
+        # one line of RFC 4648 Base64 (RFC 6455), not encode64's MIME lines
+        sec_key = Base64.strict_encode64(key_bytes)
 
         # Build HTTP request
         request = "GET #{@path} HTTP/1.1\r\n"
@@ -279,12 +283,7 @@ module Net
         end
 
         # Masking key (4 random bytes)
-        mask_key = ""
-        mi = 0
-        while mi < 4
-          mask_key << [RNG.random_int % 256].pack("C")
-          mi += 1
-        end
+        mask_key = Random.urandom(4)
         frame << mask_key
 
         # Masked payload

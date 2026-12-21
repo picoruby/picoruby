@@ -2,11 +2,22 @@
 
 const char *prebuilt_gems[] = {
 <%- picogems.each do |require_name, v| -%>
+<%- next if lazy_gems.key?(require_name) -%>
   "<%= require_name %>",
 <%- end -%>
   // mgems
 <%- mgems.each do |require_name| -%>
+<%- next if lazy_gems.key?(require_name) -%>
   "<%= require_name %>",
 <%- end -%>
   NULL
+};
+
+// The gems the build initializes on require (mruby's spec.lazy_init): the
+// name require takes, and the mrbgem name mrb_gem_init_by_name() takes
+const char *lazy_gems[][2] = {
+<%- lazy_gems.each do |require_name, gem_name| -%>
+  {"<%= require_name %>", "<%= gem_name %>"},
+<%- end -%>
+  {NULL, NULL}
 };

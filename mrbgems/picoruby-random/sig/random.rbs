@@ -1,0 +1,15 @@
+class Random
+  interface _GenRandom
+    def gen_random: (Integer size) -> String
+  end
+
+  module Formatter : _GenRandom
+    def random_bytes: (?Integer? size) -> String
+    def hex: (?Integer? size) -> String
+    def uuid: () -> String
+  end
+
+  def self.gen_random: (Integer size) -> String
+  def self.urandom: (Integer size) -> String
+  extend Formatter
+end

@@ -8,6 +8,7 @@
 #include "mruby/data.h"
 #include "mruby/variable.h"
 #include "mruby/error.h"
+#include "picoruby/nocopy.h"
 
 #include "pkey.h"
 #include "md_context.h" // for mrb_md_context_type
@@ -110,7 +111,7 @@ mrb_mbedtls_pkey_rsa_s_new(mrb_state *mrb, mrb_value klass)
   mrb_value arg1;
   mrb_get_args(mrb, "o", &arg1);
 
-  if (mrb_fixnum_p(arg1)) {
+  if (mrb_integer_p(arg1)) {
     // For backward compatibility: RSA.new(2048) should work like RSA.generate(2048)
     return mrb_funcall(mrb, klass, "generate", 1, arg1);
   }
@@ -243,6 +244,8 @@ gem_mbedtls_pkey_init(mrb_state *mrb, struct RClass *module_MbedTLS)
 {
   struct RClass *module_MbedTLS_PKey = mrb_define_module_under_id(mrb, module_MbedTLS, MRB_SYM(PKey));
   struct RClass *class_MbedTLS_PKey_PKeyBase = mrb_define_class_under_id(mrb, module_MbedTLS_PKey, MRB_SYM(PKeyBase), mrb->object_class);
+  /* mbedtls has no copy of a pk context; RSA and EC inherit this */
+  picorb_define_nocopy(mrb, class_MbedTLS_PKey_PKeyBase);
   mrb_define_method_id(mrb, class_MbedTLS_PKey_PKeyBase, MRB_SYM(sign),   mrb_mbedtls_pkey_pkeybase_sign, MRB_ARGS_REQ(2));
   mrb_define_method_id(mrb, class_MbedTLS_PKey_PKeyBase, MRB_SYM(verify), mrb_mbedtls_pkey_pkeybase_verify, MRB_ARGS_REQ(3));
 
