@@ -97,8 +97,9 @@ In these places, `binding.irb` raises `RuntimeError` with the message
 `WasmIRB.waitable?` tells whether the running code can wait.
 
 One session runs at a time. A `binding.irb` of another task waits until the
-session ends. The status bar of the panel shows the number of them. A
-`binding.irb` in the code of the session returns `nil` at once.
+session ends. A badge at the right end of the toolbar of the panel shows the
+number of them, such as `1 binding.irb waiting`. A `binding.irb` in the code
+of the session returns `nil` at once.
 
 During a session, `$stdout` and `$stderr` send the output of the session's
 task to the terminal. The output of the other tasks goes to the console of the

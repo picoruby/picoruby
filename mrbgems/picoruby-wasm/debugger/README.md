@@ -126,7 +126,8 @@ In these places, `binding.irb` raises `RuntimeError` with the message
 `binding.irb cannot wait here`.
 
 One session runs at a time. A `binding.irb` of another task waits until the
-session ends, and the status bar shows the number of them. Type `exit` in the
+session ends. A badge at the right end of the toolbar shows the number of
+them, such as `1 binding.irb waiting`. Type `exit` in the
 top-level IRB to let them start. A `binding.irb` in the code of the session
 returns `nil` at once.
 

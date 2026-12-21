@@ -30,6 +30,7 @@ const IDLE_HINT =
 class PicoRubyDebugger {
   constructor() {
     this.status = document.getElementById('status');
+    this.waitingEl = document.getElementById('waiting');
     this.terminalEl = document.getElementById('terminal');
 
     // Component debug elements
@@ -98,6 +99,7 @@ class PicoRubyDebugger {
     const h = document.getElementById('replComponentsHandle');
     if (h) h.classList.add('hidden');
     this.term.reset();
+    this.updateWaiting();
     this.updateStatus('Connecting...');
     this.checkConnection();
   }
@@ -398,15 +400,25 @@ class PicoRubyDebugger {
   }
 
   updateSessionStatus() {
+    this.updateWaiting();
     if (!this.active) {
       this.updateStatus('Connected to PicoRuby');
       return;
     }
-    let message = 'IRB: type exit to resume the program';
+    this.updateStatus('IRB: type exit to resume the program', true);
+  }
+
+  // The badge at the right end of the toolbar: the number of binding.irb
+  // calls that wait for the session, shown only when there are any
+  updateWaiting() {
+    if (!this.waitingEl) return;
     if (0 < this.waiting) {
-      message += ` (${this.waiting} binding.irb waiting for this session)`;
+      this.waitingEl.textContent = `${this.waiting} binding.irb waiting`;
+      this.waitingEl.title = 'Type exit to end this session. The next binding.irb starts then.';
+      this.waitingEl.hidden = false;
+    } else {
+      this.waitingEl.hidden = true;
     }
-    this.updateStatus(message, true);
   }
 
   // -- Helper methods --
