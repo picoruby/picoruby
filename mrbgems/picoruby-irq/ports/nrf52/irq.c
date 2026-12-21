@@ -21,15 +21,23 @@
 
 #include "../../include/irq.h"
 
-/* One handler per GPIOTE IN channel: the channel is the scarce
-   resource here, not the table. */
-#define IRQ_MAX_HANDLERS     GPIOTE_CH_NUM
+/*
+ * Registrations and GPIOTE IN channels are counted apart. nRF52 lets
+ * one channel watch a pin, never two, so every registration on a pin
+ * shares that pin's channel: EDGE_FALL and EDGE_RISE registered one by
+ * one on the same pin work as they do on RP2040. The channels limit the
+ * pins, eight at once; the table limits the registrations, sixteen as
+ * on RP2040.
+ */
+#define IRQ_MAX_HANDLERS     16
+#define IRQ_MAX_CHANNELS     GPIOTE_CH_NUM
 #define IRQ_EVENT_QUEUE_SIZE (1 << 5)
 /* Same as NRFX_GPIOTE_CONFIG_IRQ_PRIORITY, app_timer and nrfx_usbd. */
 #define IRQ_GPIOTE_NVIC_PRIORITY 6
 
 typedef struct {
   int      pin;
+  int      channel;            /* GPIOTE IN channel of the pin */
   uint32_t event_mask;         /* picorb_gpio_irq_event_t bits */
   bool     enabled;
   uint32_t debounce_ticks;     /* 0 disables debouncing */
@@ -38,21 +46,43 @@ typedef struct {
 } irq_handler_t;
 
 typedef struct {
+  int      pin;
+  uint32_t event_mask;         /* union of the registrations on the pin */
+  bool     in_use;
+} irq_channel_t;
+
+typedef struct {
   int irq_id;
   int event_type;
 } irq_event_t;
 
 static irq_handler_t irq_handlers[IRQ_MAX_HANDLERS];
+static irq_channel_t irq_channels[IRQ_MAX_CHANNELS];
 static irq_event_t   event_queue[IRQ_EVENT_QUEUE_SIZE];
 static volatile int  queue_head = 0;
 static volatile int  queue_tail = 0;
 
-static const nrf_gpiote_events_t in_event[IRQ_MAX_HANDLERS] = {
+static const nrf_gpiote_events_t in_event[IRQ_MAX_CHANNELS] = {
   NRF_GPIOTE_EVENTS_IN_0, NRF_GPIOTE_EVENTS_IN_1,
   NRF_GPIOTE_EVENTS_IN_2, NRF_GPIOTE_EVENTS_IN_3,
   NRF_GPIOTE_EVENTS_IN_4, NRF_GPIOTE_EVENTS_IN_5,
   NRF_GPIOTE_EVENTS_IN_6, NRF_GPIOTE_EVENTS_IN_7,
 };
+
+/* The tables are changed from the VM and read in GPIOTE_IRQHandler. */
+static uint32_t
+irq_lock(void)
+{
+  uint32_t primask = __get_PRIMASK();
+  __disable_irq();
+  return primask;
+}
+
+static void
+irq_unlock(uint32_t primask)
+{
+  __set_PRIMASK(primask);
+}
 
 /*
  * Debounce timebase: RTC1's free-running counter.
@@ -112,22 +142,21 @@ polarity_from_event_mask(uint32_t event_mask)
 }
 
 /*
- * Which edge actually fired. GPIOTE does not record it, so for a
- * both-edges registration the pin is sampled instead -- and that is a
+ * Which edge actually fired. GPIOTE does not record it, so on a channel
+ * that watches both edges the pin is sampled instead -- and that is a
  * guess, not a reading: the sample happens an interrupt latency after
  * the edge, so a pulse shorter than that has already returned and is
  * reported as the opposite edge. Fine for buttons and slow lines, not
- * for encoders or IR bursts. Recovering the true edge would need two
- * GPIOTE channels per registration, one per polarity.
+ * for encoders or IR bursts.
  */
 static int
-event_type_of(const irq_handler_t *handler)
+event_type_of(const irq_channel_t *channel)
 {
-  uint32_t mask = handler->event_mask;
+  uint32_t mask = channel->event_mask;
 
   if ((mask & PICORB_GPIO_IRQ_EVENT_EDGE_RISE) &&
       (mask & PICORB_GPIO_IRQ_EVENT_EDGE_FALL)) {
-    return nrf_gpio_pin_read((uint32_t)handler->pin)
+    return nrf_gpio_pin_read((uint32_t)channel->pin)
              ? PICORB_GPIO_IRQ_EVENT_EDGE_RISE
              : PICORB_GPIO_IRQ_EVENT_EDGE_FALL;
   }
@@ -139,7 +168,7 @@ GPIOTE_IRQHandler(void)
 {
   uint32_t now = ticks_now();
 
-  for (int ch = 0; ch < IRQ_MAX_HANDLERS; ch++) {
+  for (int ch = 0; ch < IRQ_MAX_CHANNELS; ch++) {
     /* Check INTEN too, as Nordic's handler does: clearing an event on a
        channel this gem never allocated would destroy it for whoever did
        (a PPI consumer, say). */
@@ -149,35 +178,81 @@ GPIOTE_IRQHandler(void)
     }
     nrf_gpiote_event_clear(in_event[ch]);
 
-    irq_handler_t *handler = &irq_handlers[ch];
-    if (!handler->enabled) {
+    if (!irq_channels[ch].in_use) {
       continue;
     }
+    int event_type = event_type_of(&irq_channels[ch]);
 
-    int event_type = event_type_of(handler);
+    /* The first registration that asked for this edge takes it, as on
+       RP2040. Registrations on one pin share no event (IRQ.register
+       releases the overlapping one), so there is at most one. */
+    for (int i = 0; i < IRQ_MAX_HANDLERS; i++) {
+      irq_handler_t *handler = &irq_handlers[i];
+      if (!handler->enabled || handler->channel != ch ||
+          ((uint32_t)event_type & handler->event_mask) == 0) {
+        continue;
+      }
 
-    uint32_t elapsed = (now - handler->last_event_ticks) & IRQ_RTC_COUNTER_MASK;
-    if (handler->debounce_ticks > 0 && elapsed > 0 &&
-        elapsed < handler->debounce_ticks &&
-        (uint32_t)event_type == handler->last_event_type) {
-      continue;
-    }
-    handler->last_event_ticks = now;
-    handler->last_event_type = (uint32_t)event_type;
+      uint32_t elapsed = (now - handler->last_event_ticks) & IRQ_RTC_COUNTER_MASK;
+      if (handler->debounce_ticks > 0 && elapsed > 0 &&
+          elapsed < handler->debounce_ticks &&
+          (uint32_t)event_type == handler->last_event_type) {
+        break;
+      }
+      handler->last_event_ticks = now;
+      handler->last_event_type = (uint32_t)event_type;
 
-    int next_tail = (queue_tail + 1) & (IRQ_EVENT_QUEUE_SIZE - 1);
-    if (next_tail != queue_head) {
-      event_queue[queue_tail].irq_id = ch + 1;  /* IRQ IDs are 1-based */
-      event_queue[queue_tail].event_type = event_type;
-      queue_tail = next_tail;
+      int next_tail = (queue_tail + 1) & (IRQ_EVENT_QUEUE_SIZE - 1);
+      if (next_tail != queue_head) {
+        event_queue[queue_tail].irq_id = i + 1;  /* IRQ IDs are 1-based */
+        event_queue[queue_tail].event_type = event_type;
+        queue_tail = next_tail;
 #if defined(PICORB_IRQ_EVENT_BRIDGE)
-      /* Publish only after the event is visible in the queue, so a task
-         woken by the token always finds it. A dropped event (queue full)
-         does not signal: there is nothing new to drain. */
-      IRQ_signal_from_isr(IRQ_SRC_GPIO, 1);
+        /* Publish only after the event is visible in the queue, so a task
+           woken by the token always finds it. A dropped event (queue full)
+           does not signal: there is nothing new to drain. */
+        IRQ_signal_from_isr(IRQ_SRC_GPIO, 1);
 #endif
+      }
+      break;
     }
   }
+}
+
+/*
+ * Point a channel at its pin for the union of its registrations' edges,
+ * or turn it off when none is left. The polarity is fixed while the
+ * event is enabled, so it is disabled around the change.
+ */
+static void
+channel_apply(int ch)
+{
+  irq_channel_t *channel = &irq_channels[ch];
+
+  nrf_gpiote_int_disable(NRF_GPIOTE_INT_IN0_MASK << ch);
+  nrf_gpiote_event_disable((uint32_t)ch);
+  nrf_gpiote_event_clear(in_event[ch]);
+  if (channel->event_mask == 0) {
+    memset(channel, 0, sizeof(irq_channel_t));
+    return;
+  }
+  nrf_gpiote_event_configure((uint32_t)ch, (uint32_t)channel->pin,
+                             polarity_from_event_mask(channel->event_mask));
+  nrf_gpiote_event_clear(in_event[ch]);
+  nrf_gpiote_event_enable((uint32_t)ch);
+  nrf_gpiote_int_enable(NRF_GPIOTE_INT_IN0_MASK << ch);
+}
+
+static uint32_t
+channel_mask_of(int ch)
+{
+  uint32_t mask = 0;
+  for (int i = 0; i < IRQ_MAX_HANDLERS; i++) {
+    if (irq_handlers[i].enabled && irq_handlers[i].channel == ch) {
+      mask |= irq_handlers[i].event_mask;
+    }
+  }
+  return mask;
 }
 
 int
@@ -212,7 +287,26 @@ IRQ_register_gpio(int pin, int event_type, uint32_t debounce_ms)
     }
   }
   if (slot < 0) {
-    return -1;  /* every GPIOTE channel is taken */
+    return -1;  /* every registration is taken */
+  }
+
+  /* The pin's channel if it has one, otherwise a free one. */
+  int ch = -1;
+  int free_ch = -1;
+  for (int i = 0; i < IRQ_MAX_CHANNELS; i++) {
+    if (irq_channels[i].in_use && irq_channels[i].pin == pin) {
+      ch = i;
+      break;
+    }
+    if (!irq_channels[i].in_use && free_ch < 0) {
+      free_ch = i;
+    }
+  }
+  if (ch < 0) {
+    if (free_ch < 0) {
+      return -1;  /* every GPIOTE channel watches another pin */
+    }
+    ch = free_ch;
   }
 
   uint32_t event_mask = (uint32_t)event_type &
@@ -225,7 +319,7 @@ IRQ_register_gpio(int pin, int event_type, uint32_t debounce_ms)
    * nrf_gpio_cfg_input/cfg_watcher before configuring the event, and
    * skips it only when the caller declares it already did the setup.
    * nrf_gpio_pin_read is documented as valid only with the input buffer
-   * connected, and event_type_of() below depends on it.
+   * connected, and event_type_of() above depends on it.
    *
    * cfg_watcher is a read-modify-write of INPUT alone, so whatever
    * direction, pull and drive picoruby-gpio configured survive. Note
@@ -235,26 +329,30 @@ IRQ_register_gpio(int pin, int event_type, uint32_t debounce_ms)
    */
   nrf_gpio_cfg_watcher((uint32_t)pin);
 
-  nrf_gpiote_event_configure((uint32_t)slot, (uint32_t)pin,
-                             polarity_from_event_mask(event_mask));
-  nrf_gpiote_event_clear(in_event[slot]);
-  nrf_gpiote_event_enable((uint32_t)slot);
-
+  uint32_t primask = irq_lock();
   irq_handlers[slot].pin = pin;
+  irq_handlers[slot].channel = ch;
   irq_handlers[slot].event_mask = event_mask;
   irq_handlers[slot].debounce_ticks = ms_to_ticks(debounce_ms);
   irq_handlers[slot].last_event_ticks = ticks_now();
   irq_handlers[slot].last_event_type = 0;
   irq_handlers[slot].enabled = true;
 
-  nrf_gpiote_int_enable(NRF_GPIOTE_INT_IN0_MASK << slot);
+  uint32_t channel_mask = irq_channels[ch].in_use ? irq_channels[ch].event_mask : 0;
+  if (!irq_channels[ch].in_use || (channel_mask | event_mask) != channel_mask) {
+    irq_channels[ch].pin = pin;
+    irq_channels[ch].event_mask = channel_mask | event_mask;
+    irq_channels[ch].in_use = true;
+    channel_apply(ch);
+  }
+  irq_unlock(primask);
+
   /*
    * Priority matters: NVIC IPR resets to 0, the highest on the part, and
    * this handler would then preempt the USB device ISR and the RTC1 tick
    * -- both of which the SDK explicitly puts at 6. Match them.
    */
   NVIC_SetPriority(GPIOTE_IRQn, IRQ_GPIOTE_NVIC_PRIORITY);
-  NVIC_ClearPendingIRQ(GPIOTE_IRQn);
   NVIC_EnableIRQ(GPIOTE_IRQn);
 
   return slot + 1;
@@ -269,10 +367,27 @@ IRQ_unregister_gpio(int irq_id)
     return false;
   }
 
-  nrf_gpiote_int_disable(NRF_GPIOTE_INT_IN0_MASK << slot);
-  nrf_gpiote_event_disable((uint32_t)slot);
-  nrf_gpiote_event_clear(in_event[slot]);
+  uint32_t primask = irq_lock();
+  int ch = irq_handlers[slot].channel;
   memset(&irq_handlers[slot], 0, sizeof(irq_handler_t));
+
+  /* The channel keeps the edges the other registrations on the pin
+     still ask for, and stops when none is left. */
+  uint32_t channel_mask = channel_mask_of(ch);
+  if (channel_mask != irq_channels[ch].event_mask) {
+    irq_channels[ch].event_mask = channel_mask;
+    channel_apply(ch);
+  }
+
+  /* The slot, and so the ID, is handed to the next registration. Events
+     still queued for this ID would reach that registration, so turn
+     them into ID 0, which no registration has; IRQ.process skips them. */
+  for (int i = queue_head; i != queue_tail; i = (i + 1) & (IRQ_EVENT_QUEUE_SIZE - 1)) {
+    if (event_queue[i].irq_id == irq_id) {
+      event_queue[i].irq_id = 0;
+    }
+  }
+  irq_unlock(primask);
 
   return true;
 }
@@ -294,14 +409,15 @@ IRQ_peek_event(int *irq_id, int *event_type)
 void
 IRQ_init(void)
 {
-  for (int i = 0; i < IRQ_MAX_HANDLERS; i++) {
-    if (irq_handlers[i].enabled) {
-      nrf_gpiote_int_disable(NRF_GPIOTE_INT_IN0_MASK << i);
-      nrf_gpiote_event_disable((uint32_t)i);
+  for (int ch = 0; ch < IRQ_MAX_CHANNELS; ch++) {
+    if (irq_channels[ch].in_use) {
+      nrf_gpiote_int_disable(NRF_GPIOTE_INT_IN0_MASK << ch);
+      nrf_gpiote_event_disable((uint32_t)ch);
     }
-    nrf_gpiote_event_clear(in_event[i]);
+    nrf_gpiote_event_clear(in_event[ch]);
   }
   memset(irq_handlers, 0, sizeof(irq_handlers));
+  memset(irq_channels, 0, sizeof(irq_channels));
   memset(event_queue, 0, sizeof(event_queue));
   queue_head = 0;
   queue_tail = 0;
