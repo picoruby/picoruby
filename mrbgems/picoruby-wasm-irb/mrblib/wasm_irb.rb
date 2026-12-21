@@ -17,6 +17,8 @@
 # until the session ends, and a binding.irb in the session's own task
 # returns nil at once. When no panel reads picorubyIrb, a binding.irb
 # writes a warning in the console of the page and waits all the same.
+# Where the task cannot wait (WasmIRB.waitable? of src/wasm_irb.c), a
+# binding.irb raises RuntimeError.
 #
 # The first session fetches the Ruby files of IRB and its gems, the gems
 # of WasmIRB::LOCKFILE, from irb-gems.json beside picoruby.js (`rake
@@ -150,11 +152,19 @@ module WasmIRB
 
     # Runs an IRB session on binding. Returns nil at once when the session
     # of this task runs already; waits while a session of another task
-    # runs.
+    # runs. Raises RuntimeError where the code cannot wait for the keys
+    # (WasmIRB.waitable? is false).
     def start(binding, show_code)
       task = Task.current
       owner = @owner
       return nil if owner && owner == task
+      unless waitable?
+        raise RuntimeError, [
+          "binding.irb cannot wait here: in a block that a C method calls (such as Array#sort { }),",
+          "in a listener with sync: true, or outside a task",
+          "call binding.irb before or after it"
+        ].join("\n")
+      end
       warn_without_panel(binding)
       wait_for_session if owner
       @owner = task

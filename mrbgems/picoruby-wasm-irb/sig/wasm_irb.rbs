@@ -17,6 +17,7 @@ module WasmIRB
   def self.gems_url: () -> String
   def self.install_gems: (String dir) -> void
   def self.io: () -> JS::Object
+  def self.waitable?: () -> bool
   def self.start: (Binding binding, bool show_code) -> nil
   def self.start_toplevel: () -> bool
   def self.js_int: (untyped value, Integer default) -> Integer

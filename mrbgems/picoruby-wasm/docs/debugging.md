@@ -82,7 +82,15 @@ wasm module has no ri data for the dialog.
 
 The session runs in the task that called `binding.irb`. While IRB waits for a
 key, this task sleeps, and the other tasks and the page continue. Call
-`binding.irb` in a task. An event handler that runs synchronously cannot wait.
+`binding.irb` in a task. These places cannot wait:
+
+- A block that a C method calls, such as `Array#sort { }` and `Array#index { }`
+- A listener with `sync: true`
+- Code outside a task
+
+In these places, `binding.irb` raises `RuntimeError` with the message
+`binding.irb cannot wait here`. Call `binding.irb` before or after such code.
+`WasmIRB.waitable?` tells whether the running code can wait.
 
 One session runs at a time. A `binding.irb` of another task waits until the
 session ends. The status bar of the panel shows the number of them. A
