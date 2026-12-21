@@ -8,6 +8,7 @@
 #include "mruby/hash.h"
 #include "mruby/proc.h"
 #include "mruby/internal.h"
+#include "mruby/khash.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -30,6 +31,7 @@ typedef struct {
   uint32_t *prog;      /* engine words, mrb_malloc'd */
   uint32_t *scratch;   /* regex_scratch_words(prog) words */
   int options;         /* Ruby option bits */
+  size_t footprint;    /* bytes of prog and scratch */
 } picorb_regexp;
 
 typedef struct {
@@ -91,6 +93,68 @@ match_data_free(mrb_state *mrb, void *ptr)
 static const struct mrb_data_type regexp_type = { "picorb_regexp", regexp_free };
 static const struct mrb_data_type match_data_type = { "picorb_match_data", match_data_free };
 
+/* ---- one Regexp per literal ----
+ * The compiler evaluates a regexp literal as Regexp.compile(source), so
+ * without a cache every evaluation compiled the pattern again and made a
+ * Regexp and its frozen source. Regexp.compile (that entry only: Regexp.new
+ * stays fresh and unfrozen, as in CRuby) answers one frozen Regexp per
+ * pattern bytes, options and byte flag from a FIFO of
+ * PICORB_REGEXP_CACHE_SIZE slots, held in an Array registered with the GC
+ * and indexed by a khash whose keys point into each entry's frozen
+ * @source. A literal is frozen in CRuby too. 0 turns the cache off.
+ * An entry keeps its compiled program and scratch block alive: about
+ * 300 bytes for /a/, 1.1 KB for /GET (\S+)/, 5.6 KB for a 47-byte date
+ * pattern, 47 KB for an alternation of 100 words. A Regexp larger than
+ * PICORB_REGEXP_CACHE_MAX_BYTES is answered frozen but not entered, so
+ * the cache holds at most PICORB_REGEXP_CACHE_SIZE times that. */
+#ifndef PICORB_REGEXP_CACHE_SIZE
+#ifdef PICORB_PLATFORM_POSIX
+#define PICORB_REGEXP_CACHE_SIZE 32
+#else
+#define PICORB_REGEXP_CACHE_SIZE 8
+#endif
+#endif
+#ifndef PICORB_REGEXP_CACHE_MAX_BYTES
+#ifdef PICORB_PLATFORM_POSIX
+#define PICORB_REGEXP_CACHE_MAX_BYTES 16384
+#else
+#define PICORB_REGEXP_CACHE_MAX_BYTES 1024
+#endif
+#endif
+
+#if PICORB_REGEXP_CACHE_SIZE > 0
+
+typedef struct {
+  const char *p;
+  mrb_int len;
+  int options;
+  mrb_bool bytes;
+} rx_key;
+
+static khint_t
+rx_key_hash(mrb_state *mrb, rx_key k)
+{
+  khint_t h = (khint_t)k.options * 31u + (khint_t)k.bytes;
+  for (mrb_int i = 0; i < k.len; i++) h = h * 33u + (uint8_t)k.p[i];
+  return h;
+}
+
+static khint_t
+rx_key_eq(mrb_state *mrb, rx_key a, rx_key b)
+{
+  return a.len == b.len && a.options == b.options && a.bytes == b.bytes &&
+         memcmp(a.p, b.p, (size_t)a.len) == 0;
+}
+
+KHASH_DECLARE(rx_cache, rx_key, int, TRUE)
+KHASH_DEFINE(rx_cache, rx_key, int, TRUE, rx_key_hash, rx_key_eq)
+
+static khash_t(rx_cache) *rx_index;              /* key -> slot */
+static rx_key rx_keys[PICORB_REGEXP_CACHE_SIZE];  /* the key each slot was entered under */
+static mrb_value rx_slots;                        /* Array: the Regexp of each slot, or nil */
+static int rx_next;                               /* the slot the next entry takes */
+#endif
+
 static void
 raise_nomem(mrb_state *mrb)
 {
@@ -149,6 +213,7 @@ regexp_compile(mrb_state *mrb, const char *src, mrb_int slen, int options, mrb_b
   re->prog = prog;
   re->scratch = scratch;
   re->options = options;
+  re->footprint = sizeof(uint32_t) * (nwords + regex_scratch_words(prog));
   return re;
 }
 
@@ -162,6 +227,38 @@ regexp_new(mrb_state *mrb, const char *src, mrb_int slen, int options, mrb_bool 
   mrb_obj_freeze(mrb, source);
   mrb_iv_set(mrb, obj, MRB_IVSYM(source), source);
   return obj;
+}
+
+/* The cached frozen Regexp for a pattern, compiled on the first request;
+ * the oldest entry makes room when the slots are full. One larger than
+ * PICORB_REGEXP_CACHE_MAX_BYTES is frozen and not entered. */
+static mrb_value
+regexp_cached(mrb_state *mrb, const char *src, mrb_int slen, int options, mrb_bool bytes)
+{
+#if PICORB_REGEXP_CACHE_SIZE > 0
+  rx_key key = { src, slen, options, bytes };
+  khiter_t k = kh_get(rx_cache, mrb, rx_index, key);
+  if (k != kh_end(rx_index)) return RARRAY_PTR(rx_slots)[kh_value(rx_cache, rx_index, k)];
+
+  mrb_value re = regexp_new(mrb, src, slen, options, bytes);
+  mrb_obj_freeze(mrb, re);
+  if (PICORB_REGEXP_CACHE_MAX_BYTES < get_regexp(mrb, re)->footprint) return re;
+  int slot = rx_next;
+  if (!mrb_nil_p(RARRAY_PTR(rx_slots)[slot])) {
+    k = kh_get(rx_cache, mrb, rx_index, rx_keys[slot]);
+    if (k != kh_end(rx_index)) kh_del(rx_cache, mrb, rx_index, k);
+  }
+  mrb_ary_set(mrb, rx_slots, slot, re);
+  mrb_value source = mrb_iv_get(mrb, re, MRB_IVSYM(source));
+  rx_key entered = { RSTRING_PTR(source), RSTRING_LEN(source), options, bytes };
+  rx_keys[slot] = entered;
+  k = kh_put(rx_cache, mrb, rx_index, entered);
+  kh_value(rx_cache, rx_index, k) = slot;
+  rx_next = (slot + 1) % PICORB_REGEXP_CACHE_SIZE;
+  return re;
+#else
+  return regexp_new(mrb, src, slen, options, bytes);
+#endif
 }
 
 /* the options an argument of Regexp.compile stands for */
@@ -183,9 +280,10 @@ options_from_arg(mrb_state *mrb, mrb_value flags)
   return PICORB_RX_IGNORECASE;
 }
 
-/* Regexp.compile(pattern, options = nil, encoding = nil), Regexp.new */
+/* the Regexp for the arguments (pattern, options = nil, encoding = nil);
+ * with cached, a String pattern is served from the literal cache */
 static mrb_value
-mrb_regexp_compile(mrb_state *mrb, mrb_value self)
+regexp_from_args(mrb_state *mrb, mrb_bool cached)
 {
   mrb_value pattern;
   mrb_value flags = mrb_nil_value();
@@ -204,18 +302,58 @@ mrb_regexp_compile(mrb_state *mrb, mrb_value self)
   /* a binary pattern String makes a byte regexp with a fixed encoding, as in CRuby */
   mrb_bool binary = RSTR_BINARY_P(mrb_str_ptr(pattern));
   if (binary) options |= PICORB_RX_FIXEDENCODING;
+  if (cached) {
+    return regexp_cached(mrb, RSTRING_PTR(pattern), RSTRING_LEN(pattern), options, binary);
+  }
   return regexp_new(mrb, RSTRING_PTR(pattern), RSTRING_LEN(pattern), options, binary);
+}
+
+/* Regexp.compile, what a literal evaluates to */
+static mrb_value
+mrb_regexp_s_compile(mrb_state *mrb, mrb_value klass)
+{
+  return regexp_from_args(mrb, TRUE);
+}
+
+/* Regexp.new: a fresh unfrozen Regexp */
+static mrb_value
+mrb_regexp_s_new(mrb_state *mrb, mrb_value klass)
+{
+  return regexp_from_args(mrb, FALSE);
+}
+
+/* Regexp.__cache_size -> the slots of the literal cache, for the tests */
+static mrb_value
+mrb_regexp_s_cache_size(mrb_state *mrb, mrb_value klass)
+{
+  return mrb_int_value(mrb, PICORB_REGEXP_CACHE_SIZE);
+}
+
+/* Regexp#__footprint -> bytes of its program and scratch, for the tests */
+static mrb_value
+mrb_regexp_footprint(mrb_state *mrb, mrb_value self)
+{
+  return mrb_int_value(mrb, (mrb_int)get_regexp(mrb, self)->footprint);
+}
+
+/* Regexp.__cache_max_bytes -> the largest Regexp the cache takes */
+static mrb_value
+mrb_regexp_s_cache_max_bytes(mrb_state *mrb, mrb_value klass)
+{
+  return mrb_int_value(mrb, PICORB_REGEXP_CACHE_MAX_BYTES);
 }
 
 /* Regexp#initialize_copy(other), for dup and clone: mruby makes the copy
  * with no data and copies @source; the copy compiles the source again,
- * as Regexp.new(regexp) does, for a program and a scratch of its own */
+ * as Regexp.new(regexp) does, for a program and a scratch of its own.
+ * A frozen receiver, which a literal's shared Regexp is, is refused. */
 static mrb_value
 mrb_regexp_init_copy(mrb_state *mrb, mrb_value copy)
 {
   mrb_value src;
   mrb_get_args(mrb, "o", &src);
   if (mrb_obj_equal(mrb, copy, src)) return copy;
+  mrb_check_frozen_value(mrb, copy);
   if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
     mrb_raise(mrb, E_TYPE_ERROR, "initialize_copy should take same class object");
   }
@@ -1750,8 +1888,18 @@ mrb_picoruby_regexp_gem_init(mrb_state *mrb)
   MRB_SET_INSTANCE_TT(class_Regexp, MRB_TT_DATA);
   mrb_undef_class_method_id(mrb, class_Regexp, MRB_SYM(allocate));
 
-  mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(compile), mrb_regexp_compile, MRB_ARGS_ARG(1, 2));
-  mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(new), mrb_regexp_compile, MRB_ARGS_ARG(1, 2));
+  mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(compile), mrb_regexp_s_compile, MRB_ARGS_ARG(1, 2));
+  mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(new), mrb_regexp_s_new, MRB_ARGS_ARG(1, 2));
+  mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(__cache_size), mrb_regexp_s_cache_size, MRB_ARGS_NONE());
+  mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(__cache_max_bytes), mrb_regexp_s_cache_max_bytes, MRB_ARGS_NONE());
+  mrb_define_method_id(mrb, class_Regexp, MRB_SYM(__footprint), mrb_regexp_footprint, MRB_ARGS_NONE());
+#if PICORB_REGEXP_CACHE_SIZE > 0
+  rx_index = kh_init(rx_cache, mrb);
+  rx_slots = mrb_ary_new_capa(mrb, PICORB_REGEXP_CACHE_SIZE);
+  mrb_ary_set(mrb, rx_slots, PICORB_REGEXP_CACHE_SIZE - 1, mrb_nil_value());
+  mrb_gc_register(mrb, rx_slots);
+  rx_next = 0;
+#endif
   mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(last_match), mrb_regexp_s_last_match, MRB_ARGS_OPT(1));
 
   /* $~ is a global name whose value belongs to the method scope: the
@@ -1847,4 +1995,8 @@ mrb_picoruby_regexp_gem_init(mrb_state *mrb)
 void
 mrb_picoruby_regexp_gem_final(mrb_state *mrb)
 {
+#if PICORB_REGEXP_CACHE_SIZE > 0
+  if (rx_index) kh_destroy(rx_cache, mrb, rx_index);
+  rx_index = NULL;
+#endif
 }

@@ -30,7 +30,7 @@ simulation that carries capture positions) runs the program.
 
 | Class | Methods |
 |-------|---------|
-| `Regexp` (class) | `compile(pattern, options = nil, encoding = nil)`, `new` (the same), `escape(str)`, `quote` (the same), `union(*patterns)`, `last_match(n = nil)` |
+| `Regexp` (class) | `compile(pattern, options = nil, encoding = nil)` (what a literal evaluates to: one frozen Regexp per pattern, see Allocation), `new` (the same, but a fresh unfrozen Regexp each time), `escape(str)`, `quote` (the same), `union(*patterns)`, `last_match(n = nil)` |
 | `Regexp` | `match(str, pos = 0)`, `match?(str, pos = 0)`, `===`, `=~`, `==`, `eql?`, `hash`, `source`, `to_s`, `inspect`, `casefold?`, `options`, `names`, `named_captures` |
 | `MatchData` | `[]`, `to_a`, `captures`, `length`, `size`, `string`, `regexp`, `pre_match`, `post_match`, `begin(n)`, `end(n)`, `byteoffset(n)`, `names`, `named_captures`, `deconstruct`, `deconstruct_keys`, `to_s`, `inspect` |
 | `String` | `match(pattern, pos = 0)`, `match?(pattern, pos = 0)`, `=~`, `sub`, `sub!`, `gsub`, `gsub!`, `scan`, `split`, `index`, `rindex`, `[]`, `slice`, `slice!`, `partition`, `rpartition`, `start_with?` |
@@ -198,11 +198,27 @@ the reason and the byte offset in the pattern.
   - A pattern longer than the engine takes (2,045 bytes of ASCII) still
     substitutes, but `regexp` raises `RegexpError` ("pattern too large").
     `names`, `named_captures` and `[]` with a name do not need the Regexp.
+- `Regexp.compile("a")` answers the same frozen Regexp as the literal `/a/`
+  (Allocation); in CRuby `compile` is `new`, a fresh unfrozen object.
 
 ## Allocation
 
 On mruby, the binding allocates as CRuby does, or less:
 
+- A regexp literal is one frozen `Regexp` per source, options and byte flag
+  (the compiler evaluates a literal as `Regexp.compile(source)`, and that
+  entry serves a FIFO cache of `PICORB_REGEXP_CACHE_SIZE` entries: 32 on a
+  POSIX host, 8 on a device; 0 turns it off). The pattern compiles once; an
+  evaluation costs the source String the compiler emits, and the String of
+  its flags when it has any. An entry keeps its compiled program and scratch
+  block for as long as it stays in the cache: about 300 bytes for `/a/`, 1.1
+  KB for `/GET (\S+)/`, 5.6 KB for a 47-byte date pattern with 6 groups, 47
+  KB for an alternation of 100 words. A `Regexp` larger than
+  `PICORB_REGEXP_CACHE_MAX_BYTES` (16 KB on a POSIX host, 1 KB on a device)
+  is answered frozen but not entered, so the cache holds at most the entry
+  count times that. A build sets either with `conf.cc.defines`. An
+  interpolated literal `/#{x}/` goes the same way, so a stream of distinct
+  sources turns the cache over without growing it.
 - A match that publishes `$~` (`=~`, `===`, `index`, `[]`, `start_with?`,
   `sub` with a String...) refills the scope's `MatchData` in place until
   Ruby code has seen it: a read of `$~` (also `$1`, `$&` and friends), an
