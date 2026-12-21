@@ -79,7 +79,15 @@ load "#{MRUBY_SUBMODULE}/tasks/doc.rake"
 
 ##############################
 # generic build targets, rules
-task :default => :all
+# Bare `rake` builds the host build through host:prod (build.rake), which
+# cleans build/host when another config built it last; with PICORB_DEBUG
+# set, of any value, through host:debug, as lib/picoruby/build.rb reads it.
+# With a config given (MRUBY_CONFIG: the child rake of build_host,
+# r2p2.rake, the test tasks) it builds :all.
+bare_default = ENV['MRUBY_CONFIG'].to_s.empty? && ENV['CONFIG'].to_s.empty? &&
+  MRUBY_CONFIG == "#{MRUBY_ROOT}/build_config/default.rb"
+bare_task = ENV.key?('PICORB_DEBUG') ? "host:debug" : "host:prod"
+task :default => (bare_default ? bare_task : :all)
 
 desc "build all targets, install (locally) in-repo"
 task :all => :gensym do

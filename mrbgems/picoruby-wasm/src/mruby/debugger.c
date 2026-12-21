@@ -62,13 +62,37 @@ typedef struct wasm_debug_state {
 
 static wasm_debug_state g_dbg = {0};
 
-/* Get current task from mrb->c via pointer arithmetic */
-#define MRB2TASK(mrb) \
-  ((mrb_task *)((uint8_t *)(mrb)->c - offsetof(mrb_task, c)))
-
 /* Forward declaration - defined in mruby-binding */
 extern const struct RProc *
 mrb_binding_extract_proc(mrb_state *mrb, mrb_value binding);
+
+/*
+ * JS calls the exported functions at the root context, where nothing else
+ * restores the GC arena: an object left there is never freed.
+ * RESTORE_ARENA_ON_RETURN() restores it on every return of the function.
+ * Do not return a pointer into a Ruby object from such a function.
+ */
+static void
+restore_arena(int *ai)
+{
+  mrb_gc_arena_restore(global_mrb, *ai);
+}
+#define RESTORE_ARENA_ON_RETURN() \
+  __attribute__((cleanup(restore_arena))) int arena_index_ = mrb_gc_arena_save(global_mrb)
+
+/*
+ * Make a proc that owns irep. The compiler created the irep with refcnt 1 and
+ * mrb_proc_new() took its own reference. Release the compiler's, so the irep
+ * is freed with the proc.
+ */
+static struct RProc *
+debug_proc_new(mrb_state *mrb, mrc_irep *irep)
+{
+  struct RProc *proc = mrb_proc_new(mrb, (const mrb_irep *)irep);
+  mrb_irep_decref(mrb, (mrb_irep *)irep);
+  proc->e.target_class = mrb->object_class;
+  return proc;
+}
 
 /*
  * Helper: compile and execute Ruby code synchronously.
@@ -89,8 +113,7 @@ debug_eval_code(mrb_state *mrb, const char *code, size_t len)
   }
 
   mrc_resolve_intern(cc, irep);
-  struct RProc *proc = mrb_proc_new(mrb, (const mrb_irep *)irep);
-  proc->e.target_class = mrb->object_class;
+  struct RProc *proc = debug_proc_new(mrb, irep);
   mrc_ccontext_free(cc);
 
   mrb->exc = NULL;
@@ -106,8 +129,11 @@ debug_eval_code(mrb_state *mrb, const char *code, size_t len)
 static mrb_value
 mrb_binding_irb(mrb_state *mrb, mrb_value self)
 {
-  /* Must be called from task context (not root) */
-  if (mrb->c == mrb->root_c) {
+  /* Must be called from a task, not the root context. While the task runs
+   * a fiber, mrb->c is the fiber's context, so the task is looked up
+   * through mrb_task_running() rather than computed from mrb->c. */
+  mrb_task *t = mrb_task_running(mrb);
+  if (!t) {
     mrb_raise(mrb, E_RUNTIME_ERROR, "binding.irb requires task context");
   }
 
@@ -166,8 +192,6 @@ mrb_binding_irb(mrb_state *mrb, mrb_value self)
    * can access it directly.  The cross-context cxt mismatch is handled
    * in mrb_debug_eval_in_binding by temporarily clearing env->cxt. */
 
-  /* Get current task via pointer arithmetic on mrb->c */
-  mrb_task *t = MRB2TASK(mrb);
   g_dbg.paused_task = t->self;
   mrb_gc_register(mrb, t->self);
 
@@ -243,6 +267,8 @@ const char* mrb_get_globals_json(void) {
   if (!global_mrb) {
     return "{\"error\":\"VM not initialized\"}";
   }
+
+  RESTORE_ARENA_ON_RETURN();
 
   // Get list of global variable names directly without using task system
   global_mrb->exc = NULL;
@@ -327,6 +353,8 @@ const char* mrb_get_component_debug_info(const char* method) {
     return "{\"error\":\"VM not initialized\"}";
   }
 
+  RESTORE_ARENA_ON_RETURN();
+
   // Build Ruby code to call the method
   static char code_buffer[256];
   snprintf(code_buffer, sizeof(code_buffer), "$__funicular_debug__.%s", method);
@@ -348,8 +376,7 @@ const char* mrb_get_component_debug_info(const char* method) {
 
   // Create proc
   mrc_resolve_intern(cc, irep);
-  struct RProc *proc = mrb_proc_new(global_mrb, (const mrb_irep *)irep);
-  proc->e.target_class = global_mrb->object_class;
+  struct RProc *proc = debug_proc_new(global_mrb, irep);
 
   mrc_ccontext_free(cc);
 
@@ -406,6 +433,8 @@ const char* mrb_get_component_state_by_id(int component_id) {
     return "{\"error\":\"VM not initialized\"}";
   }
 
+  RESTORE_ARENA_ON_RETURN();
+
   // Build Ruby code to get both state and ivars
   static char code_buffer[512];
   snprintf(code_buffer, sizeof(code_buffer),
@@ -431,8 +460,7 @@ const char* mrb_get_component_state_by_id(int component_id) {
 
   // Create proc
   mrc_resolve_intern(cc, irep);
-  struct RProc *proc = mrb_proc_new(global_mrb, (const mrb_irep *)irep);
-  proc->e.target_class = global_mrb->object_class;
+  struct RProc *proc = debug_proc_new(global_mrb, irep);
 
   mrc_ccontext_free(cc);
 
@@ -493,6 +521,8 @@ const char* mrb_eval_string(const char* code) {
     return "{\"error\":\"Empty code\"}";
   }
 
+  RESTORE_ARENA_ON_RETURN();
+
   global_mrb->exc = NULL;
 
   // Compile the code
@@ -512,8 +542,7 @@ const char* mrb_eval_string(const char* code) {
 
   // Create proc
   mrc_resolve_intern(cc, irep);
-  struct RProc *proc = mrb_proc_new(global_mrb, (const mrb_irep *)irep);
-  proc->e.target_class = global_mrb->object_class;
+  struct RProc *proc = debug_proc_new(global_mrb, irep);
 
   mrc_ccontext_free(cc);
 
@@ -727,6 +756,29 @@ debug_env_cxt_clear(mrb_state *mrb, mrb_value binding,
   return n;
 }
 
+/*
+ * Size of the wrapper code for the variables in vars_ary. Each wrapper writes
+ * a name at most four times, and its fixed text per variable is below 192.
+ */
+static size_t
+debug_wrapper_size(mrb_state *mrb, mrb_value vars_ary, mrb_int num_vars)
+{
+  size_t size = 512;
+  for (mrb_int i = 0; i < num_vars; i++) {
+    mrb_value sym = mrb_ary_ref(mrb, vars_ary, i);
+    if (!mrb_symbol_p(sym)) continue;
+    const char *vname = mrb_sym_name(mrb, mrb_symbol(sym));
+    if (vname) size += strlen(vname) * 4 + 192;
+  }
+  return size;
+}
+
+/* Inspect a value in the wrapper code. A value whose inspect raises must not
+   hide the others. */
+#define SAFE_INSPECT(expr) \
+  "__r__ << (begin; " expr ".inspect; " \
+  "rescue => __e__; \"(inspect raised #{__e__.class})\"; end)\n"
+
 // Get local variables from the captured binding as JSON.
 // Uses the same two-step approach as mrb_debug_eval_in_binding:
 // (1) get variable names, (2) build wrapper with pre-loaded variables.
@@ -739,6 +791,8 @@ const char* mrb_debug_get_locals(void)
   if (mrb_nil_p(g_dbg.binding)) {
     return debug_json_error("no binding captured");
   }
+
+  RESTORE_ARENA_ON_RETURN();
 
   /* Temporarily clear env->cxt so local_variable_get can access
    * the suspended task's on-stack envs from the root context. */
@@ -769,7 +823,7 @@ const char* mrb_debug_get_locals(void)
    * Pre-load each variable from the binding into a local (matching the
    * approach used in mrb_debug_eval_in_binding), then collect names
    * and inspected values into a flat result array. */
-  size_t buf_size = (size_t)num_vars * 256 + 512;
+  size_t buf_size = debug_wrapper_size(global_mrb, vars_ary, num_vars);
   char *wrapper = (char *)mrb_malloc_simple(global_mrb, buf_size);
   if (!wrapper) {
     debug_env_cxt_restore(saved_envs, n_saved_envs);
@@ -803,7 +857,7 @@ const char* mrb_debug_get_locals(void)
     if (!mrb_symbol_p(sym)) continue;
     const char *vname = mrb_sym_name(global_mrb, mrb_symbol(sym));
     if (!vname || !*vname) continue;
-    wn = snprintf(wp, wr, "__r__ << \"%s\"\n__r__ << %s.inspect\n",
+    wn = snprintf(wp, wr, "__r__ << \"%s\"\n" SAFE_INSPECT("%s"),
                   vname, vname);
     wp += wn; wr -= (size_t)wn;
   }
@@ -811,7 +865,7 @@ const char* mrb_debug_get_locals(void)
   /* Append self and source_location */
   wn = snprintf(wp, wr,
     "__r__ << \"__self__\"\n"
-    "__r__ << __b__.receiver.inspect\n"
+    SAFE_INSPECT("__b__.receiver")
     "__r__ << \"__source__\"\n"
     "__r__ << __b__.source_location.inspect\n"
     "__r__");
@@ -885,6 +939,8 @@ const char* mrb_debug_eval_in_binding(const char* code)
     return debug_json_error("no binding captured");
   }
 
+  RESTORE_ARENA_ON_RETURN();
+
   g_dbg.eval_in_progress = TRUE;
 
 #ifdef MRB_USE_DEBUG_HOOK
@@ -920,48 +976,26 @@ const char* mrb_debug_eval_in_binding(const char* code)
   }
   global_mrb->exc = NULL;
 
-  /* Debug: verify local_variable_get returns the correct type */
-  {
-    static char lv_test_buf[256];
-    snprintf(lv_test_buf, sizeof(lv_test_buf),
-             "$__debug_binding__.local_variables.map{|v|"
-             "[v.to_s,$__debug_binding__.local_variable_get(v).class.name]}");
-    mrb_value lv_test = debug_eval_code(global_mrb, lv_test_buf,
-                                        strlen(lv_test_buf));
-    global_mrb->exc = NULL;
-    if (mrb_array_p(lv_test)) {
-      fprintf(stderr, "[dbg] variable types:\n");
-      for (mrb_int i = 0; i < RARRAY_LEN(lv_test); i++) {
-        mrb_value pair = mrb_ary_ref(global_mrb, lv_test, i);
-        if (mrb_array_p(pair) && RARRAY_LEN(pair) >= 2) {
-          mrb_value nm = mrb_ary_ref(global_mrb, pair, 0);
-          mrb_value tp = mrb_ary_ref(global_mrb, pair, 1);
-          const char *ns = mrb_string_p(nm) ? mrb_str_to_cstr(global_mrb, nm) : "?";
-          const char *ts = mrb_string_p(tp) ? mrb_str_to_cstr(global_mrb, tp) : "?";
-          fprintf(stderr, "  %s => %s\n", ns, ts);
-        }
-      }
-    } else {
-      fprintf(stderr, "[dbg] lv_test type=%d\n", mrb_type(lv_test));
-    }
-  }
-
   /* Step 2: Build wrapper code with variable pre-loading and write-back.
    * Use newlines as statement separators to avoid any parser ambiguity.
    * Format:
    *   __b__=$__debug_binding__
    *   var1=__b__.local_variable_get(:var1)
    *   ...
+   *   begin
    *   __r__=(USER_CODE)
+   *   ensure
    *   __b__.local_variable_set(:var1, var1)
    *   ...
+   *   end
    *   __r__
    *
    * Write-back propagates side effects (e.g. assignments) to the
-   * original binding so that subsequent evals see updated values.
+   * original binding so that subsequent evals see updated values. The
+   * ensure clause keeps an assignment made before USER_CODE raised.
    */
   size_t user_len = strlen(code);
-  size_t buf_size = user_len + (size_t)num_vars * 160 + 512;
+  size_t buf_size = user_len + debug_wrapper_size(global_mrb, vars_ary, num_vars);
   char *wrapper = (char *)mrb_malloc_simple(global_mrb, buf_size);
   if (!wrapper) {
     debug_env_cxt_restore(saved_envs, n_saved_envs);
@@ -991,7 +1025,7 @@ const char* mrb_debug_eval_in_binding(const char* code)
   }
 
   /* User code - capture return value */
-  wn = snprintf(wp, wr, "__r__=(%s)\n", code);
+  wn = snprintf(wp, wr, "begin\n__r__=(%s)\nensure\n", code);
   wp += wn; wr -= (size_t)wn;
 
   /* Write back each local variable to the binding */
@@ -1006,7 +1040,7 @@ const char* mrb_debug_eval_in_binding(const char* code)
   }
 
   /* Return the captured result */
-  wn = snprintf(wp, wr, "__r__");
+  wn = snprintf(wp, wr, "end\n__r__");
   wp += wn;
 
   /* Step 3: Compile and execute the wrapper */
@@ -1026,9 +1060,10 @@ const char* mrb_debug_eval_in_binding(const char* code)
     return debug_json_error("syntax error");
   }
 
-  /* Handle runtime exception */
-  if (global_mrb->exc) {
-    mrb_value exc = mrb_obj_value(global_mrb->exc);
+  /* Handle runtime exception. An exception the code did not handle comes back
+   * as the result value (mrb->exc is cleared by the synchronous executor). */
+  if (global_mrb->exc || mrb_exception_p(result)) {
+    mrb_value exc = global_mrb->exc ? mrb_obj_value(global_mrb->exc) : result;
     global_mrb->exc = NULL;
 
     mrb_value exc_str = mrb_inspect(global_mrb, exc);
@@ -1047,11 +1082,6 @@ const char* mrb_debug_eval_in_binding(const char* code)
     if (eremaining > 2) { *ep++ = '}'; *ep = '\0'; }
     return json_buffer;
   }
-
-  fprintf(stderr, "[dbg] result mrb_type=%d classname=%s\n",
-          mrb_type(result),
-          mrb_obj_classname(global_mrb, result) ?
-            mrb_obj_classname(global_mrb, result) : "?");
 
   /* Return inspected result */
   mrb_value result_str = mrb_inspect(global_mrb, result);
@@ -1209,9 +1239,10 @@ wasm_code_fetch_hook(mrb_state *mrb, const mrb_irep *irep,
     mrb_gc_register(mrb, g_dbg.binding);
   }
 
-  /* Get current task and suspend it */
-  if (mrb->c != mrb->root_c) {
-    mrb_task *t = MRB2TASK(mrb);
+  /* Get current task and suspend it; NULL on the root context. mrb->c is
+   * a fiber's context while the task runs a fiber (see binding.irb). */
+  mrb_task *t = mrb_task_running(mrb);
+  if (t) {
     if (mrb_nil_p(g_dbg.paused_task)) {
       g_dbg.paused_task = t->self;
       mrb_gc_register(mrb, t->self);

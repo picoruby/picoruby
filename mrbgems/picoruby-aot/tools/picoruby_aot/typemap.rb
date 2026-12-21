@@ -22,8 +22,11 @@ module PicorubyAot
         key = [File.expand_path(r["file"]), r["line"], r["col"], r["end_line"], r["end_col"]]
         # Several records can share one position (a StatementsNode and its
         # only statement, a call and its receiver at the same column); keep
-        # them all, keyed by kind as well.
-        (@by_pos[key] ||= {})[r["kind"]] = r
+        # them all, keyed by kind as well. Records of one kind at one
+        # position are joined (see join).
+        recs = (@by_pos[key] ||= {})
+        old = recs[r["kind"]]
+        recs[r["kind"]] = old ? join(old, r) : r
         @defs << r if r["kind"] == "DefNode"
       end
       @diagnostics = json["diagnostics"] || []
@@ -80,6 +83,24 @@ module PicorubyAot
 
     def def_record(file, def_node)
       record(file, def_node)
+    end
+
+    private
+
+    # One record for two analyses of one node. Spinel analyzes some bodies
+    # more than once and writes each analysis at the same positions (a
+    # module's method for the module and for each class that includes it,
+    # an inherited singleton method that calls `new` for each subclass).
+    # One cfunc serves all of them, so the record must hold every value
+    # any analysis allows: one type when all agree, else poly, and nil
+    # when any analysis allows nil.
+    def join(a, b)
+      return b if a["type"] == b["type"] && a["nullable"] == b["nullable"] && a["widened"] == b["widened"]
+      b.merge(
+        "type" => a["type"] == b["type"] ? b["type"] : "poly",
+        "nullable" => !(a["nullable"] == false && b["nullable"] == false),
+        "widened" => a["widened"] || b["widened"],
+      )
     end
   end
 end

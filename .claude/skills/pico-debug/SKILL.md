@@ -181,6 +181,8 @@ Use this when the firmware was rebuilt and gdb is already attached.
 tmux send-keys -t <gdb_pane_id> C-c; sleep 2            # halt the target
 tmux send-keys -t <gdb_pane_id> "file <ABS_ELF_PATH>" Enter; sleep 2   # only if the ELF name changed
 tmux send-keys -t <gdb_pane_id> "y" Enter; sleep 1      # answers "change the file?"
+tmux capture-pane -p -t <gdb_pane_id> | tail -2         # a second prompt can follow
+tmux send-keys -t <gdb_pane_id> "y" Enter; sleep 3      # only if "Load new symbol table from ...? (y or n)" shows
 tmux send-keys -t <gdb_pane_id> "load" Enter; sleep 30  # about 2.4 MB at 110 KB/s
 tmux capture-pane -p -t <gdb_pane_id> | tail -3         # wait for "Transfer rate:"
 tmux send-keys -t <gdb_pane_id> "run" Enter; sleep 3
@@ -233,6 +235,18 @@ Then do the `run` and `y` steps. The next boot rewrites `/bin`.
   flash probe 0`** (`hardfault_handler_c`, CFSR 0x80000 NOCP, PC in
   `gpioc_bit_out_put`): the flash probe cleared CPACR. Restore it or reset.
   See step 5.
+- **A debug build HardFaults after a long irb line** (seen in the
+  allocator or the GC sweep, for example `add_free_block` in estalloc with
+  CFSR 0x8200 and a BFAR outside RAM, or an assert in Prism): the -O0
+  compiler overflowed the 24 KB core-0 main stack (`__StackBottom`
+  0x2007a000 to `__StackTop` 0x20080000). The stack went past
+  `__StackLimit` into .bss or the end of the Ruby heap. Check for code
+  addresses at the heap end (`x/40xw` just below the pool end, then `info
+  symbol` on the odd values); codegen frames such as `gen_getupvar` or
+  `gen_lvar` confirm it. Lines with nested blocks and outer variables
+  trigger it. It is not a bug of the code under test: run the same line
+  on a prod build, or split it into shorter lines. The owner decided to
+  record it only (2026-12-11).
 - **mbedTLS debug output is not on the console**: with PICORB_DEBUG the
   rp2040 port logs mbedTLS at level 3 through `debug_printf`, which goes to
   stderr = the second CDC interface (`...-if02`, usually ttyACM5), not the

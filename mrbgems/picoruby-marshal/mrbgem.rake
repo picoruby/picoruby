@@ -8,6 +8,9 @@ MRuby::Gem::Specification.new('picoruby-marshal') do |spec|
   # compile; with it 18 of 19 (encode_fixnum keeps a binary literal).
   spec.aot = true
   spec.aot_include_widened = true
+  # dump_nested yields to the two blocks dump_other writes; the wait
+  # search sees them.
+  spec.aot_procs_do_not_wait = %w[Marshal.dump_nested]
 
   if build.picoruby?
     spec.add_dependency 'mruby-pack', gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-pack"

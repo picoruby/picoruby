@@ -10,10 +10,10 @@ See mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-task/src/task.c for details.
 
 ## Task-Based Execution Model
 
-PicoRuby WASM uses a **cooperative multitasking model** that integrates Ruby tasks with the JavaScript event loop. The browser bootstrap schedules a small `setTimeout(run, 0)` loop; each loop advances PicoRuby ticks and pumps the mruby-task single-step scheduler for a short time budget:
+PicoRuby WASM uses a **cooperative multitasking model** that integrates Ruby tasks with the JavaScript event loop. The browser bootstrap runs a small host loop (`run` in `init.iife.js`); each loop advances PicoRuby ticks and pumps the mruby-task single-step scheduler for a short time budget:
 
 ```
-JavaScript Event Loop (setTimeout-driven host loop)
+JavaScript Event Loop (host loop: a message when work remains, a 4 ms timer when idle)
   |
   ├─> mrb_tick_wasm()    // Timer processing, wake sleeping tasks
   |
@@ -27,6 +27,13 @@ JavaScript Event Loop (setTimeout-driven host loop)
 The host loop may call `mrb_run_step_status()` multiple times per JavaScript callback, bounded by the configured time budget, so PicoRuby does not depend on a browser frame callback for progress. The older `mrb_run_step()` export remains as a compatibility wrapper.
 
 `mrb_task_run_once()` also integrates with `GC.scheduler_driven`: when no Ruby task is ready, it advances one scheduler-driven GC step if GC work is pending. PicoRuby.wasm enables `GC.scheduler_driven` during VM initialization so allocation-synchronous GC work does not land on latency-sensitive JavaScript callback paths. The host loop distinguishes progress from true idle so GC can keep moving without busy-pumping the VM while idle.
+
+The host loop selects how the next `run` starts:
+
+- A task made progress or GC work remains: the loop posts a message to a `MessageChannel`. The next `run` starts as soon as the browser can start it. The loop does not use `setTimeout(run, 0)` for this, because the browser rounds a nested timer up to 4 ms.
+- No task is ready: the loop sets a 4 ms timer (`IDLE_DELAY`). The timer keeps the ticks and the sleeping tasks moving.
+
+A callback from JavaScript can make a task ready while the loop waits on the idle timer. Examples are a settled promise and a DOM event. The C entry points of these callbacks call `Module.picorubyWake()`. This function cancels the idle timer and posts the message, so the task does not wait for the end of the timer. A host that does not define `picorubyWake` (the Node test runner) polls by itself.
 
 Each Ruby task is a separate execution context with its own:
 - Call stack (stored in heap via `mrb_context`)

@@ -1,8 +1,8 @@
 # picoruby-regexp
 
-Regular expressions for PicoRuby and FemtoRuby. The gem carries a regex engine
-imported from its upstream repository: two files, `lib/regex_engine.c` and
-`lib/regex_engine.h`. The bindings for mruby and mruby/c live in `src/`.
+Regular expressions for PicoRuby and FemtoRuby. The regex engine is two files,
+`lib/regex_engine.c` and `lib/regex_engine.h`. The bindings for mruby and
+mruby/c live in `src/`.
 
 ## The engine
 
@@ -11,26 +11,51 @@ simulation that carries capture positions) runs the program.
 
 - A match costs O(input x program) time. A pattern such as `(a*)*b` runs in
   linear time.
-- The VM does not recurse and does not allocate. Each `Regexp` holds one
-  scratch block, sized at compile time.
+- The VM does not allocate, and recurses only to test a lookaround, at most
+  4 levels deep. Each `Regexp` holds one scratch block, sized at compile time.
+  A pattern with a backreference runs on a backtracker instead, whose stack
+  comes from the heap during the search (see below).
 - The compiler grows its buffers with the pattern. `/a/` compiles in about 1 KB
   of temporary heap.
 - Text is UTF-8. `.` and a class consume one character. `MatchData#begin`,
   `MatchData#end`, `Regexp#=~` and the `pos` argument count characters.
+- Lookahead and lookbehind (`(?=...)`, `(?!...)`, `(?<=...)`, `(?<!...)`)
+  run their body as a sub-match at the current position, on a scratch level
+  of their own. A lookbehind scans back at most the bounded length of its
+  body. A lookahead body may scan to the end of the subject, so a pattern
+  with lookahead can cost O(input) per position in the worst case; nothing
+  else leaves linear time.
 
 ## API
 
 | Class | Methods |
 |-------|---------|
-| `Regexp` (class) | `compile(pattern, options = nil, encoding = nil)`, `new` (the same), `escape(str)`, `union(*patterns)` |
-| `Regexp` | `match(str, pos = 0)`, `match?(str, pos = 0)`, `===`, `=~`, `source`, `to_s`, `inspect`, `casefold?`, `options` |
-| `MatchData` | `[]`, `to_a`, `captures`, `length`, `size`, `string`, `regexp`, `pre_match`, `post_match`, `begin(n)`, `end(n)`, `byteoffset(n)`, `to_s`, `inspect` |
-| `String` | `match(pattern, pos = 0)`, `match?(pattern, pos = 0)`, `=~`, `sub`, `sub!`, `gsub`, `gsub!`, `scan`, `split`, `index`, `rindex`, `[]`, `slice`, `partition`, `rpartition` |
+| `Regexp` (class) | `compile(pattern, options = nil, encoding = nil)`, `new` (the same), `escape(str)`, `quote` (the same), `union(*patterns)`, `last_match(n = nil)` |
+| `Regexp` | `match(str, pos = 0)`, `match?(str, pos = 0)`, `===`, `=~`, `==`, `eql?`, `hash`, `source`, `to_s`, `inspect`, `casefold?`, `options`, `names`, `named_captures` |
+| `MatchData` | `[]`, `to_a`, `captures`, `length`, `size`, `string`, `regexp`, `pre_match`, `post_match`, `begin(n)`, `end(n)`, `byteoffset(n)`, `names`, `named_captures`, `deconstruct`, `deconstruct_keys`, `to_s`, `inspect` |
+| `String` | `match(pattern, pos = 0)`, `match?(pattern, pos = 0)`, `=~`, `sub`, `sub!`, `gsub`, `gsub!`, `scan`, `split`, `index`, `rindex`, `[]`, `slice`, `slice!`, `partition`, `rpartition`, `start_with?` |
 | globals | `$~`, `$&`, `$1` to `$9`, `` $` ``, `$'`, `$+` |
 
 `options` is a String of letters (`"im"`) or an Integer built from
 `Regexp::IGNORECASE`, `Regexp::EXTENDED` and `Regexp::MULTILINE`. The
-`encoding` argument is accepted and ignored.
+encoding flags of a literal (`/a/n`, `/a/u`) arrive as letters too: `n`
+sets `Regexp::NOENCODING` and `e`, `s`, `u` set `Regexp::FIXEDENCODING`,
+which `options` and (for `n`) `inspect` report. The `encoding` argument is
+accepted and ignored.
+
+Text is UTF-8, and a match reads its subject by character, except by byte:
+a binary subject (`String#b`) is matched one byte at a time, whichever the
+regexp, and so is any subject of an `n` regexp, or of a regexp made from a
+binary pattern String, whose pattern spells a byte past 0x7F (`\xHH` and
+`\ooo` are that byte there). A match by byte reports byte offsets from
+`begin`, `end`, `pre_match`, `=~`, `index` and the rest, which is what
+CRuby reports for a binary string. Two pairings raise
+`Encoding::CompatibilityError`, as in CRuby: an `n` regexp whose pattern
+spells a byte past 0x7F against a UTF-8 string holding one, and a UTF-8
+regexp spelling a character past 0x7F against a binary string holding a
+byte past 0x7F. A pattern that spells nothing past 0x7F reads the same
+either way and matches either kind of string as that string is read: an
+all-ASCII `n` regexp matches a UTF-8 string by character.
 
 The `String` methods take a Regexp or a String as the pattern. `match`,
 `match?` and `=~` compile a String pattern as a regular expression. `sub`,
@@ -38,7 +63,7 @@ The `String` methods take a Regexp or a String as the pattern. `match`,
 does. `split` with a String or nil pattern keeps the VM's own behavior.
 
 `sub` and `gsub` take a replacement String, a Hash or a block. A replacement
-String expands `\0`, `\&`, `\1` to `\9` and `\\`. The block receives the
+String expands `\0`, `\&`, `\1` to `\9`, `\k<name>` and `\\`. The block receives the
 matched text. The receiver must not change while the block runs, or the
 method raises `RuntimeError`. `gsub` without a replacement and without a
 block raises `ArgumentError`; it does not return an Enumerator.
@@ -47,25 +72,35 @@ block raises `ArgumentError`; it does not return an Enumerator.
 groups. `split` puts the groups of each match into the result, drops trailing
 empty pieces when `limit` is 0 and keeps them when `limit` is negative.
 
-On mruby/c the block forms run in Ruby (`mrblib/regexp.rb`) over byte
-offsets that the C side reports, because C code cannot call a block there.
-Everything else runs in C on both VMs.
+The block forms, and `sub`/`gsub` with a Hash, run in Ruby
+(`mrblib/regexp.rb`) over byte offsets that the C side reports. On mruby/c
+that is because C code cannot call a block there. On the mruby VM the C
+method runs the Ruby loop on its own frame, so the block runs in the same VM
+loop as the caller with no C frame between it and the task that called: a
+task may sleep, pass or be switched inside the block. Everything else runs
+in C on both VMs.
 
-`index`, `rindex`, `[]`, `slice`, `partition` and `rpartition` take a Regexp.
+`index`, `rindex`, `[]`, `slice`, `slice!`, `partition`, `rpartition` and
+`start_with?` take a Regexp.
 With any other argument they behave as the VM's own methods do. On mruby/c
 `rindex`, `partition` and `rpartition` are new, for a String pattern too.
-`str[re, n]` takes a group number; group names are not supported.
+`str[re, n]` takes a group number or name.
 
-`Regexp.union` joins Strings as literal text and Regexps as `(?:...)` groups.
-All Regexps must carry the same options, and the result carries them for the
-Strings too, since the engine has no inline option groups. With no pattern the
-result never matches.
+`MatchData#[]`, `begin`, `end` and `byteoffset` take a group number or a
+group name as a String or Symbol. A name shared by several groups stands for
+the last of them that took part in the match.
+
+`Regexp.union` joins Strings as literal text and Regexps as the inline option
+groups `Regexp#to_s` writes, so each keeps its own options. With no pattern
+the result never matches.
 
 `$~` holds the MatchData of the last match, or nil after a failed match. It is
 set by `Regexp#match`, `=~` and `===`, and by the `String` methods above.
 `match?` leaves it alone. `$&`, `$1` to `$9`, `` $` ``, `$'` and `$+` read it.
-`$~` is one global variable for the whole program, not one per method call as
-in CRuby.
+On the mruby VM `$~` belongs to the method scope, as in CRuby: a match made
+inside a method is not seen by its caller, a block shares the scope it was
+written in, and `Regexp.last_match` reads the calling scope. On mruby/c `$~`
+is one global variable for the whole program.
 
 A pattern the engine does not accept raises `RegexpError`. The message names
 the reason and the byte offset in the pattern.
@@ -76,13 +111,25 @@ the reason and the byte offset in the pattern.
 |--------|---------|
 | `.` | Any character. A newline only with `m` |
 | `[...]`, `[^...]` | Class and negated class. Ranges span code points, so `[あ-ん]` works |
-| `\d` `\w` `\s` `\D` `\W` `\S` | ASCII digit, word and space classes and their negations |
+| `\d` `\w` `\s` `\h` `\D` `\W` `\S` `\H` | ASCII digit, word, space and hex-digit classes and their negations, in a class too |
+| `[[:alpha:]]`, `[[:^alpha:]]` and the other POSIX classes | ASCII, as `\w` is |
+| `\xHH` `\uHHHH` `\u{H...}` `\0` `\177` | A character by its code (octal up to `\177`) |
 | `\n` `\t` `\r` `\f` `\v` `\e` `\0` | Control characters |
+| `\b` `\B` | Word boundary and its negation, on the ASCII word class |
 | `\.` and other escaped punctuation | The literal character |
 | `*` `+` `?` `{n}` `{n,}` `{n,m}` | Greedy repetition. `n` and `m` go up to 256 |
 | `*?` `+?` `??` `{n,m}?` | Lazy repetition |
-| `(...)` | Capture group. Up to 15 groups |
+| `*+` `++` `?+` | Possessive repetition. `{n,m}+` is `(?:...{n,m})+`, as in Ruby |
+| `(...)` | Capture group. Up to 15 groups, or what the build sets with `REGEX_MAX_GROUPS` (at most 64, group 0 included) |
+| `(?<name>...)` `(?'name'...)` | Named capture group. With a named group in the pattern, plain `(...)` do not capture, as in CRuby |
 | `(?:...)` | Group without capture |
+| `(?>...)` | Atomic group, taken as `(?:...)` |
+| `(?#...)` | Comment |
+| `\1` to `\9`, `\k<name>` `\k'name'` `\k<n>` `\k<-n>` | Backreference. A pattern with one runs on a backtracker |
+| `\g<name>` `\g<n>` `\g<-n>` `\g<0>` | Subexpression call, recursive ones too |
+| `(?i:...)` `(?-i:...)` `(?i)` | Options for the body, or for the rest of the enclosing group, including the alternatives after it (`a(?i)b\|c` is `a(?i:b\|c)`). `i`, `m` and `x` |
+| `(?=...)` `(?!...)` | Lookahead and negative lookahead |
+| `(?<=...)` `(?<!...)` | Lookbehind and negative lookbehind. The body must have a bounded length; it may be an alternation of different lengths |
 | `\|` | Alternation. The earlier alternative wins at the same position |
 | `^` `$` `\A` `\z` `\Z` | Start and end of the string |
 
@@ -92,19 +139,57 @@ the reason and the byte offset in the pattern.
 |--------|--------|
 | `i` | Case folding for ASCII letters only |
 | `m` | `.` also matches a newline |
-| `x` | Kept in `options`, but the pattern is taken as written |
+| `x` | Whitespace, and `#` to the end of the line, are not part of the pattern outside a class |
+| `n` | The pattern is read by byte (`\xHH` and `\ooo` are that byte, so is a `\u` below 0x80, and a `\u` from 0x80 up is an error), and when it spells a byte past 0x7F, so is any subject it is matched against; `Regexp::NOENCODING` in `options` |
+| `e`, `s`, `u` | Recorded in `options` as `Regexp::FIXEDENCODING`; nothing else changes |
 
 ## Differences from CRuby
 
-- `^` and `$` anchor the whole string, not a line. `\Z` is the same as `\z`.
+- An all-ASCII `n` regexp matches a UTF-8 string by character without a
+  warning (CRuby warns "historical binary regexp match").
+- `Regexp.union` with an `n` regexp or a binary String that spells a byte
+  past 0x7F among its patterns is an `n` regexp. CRuby gives the union a
+  BINARY encoding and `FIXEDENCODING` instead. When another pattern has a
+  character past 0x7F, CRuby raises `ArgumentError` ("incompatible
+  encodings"). Here the union reads that character as its UTF-8 bytes.
+- An `n` regexp reads a byte past 0x7F that its pattern holds as itself
+  (not as `\xHH`) as that byte. CRuby raises `RegexpError` for it ("/.../n
+  has a non escaped non ASCII character") unless the pattern String is
+  binary. Write `\xHH` to keep the pattern portable.
+- mruby/c has no binary Strings, so there a subject is never read by byte
+  on its own account: only an `n` regexp (or a copy of one) matches by
+  byte, and a build without `Encoding` raises `ArgumentError` where
+  `Encoding::CompatibilityError` is meant.
 - `i` folds ASCII letters only. `/é/i` does not match `É`.
-- These raise `RegexpError` at compile time: backreferences (`\1`), word
-  boundaries (`\b`), lookahead and lookbehind, named groups, possessive
-  quantifiers, `\x`, `\u`, `\p{...}` and POSIX classes.
-- `$~` is one global for the whole program, not one per method call.
-- `sub` and `gsub` do not expand `` \` ``, `\'` or `\k<name>`.
-- `String#start_with?`, `slice!`, `[]=` and `Symbol#match` do not take a
-  Regexp. `Regexp.union` with no pattern gives `/.\A/`, not `/(?!)/`.
+- POSIX classes, and `\p{...}`, which takes their names only, are ASCII:
+  `[[:alpha:]]` and `\p{Alpha}` do not match `é`.
+- Matching takes time linear in the subject, but for a pattern with a
+  backreference: that one runs on a backtracker, which can take far longer.
+  It raises `RegexpError` after `REGEX_BT_MAX_STEPS` steps (10,000,000 unless
+  the build sets it; 1,000,000 in the r2p2 builds), or when its stack passes
+  `REGEX_BT_MAX_STACK` entries of 12 bytes (1,048,576; 1,024 on RP2040 and
+  4,096 on RP2350).
+- A possessive repeat of more than one character, and an atomic group, are
+  taken as the greedy repeat and a plain group: where CRuby finds no match
+  because they keep what they took, as in `/(?>a*)a/` on `"aa"`, this finds
+  one. A possessive repeat of one character is exact. In a pattern with a
+  backreference they do not stop the backtracker from trying the other ways
+  through their body either, so such a pattern can run until
+  `REGEX_BT_MAX_STEPS`: on an RP2040 that holds the task scheduler up for
+  seconds.
+- A recursive `\g<n>` is followed 8 levels deep, fewer when the copies
+  outgrow the program. A search into input nested deeper raises
+  `RegexpError` ("subexpression call nested too deep"), except `match?`
+  when it found a match.
+- `\w`, `\d`, `\s` and so `\b` are ASCII: `é` is not a word character, so
+  `/\bé/` matches in `"aé"`.
+- A lookbehind body may have any bounded length, as in `(?<=a|bc)` or
+  `(?<=a{1,3})`; CRuby rejects the second. `(?<=a+)` is an error in both.
+  Lookaround nests at most 4 deep.
+- On mruby/c, `$~` is one global for the whole program, not one per method call.
+- `sub` and `gsub` do not expand `` \` `` or `\'`. An unterminated `\k<name`
+  in a replacement stays as written; CRuby raises.
+- `String#[]=` does not take a Regexp.
 
 ## Example
 
@@ -125,17 +210,12 @@ end
 # => :date
 ```
 
-## Updating the engine
+## Changing the engine
 
-Run the import script with the upstream runtime directory:
+Edit `lib/regex_engine.c` and `lib/regex_engine.h` in this gem. They are the
+master copy of the engine. Another project can carry the two files as they
+are, because they depend on the C library only. Keep them free of PicoRuby
+names for that reason.
 
-```
-ruby lib/import.rb <upstream runtime directory>
-```
-
-The script writes `lib/regex_engine.c` and `lib/regex_engine.h`. It drops the
-upstream class glue, renames the public identifiers to the `regex_` prefix and
-rewrites the comments that describe the upstream runtime. It fails when a
-name of the upstream project survives. Do not edit the two files by hand. The
-engine calls `regex_malloc`, `regex_realloc` and `regex_free`, which
-`src/regexp.c` supplies.
+The engine calls `regex_malloc`, `regex_realloc` and `regex_free`. The host
+defines them: `src/mruby/regexp.c` and `src/mrubyc/regexp.c` do it here.

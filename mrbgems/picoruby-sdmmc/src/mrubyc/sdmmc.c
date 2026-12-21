@@ -1,4 +1,5 @@
 #include <mrubyc.h>
+#include "picoruby/nocopy.h"
 
 static void
 c_clk_pin(mrbc_vm *vm, mrbc_value *v, int argc)
@@ -69,6 +70,8 @@ void
 mrbc_sdmmc_init(mrbc_vm *vm)
 {
   mrbc_class *mrbc_class_SDMMC = mrbc_define_class(vm, "SDMMC", mrbc_class_object);
+  /* a copy would stand for the same card and pins */
+  picorb_define_nocopy(vm, mrbc_class_SDMMC);
   mrbc_define_method(vm, mrbc_class_SDMMC, "_init", c_s_init);
   mrbc_define_method(vm, mrbc_class_SDMMC, "clk_pin", c_clk_pin);
   mrbc_define_method(vm, mrbc_class_SDMMC, "cmd_pin", c_cmd_pin);
