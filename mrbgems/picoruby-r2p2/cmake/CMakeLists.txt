@@ -97,7 +97,7 @@ endif()
 # Core1 is used for PSG audio processing but doesn't access flash during BTStack operations
 add_compile_definitions(PICO_FLASH_ASSUME_CORE1_SAFE=1)
 
-set(PICORBC ${PICORUBY_ROOT}/bin/mrbc)
+set(PICORBC ${PICORUBY_ROOT}/build/${MRUBY_CONFIG}/bin/mrbc)
 
 add_custom_target(mrbdir ALL
   COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/mrb
@@ -233,8 +233,11 @@ add_compile_definitions(PICORB_ALLOC_ALIGN=8)
 
 if(PICORB_VM_MRUBY)
   add_compile_definitions(PICORB_VM_MRUBY=1)
-  add_compile_definitions(MRB_INT64=1)
-  add_compile_definitions(MRB_NO_BOXING=1)
+  # Must match build_config/r2p2-picoruby-*.rb: these fix sizeof(mrb_value)
+  # and the mrb_state layout that the port sources share with libmruby. A
+  # mismatch boots into a HardFault in the first mrb_* call from main().
+  add_compile_definitions(MRB_INT32=1)
+  add_compile_definitions(MRB_WORD_BOXING=1)
   add_compile_definitions(MRB_32BIT=1)
   add_compile_definitions(MRB_UTF8_STRING=1)
   # Match the mruby core build (mruby-task adds this via spec.build.defines) so
@@ -242,6 +245,10 @@ if(PICORB_VM_MRUBY)
   # include <task.h>. The task field is last in mrb_state, so exposing it does
   # not shift any earlier field offsets.
   add_compile_definitions(MRB_USE_TASK_SCHEDULER=1)
+  # Same reason: mrb_state carries c_stack_limit behind this macro (after the
+  # task member), and main.c calls mrb_c_stack_limit_set, which is a no-op
+  # macro without it.
+  add_compile_definitions(MRB_USE_C_STACK_CHECK=1)
   target_include_directories(${PROJECT_NAME} PRIVATE
     ${PICORUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/include
     ${PICORUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-task/include
@@ -262,10 +269,12 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   ${CMAKE_BINARY_DIR}/mrb
   ${R2P2_GEM_DIR}/include
   ${PICORUBY_ROOT}/include
-  ${PICORUBY_ROOT}/mrbgems/mruby-compiler/lib/prism/include
-  # Prism's generated headers are written under build_root, not the submodule
-  ${PICORUBY_ROOT}/build/prism/include
   ${PICORUBY_ROOT}/mrbgems/mruby-compiler/include
+  # Prism's generated headers are written under build_root, not the submodule;
+  # before the submodule's include directory, which may hold older generated
+  # headers of its own.
+  ${PICORUBY_ROOT}/build/prism/include
+  ${PICORUBY_ROOT}/mrbgems/mruby-compiler/vendor/prism/include
   ${PICORUBY_ROOT}/build/${MRUBY_CONFIG}/include
   ${PICORUBY_ROOT}/mrbgems/picoruby-socket/include
 

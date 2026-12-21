@@ -3,6 +3,7 @@
 #include <mruby/variable.h>
 #include <mruby/data.h>
 #include <mruby/class.h>
+#include "picoruby/nocopy.h"
 
 static void
 mrb_sdmmc_free(mrb_state *mrb, void *ptr)
@@ -18,49 +19,49 @@ static mrb_value
 mrb_clk_pin(mrb_state *mrb, mrb_value self)
 {
   sdmmc_unit_info_t *unit_info = (sdmmc_unit_info_t *)mrb_data_get_ptr(mrb, self, &mrb_sdmmc_type);
-  return mrb_fixnum_value(unit_info->clk_pin);
+  return mrb_int_value(mrb, unit_info->clk_pin);
 }
 
 static mrb_value
 mrb_cmd_pin(mrb_state *mrb, mrb_value self)
 {
   sdmmc_unit_info_t *unit_info = (sdmmc_unit_info_t *)mrb_data_get_ptr(mrb, self, &mrb_sdmmc_type);
-  return mrb_fixnum_value(unit_info->cmd_pin);
+  return mrb_int_value(mrb, unit_info->cmd_pin);
 }
 
 static mrb_value
 mrb_d0_pin(mrb_state *mrb, mrb_value self)
 {
   sdmmc_unit_info_t *unit_info = (sdmmc_unit_info_t *)mrb_data_get_ptr(mrb, self, &mrb_sdmmc_type);
-  return mrb_fixnum_value(unit_info->d0_pin);
+  return mrb_int_value(mrb, unit_info->d0_pin);
 }
 
 static mrb_value
 mrb_d1_pin(mrb_state *mrb, mrb_value self)
 {
   sdmmc_unit_info_t *unit_info = (sdmmc_unit_info_t *)mrb_data_get_ptr(mrb, self, &mrb_sdmmc_type);
-  return mrb_fixnum_value(unit_info->d1_pin);
+  return mrb_int_value(mrb, unit_info->d1_pin);
 }
 
 static mrb_value
 mrb_d2_pin(mrb_state *mrb, mrb_value self)
 {
   sdmmc_unit_info_t *unit_info = (sdmmc_unit_info_t *)mrb_data_get_ptr(mrb, self, &mrb_sdmmc_type);
-  return mrb_fixnum_value(unit_info->d2_pin);
+  return mrb_int_value(mrb, unit_info->d2_pin);
 }
 
 static mrb_value
 mrb_d3_pin(mrb_state *mrb, mrb_value self)
 {
   sdmmc_unit_info_t *unit_info = (sdmmc_unit_info_t *)mrb_data_get_ptr(mrb, self, &mrb_sdmmc_type);
-  return mrb_fixnum_value(unit_info->d3_pin);
+  return mrb_int_value(mrb, unit_info->d3_pin);
 }
 
 static mrb_value
 mrb_width(mrb_state *mrb, mrb_value self)
 {
   sdmmc_unit_info_t *unit_info = (sdmmc_unit_info_t *)mrb_data_get_ptr(mrb, self, &mrb_sdmmc_type);
-  return mrb_fixnum_value(unit_info->width);
+  return mrb_int_value(mrb, unit_info->width);
 }
 
 static mrb_value
@@ -89,6 +90,8 @@ mrb_picoruby_sdmmc_gem_init(mrb_state* mrb)
   struct RClass *class_SDMMC = mrb_define_class_id(mrb, MRB_SYM(SDMMC), mrb->object_class);
 
   MRB_SET_INSTANCE_TT(class_SDMMC, MRB_TT_CDATA);
+  /* a copy would stand for the same card and pins */
+  picorb_define_nocopy(mrb, class_SDMMC);
 
   mrb_define_class_method_id(mrb, class_SDMMC, MRB_SYM(_init), mrb_s_init, MRB_ARGS_REQ(7));
   mrb_define_method_id(mrb, class_SDMMC, MRB_SYM(clk_pin), mrb_clk_pin, MRB_ARGS_NONE());

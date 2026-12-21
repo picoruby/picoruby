@@ -1,8 +1,15 @@
+#include <string.h>
 #include "mruby.h"
 #include "mruby/gc.h"
 #include "mruby/string.h"
 #include "mruby/presym.h"
 #include "mruby/array.h"
+#include "mruby/numeric.h"
+#include "mruby/proc.h"
+#include "mruby/variable.h"
+#if defined(PICORB_PLATFORM_POSIX)
+#include "task.h"
+#endif
 #include "../../include/machine.h"
 #include "../../include/hal.h"
 #include "../../../picoruby-io-console/include/io-console.h"
@@ -57,7 +64,7 @@ mrb_s_delay_ms(mrb_state *mrb, mrb_value klass)
     mrb_raise(mrb, E_ARGUMENT_ERROR, "delay time must be positive");
   }
   Machine_delay_ms((uint32_t)ms);
-  return mrb_fixnum_value(ms);
+  return mrb_int_value(mrb, ms);
 }
 
 static mrb_value
@@ -69,7 +76,7 @@ mrb_s_busy_wait_ms(mrb_state *mrb, mrb_value klass)
     mrb_raise(mrb, E_ARGUMENT_ERROR, "delay time must be positive");
   }
   Machine_busy_wait_ms(ms);
-  return mrb_fixnum_value(ms);
+  return mrb_int_value(mrb, ms);
 }
 
 /* The Ruby-visible Machine.sleep lives in mrblib; these two private
@@ -100,19 +107,16 @@ static mrb_value
 mrb_s__sleep_timer(mrb_state *mrb, mrb_value klass)
 {
   mrb_bool deep;
-  mrb_int ms;
-  mrb_get_args(mrb, "bi", &deep, &ms);
+  mrb_value msv;
+  mrb_get_args(mrb, "bo", &deep, &msv);
   /* The mrblib wrapper validates too; this is the authority for a
    * direct private call. The port takes uint32_t: reject rather than
-   * wrap. */
-  if (ms < 1) {
+   * wrap. Taken as int64_t so that a Bignum past mrb_int (the case for
+   * 2**32 under MRB_INT32) is range-checked here, not refused by "i". */
+  int64_t ms = mrb_as_int64(mrb, msv);
+  if (ms < 1 || 4294967295LL < ms) {
     mrb_raise(mrb, E_ARGUMENT_ERROR, "ms out of range");
   }
-#if defined(MRB_INT64)
-  if (4294967295LL < ms) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "ms out of range");
-  }
-#endif
   machine_sleep_raise_unless_ok(mrb, Machine_sleep_timer(deep, (uint32_t)ms));
   return mrb_nil_value();
 }
@@ -121,19 +125,15 @@ static mrb_value
 mrb_s__sleep_gpio(mrb_state *mrb, mrb_value klass)
 {
   mrb_bool deep, edge, high;
-  mrb_int pin;
-  mrb_get_args(mrb, "bibb", &deep, &pin, &edge, &high);
-  /* Range-check BEFORE narrowing to int: with MRB_INT64, 2**32 would
-   * otherwise truncate to 0 and sleep on the wrong pin. The port
-   * checks the platform pin count. */
-  if (pin < 0) {
+  mrb_value pinv;
+  mrb_get_args(mrb, "bobb", &deep, &pinv, &edge, &high);
+  /* Range-check BEFORE narrowing to int: 2**32 would otherwise truncate
+   * to 0 and sleep on the wrong pin. Taken as int64_t for the same reason
+   * as ms above. The port checks the platform pin count. */
+  int64_t pin = mrb_as_int64(mrb, pinv);
+  if (pin < 0 || 2147483647LL < pin) {
     mrb_raise(mrb, E_ARGUMENT_ERROR, "pin out of range");
   }
-#if defined(MRB_INT64)
-  if (2147483647LL < pin) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "pin out of range");
-  }
-#endif
   machine_sleep_raise_unless_ok(mrb, Machine_sleep_gpio(deep, (int)pin, edge, high));
   return mrb_nil_value();
 }
@@ -163,7 +163,7 @@ mrb_s_stack_usage(mrb_state *mrb, mrb_value klass)
 {
   mrb_int usage = Machine_stack_usage();
   if (0 < usage) {
-    return mrb_fixnum_value(usage);
+    return mrb_int_value(mrb, usage);
   } else {
     return mrb_nil_value();
   }
@@ -204,7 +204,7 @@ mrb_s_get_hwclock(mrb_state *mrb, mrb_value self)
   struct timespec ts = {0};
   if (Machine_get_hwclock(&ts)) {
     mrb_value ary = mrb_ary_new_capa(mrb, 2);
-    mrb_ary_set(mrb, ary, 0, mrb_int_value(mrb, (mrb_int)ts.tv_sec));
+    mrb_ary_set(mrb, ary, 0, mrb_int64_value(mrb, (int64_t)ts.tv_sec));
     mrb_ary_set(mrb, ary, 1, mrb_int_value(mrb, (mrb_int)ts.tv_nsec));
     return ary;
   } else {
@@ -216,13 +216,15 @@ mrb_s_get_hwclock(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_s_uptime_us(mrb_state *mrb, mrb_value self)
 {
-  return mrb_int_value(mrb, (mrb_int)Machine_uptime_us());
+  /* 64-bit counters: past mrb_int they become a Bignum instead of
+     wrapping (a 32-bit mrb_int holds about 35 minutes of microseconds). */
+  return mrb_uint64_value(mrb, Machine_uptime_us());
 }
 
 static mrb_value
 mrb_s_board_millis(mrb_state *mrb, mrb_value self)
 {
-  return mrb_int_value(mrb, (mrb_int)(Machine_uptime_us() / 1000));
+  return mrb_uint64_value(mrb, Machine_uptime_us() / 1000);
 }
 
 static mrb_value
@@ -248,12 +250,24 @@ raise_sigtstp(mrb_state *mrb)
   mrb_raise(mrb, class_SignalException, "SIGTSTP");
 }
 
-static mrb_value
-mrb_machine_check_signal(mrb_state *mrb, mrb_value self)
+/* Let the console notice a Ctrl-C or Ctrl-Z. While a command of the host
+ * has the terminal, its mode is the command's: the terminal is left as
+ * it is, and this process gets no signal from it. */
+static void
+check_console(void)
 {
+#if defined(PICORB_PLATFORM_POSIX)
+  if (Machine_host_terminal_p()) return;
+#endif
   io_raw_bang(true);
   Machine_tud_task();
   io_cooked_bang();
+}
+
+static mrb_value
+mrb_machine_check_signal(mrb_state *mrb, mrb_value self)
+{
+  check_console();
   if (sigint_status == MACHINE_SIGINT_RECEIVED) {
     sigint_status = MACHINE_SIG_NONE;
     raise_interrupt(mrb);
@@ -272,9 +286,7 @@ mrb_machine_check_signal(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_machine_poll_signal(mrb_state *mrb, mrb_value self)
 {
-  io_raw_bang(true);
-  Machine_tud_task();
-  io_cooked_bang();
+  check_console();
   if (sigint_status == MACHINE_SIGINT_RECEIVED) {
     sigint_status = MACHINE_SIG_NONE;
     return mrb_symbol_value(MRB_SYM(INT));
@@ -350,7 +362,7 @@ mrb_io_write(mrb_state *mrb, mrb_value self)
   for (mrb_int i = 0; i < argc; i++) {
     total += print_sub(mrb, argv[i]);
   }
-  return mrb_fixnum_value(total);
+  return mrb_int_value(mrb, total);
 }
 #endif
 
@@ -493,6 +505,174 @@ mrb_s__reboot(mrb_state *mrb, mrb_value self)
   return mrb_nil_value();
 }
 
+#if defined(PICORB_PLATFORM_POSIX)
+/* SIGINT for Ruby, on a POSIX process with no handler of its own (the
+ * picoruby command; r2p2 has its shell's). The OS handler only notes the
+ * signal. The scheduler service below then starts a task that delivers it
+ * (the trapped Proc, or Interrupt), unless a waiting loop took the signal
+ * first (Signal.__dispatch_pending). A second SIGINT before the first was
+ * taken does what the OS does with the signal. */
+static volatile sig_atomic_t sigint_pending = 0;
+static bool sigint_trapped = false;
+static bool sigint_ignored = false;   /* SIG_IGN, set here for a trap of "IGNORE" */
+
+/* The signal is at the OS's default, so nothing else handles it */
+static bool
+sigint_default_p(void)
+{
+  struct sigaction current;
+  return sigaction(SIGINT, NULL, &current) == 0 && current.sa_handler == SIG_DFL;
+}
+
+static void
+on_sigint(int signum)
+{
+  if (sigint_pending) {
+    signal(signum, SIG_DFL);
+    raise(signum);
+    return;
+  }
+  sigint_pending = 1;
+}
+
+/* Runs between two tasks, where no Ruby code may run: a pending SIGINT gets
+ * a task of its own, ahead of the others. There is no task while no signal
+ * is pending, since one that waits would keep the program from ending. */
+static void
+sigint_service(mrb_state *mrb, void *ud)
+{
+  (void)ud;
+  if (!sigint_pending) return;
+  mrb_value runner = mrb_iv_get(mrb, mrb_obj_value(mrb_module_get_id(mrb, MRB_SYM(Machine))),
+                                MRB_SYM(__sigint_runner));
+  if (!mrb_proc_p(runner)) return;
+  sigint_pending = 0;
+  int ai = mrb_gc_arena_save(mrb);
+  mrb_create_task(mrb, mrb_proc_ptr(runner), mrb_str_new_lit(mrb, "SIGINT"),
+                  mrb_fixnum_value(0), mrb_nil_value());
+  mrb_gc_arena_restore(mrb, ai);
+}
+
+static void
+install_on_sigint(void)
+{
+  struct sigaction sa;
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_handler = on_sigint;
+  sa.sa_flags = SA_RESTART;     /* a read in progress goes on */
+  sigemptyset(&sa.sa_mask);
+  sigaction(SIGINT, &sa, NULL);
+}
+
+static void
+stop_catching_sigint(mrb_state *mrb)
+{
+  if (!sigint_trapped) return;
+  picorb_scheduler_service_remove(mrb, sigint_service, NULL);
+  sigint_trapped = false;
+  sigint_pending = 0;
+}
+
+/* Machine.__trap_sigint(mode, runner = nil): how the process takes SIGINT
+ * for Ruby. true: catch it for runner, the Proc a task runs for each
+ * SIGINT (Ruby code). :ignore: SIG_IGN, as for a trap of "IGNORE"; a
+ * command the program starts inherits it. false: the OS's own action, as
+ * for a trap of "SYSTEM_DEFAULT". A signal something else handles already
+ * (a process started with SIGINT ignored) is left as it is. Answers
+ * whether the signal is caught. */
+static mrb_value
+mrb_s__trap_sigint(mrb_state *mrb, mrb_value self)
+{
+  mrb_value mode;
+  mrb_value runner = mrb_nil_value();
+  mrb_get_args(mrb, "o|o", &mode, &runner);
+  if (mrb_proc_p(runner) && !MRB_PROC_CFUNC_P(mrb_proc_ptr(runner))) {
+    mrb_iv_set(mrb, self, MRB_SYM(__sigint_runner), runner);
+  }
+  bool ours = sigint_trapped || sigint_ignored;
+  if (mrb_symbol_p(mode) && mrb_symbol(mode) == MRB_SYM(ignore)) {
+    if (!ours && !sigint_default_p()) return mrb_false_value();
+    stop_catching_sigint(mrb);
+    signal(SIGINT, SIG_IGN);
+    sigint_ignored = true;
+  }
+  else if (mrb_test(mode)) {
+    if (!sigint_trapped) {
+      if (!ours && !sigint_default_p()) return mrb_false_value();
+      picorb_scheduler_service_add(mrb, sigint_service, NULL);
+      sigint_pending = 0;
+      install_on_sigint();
+      sigint_trapped = true;
+    }
+    sigint_ignored = false;
+  }
+  else if (ours) {
+    stop_catching_sigint(mrb);
+    signal(SIGINT, SIG_DFL);
+    sigint_ignored = false;
+  }
+  return mrb_bool_value(sigint_trapped);
+}
+
+/* Machine.__sigint_pending?: was SIGINT caught since the last call? */
+static mrb_value
+mrb_s__sigint_pending_p(mrb_state *mrb, mrb_value self)
+{
+  if (!sigint_pending) return mrb_false_value();
+  sigint_pending = 0;
+  return mrb_true_value();
+}
+
+/* Machine.__host_terminal(to_host): hand the terminal to a command of the
+ * host, or take it back (see Machine_host_terminal). The handover puts a
+ * handler that does nothing in place of SIGINT's. A Ruby trap of SIGINT
+ * stays all the same: CRuby runs it for a Ctrl-C that the command gets too.
+ * A trap that a handler removed while the command ran stays removed. */
+static mrb_value
+mrb_s__host_terminal(mrb_state *mrb, mrb_value self)
+{
+  mrb_bool to_host;
+  mrb_get_args(mrb, "b", &to_host);
+  Machine_host_terminal(to_host);
+  if (to_host) {
+    if (sigint_trapped) install_on_sigint();
+  }
+  else if (!sigint_trapped && !Machine_host_terminal_p()) {
+    struct sigaction current;
+    if (sigaction(SIGINT, NULL, &current) == 0 && current.sa_handler == on_sigint) {
+      signal(SIGINT, SIG_DFL);
+    }
+  }
+  return mrb_nil_value();
+}
+#else
+/* Elsewhere nothing catches SIGINT for a trap (r2p2's shell delivers it).
+ * The methods exist all the same, so that mrblib needs no respond_to? on
+ * the mruby VM. */
+static mrb_value
+mrb_s__trap_sigint(mrb_state *mrb, mrb_value self)
+{
+  mrb_value mode;
+  mrb_value runner;
+  mrb_get_args(mrb, "o|o", &mode, &runner);
+  return mrb_false_value();
+}
+
+static mrb_value
+mrb_s__sigint_pending_p(mrb_state *mrb, mrb_value self)
+{
+  return mrb_false_value();
+}
+
+static mrb_value
+mrb_s__host_terminal(mrb_state *mrb, mrb_value self)
+{
+  mrb_bool to_host;
+  mrb_get_args(mrb, "b", &to_host);
+  return mrb_nil_value();
+}
+#endif
+
 void
 mrb_picoruby_machine_gem_init(mrb_state* mrb)
 {
@@ -546,9 +726,20 @@ mrb_picoruby_machine_gem_init(mrb_state* mrb)
   mrb_define_class_method_id(mrb, module_Machine, MRB_SYM(_stdin_gets), mrb_io_gets, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, module_Machine, MRB_SYM(_stdin_getc), mrb_io_getc, MRB_ARGS_NONE());
 #endif
+  mrb_define_class_method_id(mrb, module_Machine, MRB_SYM(__trap_sigint), mrb_s__trap_sigint, MRB_ARGS_ARG(1, 1));
+  mrb_define_class_method_id(mrb, module_Machine, MRB_SYM_Q(__sigint_pending), mrb_s__sigint_pending_p, MRB_ARGS_NONE());
+  mrb_define_class_method_id(mrb, module_Machine, MRB_SYM(__host_terminal), mrb_s__host_terminal, MRB_ARGS_REQ(1));
 }
 
 void
 mrb_picoruby_machine_gem_final(mrb_state* mrb)
 {
+#if defined(PICORB_PLATFORM_POSIX)
+  if (sigint_trapped) {
+    signal(SIGINT, SIG_DFL);
+    picorb_scheduler_service_remove(mrb, sigint_service, NULL);
+    sigint_trapped = false;
+    sigint_pending = 0;
+  }
+#endif
 }
