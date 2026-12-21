@@ -4,6 +4,12 @@
 const POLL_ACTIVE_MS = 20;
 const POLL_IDLE_MS = 200;
 
+// How often, and how many times, the panel looks again for the module of a
+// page that has none yet: for 30 seconds after the panel opens or the page
+// loads
+const CONNECT_RETRY_MS = 500;
+const CONNECT_TRIES = 60;
+
 // The protocol between this panel and the debug build of the page, as
 // mrb_debug_protocol() of picoruby-wasm (src/mruby/debugger.c) returns it
 const PROTOCOL = 1;
@@ -51,8 +57,48 @@ class PicoRubyDebugger {
     this.autoRefreshInterval = null;
     this.lastComponentTreeHash = null;
 
+    // The page that the panel works with: a navigation of the inspected
+    // tab takes the next number, and an answer for an earlier page is
+    // dropped. connectTries counts the looks for the module of the page.
+    this.generation = 0;
+    this.connectTries = 0;
+
     this.setupTerminal();
     this.setupResizeHandles();
+    this.watchNavigation();
+    this.checkConnection();
+  }
+
+  // -- Navigation --
+
+  // A navigation of the inspected tab loads another page, maybe with
+  // another build or with no PicoRuby: the panel connects again
+  watchNavigation() {
+    const network = chrome.devtools && chrome.devtools.network;
+    if (!network || !network.onNavigated) return;
+    network.onNavigated.addListener(() => this.resetForNavigation());
+  }
+
+  resetForNavigation() {
+    this.generation += 1;
+    this.connectTries = 0;
+    clearTimeout(this.pollTimer);
+    this.pollTimer = null;
+    clearInterval(this.autoRefreshInterval);
+    this.autoRefreshInterval = null;
+    this.isConnected = false;
+    this.active = false;
+    this.session = 0;
+    this.waiting = 0;
+    this.pendingInput = [];
+    this.starting = false;
+    this.selectedComponentId = null;
+    this.lastComponentTreeHash = null;
+    if (this.componentsPanel) this.componentsPanel.classList.remove('visible');
+    const h = document.getElementById('replComponentsHandle');
+    if (h) h.classList.add('hidden');
+    this.term.reset();
+    this.updateStatus('Connecting...');
     this.checkConnection();
   }
 
@@ -183,16 +229,26 @@ class PicoRubyDebugger {
   }
 
   checkConnection() {
+    const gen = this.generation;
     this.evalInPage('typeof window.picorubyModule')
       .then(result => {
+        if (gen !== this.generation) return;
         if (result === 'undefined') {
           this.updateStatus('PicoRuby Module not found');
+          // The module comes up after the page loads: look again for a while
+          if (this.connectTries < CONNECT_TRIES) {
+            this.connectTries += 1;
+            setTimeout(() => {
+              if (gen === this.generation) this.checkConnection();
+            }, CONNECT_RETRY_MS);
+          }
           return;
         }
 
         return this.evalInPage(
           'typeof window.picorubyModule._mrb_eval_string'
         ).then(apiResult => {
+          if (gen !== this.generation) return;
           if (apiResult === 'undefined') {
             this.updateStatus('Release build detected — use a debug PicoRuby.wasm package');
             this.term.write(
@@ -212,6 +268,7 @@ class PicoRubyDebugger {
               };
             })()
           `).then(build => {
+            if (gen !== this.generation) return;
             const message = this.protocolMessage(build);
             if (message) {
               this.updateStatus(message.status);
@@ -274,6 +331,7 @@ class PicoRubyDebugger {
   // and writes window.picorubyIrb only, and calls nothing of the wasm
   // module. panelSeen tells picoruby-wasm-irb that a panel reads it.
   poll() {
+    const gen = this.generation;
     this.evalInPage(`
       (function() {
         ${ENSURE_IO}
@@ -286,7 +344,7 @@ class PicoRubyDebugger {
         };
       })()
     `).then(state => {
-      if (!state) return;
+      if (!state || gen !== this.generation) return;
       // A session can end and the next can start between two polls
       if (state.active && this.active && state.session !== this.session) {
         this.nextSession(state.session);
@@ -300,6 +358,8 @@ class PicoRubyDebugger {
         this.updateSessionStatus();
       }
     }).catch(() => {}).finally(() => {
+      // A navigation stopped this poll, and checkConnection starts another
+      if (gen !== this.generation) return;
       const ms = this.active ? POLL_ACTIVE_MS : POLL_IDLE_MS;
       this.pollTimer = setTimeout(() => this.poll(), ms);
     });
@@ -376,6 +436,7 @@ class PicoRubyDebugger {
   // -- Component Debug Mode (Funicular) --
 
   checkComponentDebugMode() {
+    const gen = this.generation;
     this.evalInPage(`
       (function() {
         if (typeof window.picorubyModule === 'undefined') return { available: false };
@@ -390,7 +451,7 @@ class PicoRubyDebugger {
         }
       })()
     `).then(result => {
-      if (result.available) {
+      if (gen === this.generation && result.available) {
         this.enableComponentDebug();
       }
     }).catch(() => {});
