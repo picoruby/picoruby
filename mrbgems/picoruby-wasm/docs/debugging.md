@@ -127,6 +127,15 @@ It contains about 5.8 MB of Ruby files (about 0.9 MB with gzip).
 - Set `WasmIRB.gem_path` to the directories of installed gems to skip the
   fetch, for example under Node with `NODERAWFS`.
 
+When `WasmIRB.gems_url` is not set, `binding.irb` finds the URL in this order:
+
+1. `Module.picorubyBaseURL` with `irb-gems.json`. `init.iife.js` sets
+   `picorubyBaseURL` to the directory of `picoruby.js`.
+2. `Module.locateFile("irb-gems.json", "")`. A page that makes the module
+   itself, with no `init.iife.js`, can give `locateFile` to find
+   `picoruby.wasm`.
+3. `irb-gems.json`, relative to the page.
+
 The fetch and the load of IRB occur again after each page load. The HTTP
 cache of the browser keeps `irb-gems.json` between page loads.
 

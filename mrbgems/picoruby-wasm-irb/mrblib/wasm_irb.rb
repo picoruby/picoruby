@@ -95,13 +95,20 @@ module WasmIRB
 
     # The URL of the file of the gems of IRB: irb-gems.json beside
     # picoruby.js, whose directory init.iife.js puts in
-    # Module.picorubyBaseURL
+    # Module.picorubyBaseURL. A page that makes the module itself, with no
+    # init.iife.js, can give Module.locateFile to find picoruby.wasm: it
+    # finds irb-gems.json the same way.
     def gems_url
       url = @gems_url
       return url if url
+      name = "irb-gems.json"
       mod = JS.global[:picorubyModule]
-      base = mod.is_a?(JS::Object) ? mod[:picorubyBaseURL] : nil
-      "#{base}irb-gems.json"
+      return name unless mod.is_a?(JS::Object)
+      base = mod[:picorubyBaseURL]
+      return "#{base}#{name}" if base.is_a?(String)
+      locate = mod[:locateFile]
+      return locate.call(name, "").to_s if locate.is_a?(JS::Function)
+      name
     end
 
     # Fetches the file of the gems of IRB, a JSON object of the path of
