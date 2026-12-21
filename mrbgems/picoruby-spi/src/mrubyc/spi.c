@@ -1,4 +1,5 @@
 #include <mrubyc.h>
+#include "picoruby/nocopy.h"
 
 static size_t
 mrbc_spi_calculate_buffer_size(mrbc_vm *vm, mrbc_value *args, int argc, size_t additional_bytes)
@@ -271,6 +272,8 @@ void
 mrbc_spi_init(mrbc_vm *vm)
 {
   mrbc_class *mrbc_class_SPI = mrbc_define_class(vm, "SPI", mrbc_class_object);
+  /* a copy would drive the same unit and pins */
+  picorb_define_nocopy(vm, mrbc_class_SPI);
   mrbc_define_method(vm, mrbc_class_SPI, "init", c_s_init);
   mrbc_define_method(vm, mrbc_class_SPI, "write", c_write);
   mrbc_define_method(vm, mrbc_class_SPI, "read", c_read);

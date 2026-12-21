@@ -4,6 +4,7 @@
 #include <mruby/class.h>
 #include <mruby/data.h>
 #include <mruby/variable.h>
+#include "picoruby/nocopy.h"
 
 static void
 mrb_lfs_dir_free(mrb_state *mrb, void *ptr)
@@ -137,6 +138,8 @@ mrb_init_class_Littlefs_Dir(mrb_state *mrb, struct RClass *class_LFS)
     mrb, class_LFS, MRB_SYM(Dir), mrb->object_class);
 
   MRB_SET_INSTANCE_TT(class_LFS_Dir, MRB_TT_CDATA);
+  /* littlefs cannot copy an open directory */
+  picorb_define_nocopy(mrb, class_LFS_Dir);
 
   mrb_define_method_id(mrb, class_LFS_Dir, MRB_SYM(initialize), mrb_s_initialize, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_LFS_Dir, MRB_SYM(close), mrb_Dir_close, MRB_ARGS_NONE());

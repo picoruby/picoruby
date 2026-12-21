@@ -9,7 +9,8 @@ Provides SQLite3 database functionality for PicoRuby on top of picoruby-vfs.
 SQLite's OS layer is implemented as a custom VFS that calls the Ruby methods of
 whichever driver picoruby-vfs has mounted, so the database lives on the same
 filesystem as everything else and no filesystem specific code is needed here.
-picoruby-littlefs is the usual driver.
+picoruby-littlefs is the usual driver. The POSIX host build uses the unix VFS
+of SQLite instead (see below).
 
 Requires the mruby VM (`conf.picoruby`); the gem conflicts with
 picoruby-mrubyc.
@@ -55,6 +56,36 @@ db.close     # close also auto-persists
 
 The rest of the API (execute, transactions, pragmas, backup, ...) is identical
 to the microcontroller build.
+
+## POSIX host build
+
+On a POSIX host (Linux, macOS), the gem opens the files of the host with the
+unix VFS of SQLite. The host build (`build_config/default.rb`) has the gem,
+so R2P2 and the `picoruby` command of that build can keep a database in a
+file.
+
+```ruby
+require 'sqlite3'
+
+db = SQLite3::Database.new("app.db")  # relative to the current directory
+db.execute("CREATE TABLE IF NOT EXISTS notes (body TEXT)")
+db.close
+```
+
+- A path names a file of the host, as it does for `File.open`. A relative
+  path is relative to the current directory of the process. The `cd` of the
+  R2P2 shell changes that directory.
+- An absolute path is an absolute path of the host. On R2P2 for POSIX,
+  `/data/app.db` is the `/data` of the host, not a directory under the R2P2
+  root (`.r2p2/`).
+- The locking mode is NORMAL, not EXCLUSIVE as on a device. Other processes,
+  such as the `sqlite3` command, can read the file while it is open.
+- The build has no picoruby-vfs, because it would reopen `File` and `Dir`
+  over the host's own.
+
+`rake test:gems:*` builds the gem with picoruby-vfs and a RAM littlefs, as
+on a device. There `SQLite3::Database.new` goes to the VFS, and the tests of
+the unix VFS call `SQLite3::Database._open_file` directly.
 
 ## Usage
 
@@ -154,15 +185,19 @@ or a raw `execute("PRAGMA ...")`.
 
 ### Database Methods
 
-- `SQLite3::Database.new(filename, results_as_hash: false)` - Open/create database
+- `SQLite3::Database.new(filename, options = {})` - Open/create database. `options` is the sqlite3 gem's Hash, with or without braces: `:results_as_hash` and `:default_transaction_mode` are read, the others (`:readonly`, `:flags`, `:strict`, ...) have no effect
+- `SQLite3::Database.quote(string)` - Double the quotes for a SQL literal
 - `execute(sql, bind_vars = [])` - Execute SQL with optional bindings
 - `execute(sql, bind_vars = []) { |row| }` - Execute with block iteration
 - `execute_batch(sql)` - Run a script of several statements (no bindings)
+- `execute_batch2(sql)` - The same, returning the rows of every query in it with each value a String (`nil` for NULL)
 - `query(sql, bind_vars = [])` - Like `execute` but returns a `ResultSet`
 - `get_first_row(sql, bind_vars = [])` - First row, or `nil`
 - `get_first_value(sql, bind_vars = [])` - First column of the first row, or `nil`
 - `prepare(sql)` - Return a `SQLite3::Statement`
-- `transaction(mode = :deferred) { |db| }` / `commit` / `rollback` / `transaction_active?`
+- `transaction(mode = nil) { |db| }` / `commit` / `rollback` / `transaction_active?` - `mode` defaults to `default_transaction_mode` (`:deferred`)
+- `busy_timeout = ms` / `busy_handler_timeout = ms` - How long a statement waits on a locked database
+- `encoding` - `"UTF-8"`; the build omits UTF-16
 - `last_insert_row_id`, `changes`, `total_changes`
 - `backup(dst, srcname: "main", dstname: "main")` - Copy into another database
 - `readonly?`, `filename`
@@ -179,13 +214,20 @@ Convenience accessors for the pragmas most useful on a microcontroller:
 - `cache_size` / `cache_size=`, `page_size` / `page_size=`
 - `foreign_keys` / `foreign_keys=`, `auto_vacuum` / `auto_vacuum=`
 - `freelist_count`, `integrity_check`
+- `mmap_size` / `mmap_size=`, `journal_size_limit` / `journal_size_limit=`
 - `pragma(name, value = nil)` - generic query/set for any pragma
 
 ### Statement Methods
 
 - `bind_param(key, value)` - `key` is a 1-based index, or the parameter name as a Symbol or String
-- `bind_params(*values)` - Bind positionally; a Hash argument binds by name
+- `bind_params(*values)` - Bind positionally; a Hash argument binds by name, an Array argument is flattened into the values
 - `execute(*bind_vars)`, `step`, `reset!`, `done?`, `columns`, `types`, `close`, `closed?`
+- `each { |row| }`, `to_a` - The remaining rows, as Arrays
+
+### Constants
+
+- `SQLite3::Constants::Open::READONLY`, `READWRITE`, `CREATE`, `MEMORY`, `SHAREDCACHE`, ... - The flags of `sqlite3_open_v2()`, as the sqlite3 gem names them
+- `SQLite3::ForkSafety.suppress_warnings!` - A no-op; there is no `fork()` here
 
 ### Errors
 

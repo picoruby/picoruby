@@ -2,10 +2,16 @@ require 'socket'
 require 'uri'
 
 module Net
+  # The superclass of CRuby's Net::HTTP (net/protocol.rb), so code that
+  # reopens or inspects the class finds the same hierarchy. CRuby keeps its
+  # socket plumbing here; this client has its own.
+  class Protocol
+  end
+
   # --------------------------------------------------------------------------
   # HTTP - Main HTTP client class
   # --------------------------------------------------------------------------
-  class HTTP
+  class HTTP < Protocol
     attr_accessor :address, :port, :open_timeout, :read_timeout
     attr_accessor :use_ssl, :verify_mode, :ca_file, :ca_path
     attr_reader :started
@@ -56,13 +62,15 @@ module Net
 
       @started = true
 
-      # If block given, yield self and ensure finish
+      # If block given, yield self, ensure finish, and return the value of
+      # the block, as CRuby does
       if block_given?
         begin
-          yield self
+          result = yield self
         ensure
           finish
         end
+        return result
       end
 
       self
@@ -162,6 +170,7 @@ module Net
       if host.start_with?('http')
         # Parse URI
         uri = URI.parse(host)
+        raise ArgumentError, "not an http or https URI: #{host}" unless uri.is_a?(URI::HTTP)
         host = uri.host
         port ||= uri.port
         use_ssl = uri.scheme == 'https'
@@ -192,6 +201,7 @@ module Net
       if uri_or_host.is_a?(String) && uri_or_host.start_with?('http')
         # Parse URI
         uri = URI.parse(uri_or_host)
+        raise ArgumentError, "not an http or https URI: #{uri_or_host}" unless uri.is_a?(URI::HTTP)
         host = uri.host
         path = uri.request_uri
         port = uri.port
@@ -214,6 +224,7 @@ module Net
     # Note: Safe from mruby/c limitation as no instance method with same name exists
     def self.post_form(url, params)
       uri = URI.parse(url)
+      raise ArgumentError, "not an http or https URI: #{url}" unless uri.is_a?(URI::HTTP)
       req = Post.new(uri.request_uri)
       req['content-type'] = 'application/x-www-form-urlencoded'
       req.body = URI.encode_www_form(params)

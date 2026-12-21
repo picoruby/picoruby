@@ -1,7 +1,11 @@
 class TCPServer < BasicSocket
   def self.new: (String? host, Integer service, ?Integer backlog) -> TCPServer
+  def self.__listen: (String? host, Integer port, Integer backlog) -> Integer
+  def self.__accept: (Integer fd) -> ([Integer, String, Integer] | nil)
+  def initialize: (String? host, Integer service, ?Integer backlog) -> void
   def accept: () -> TCPSocket
-  def accept_nonblock: () -> (TCPSocket | nil)
+  # nil with nothing pending for the bare call, :wait_readable with exception: false
+  def accept_nonblock: (?exception: bool) -> (TCPSocket | :wait_readable | nil)
   def accept_loop: () { (TCPSocket) -> void } -> void
   def close: () -> nil
   def closed?: () -> bool

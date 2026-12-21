@@ -277,11 +277,11 @@ measurement of the path that matters.
 
 | Gem | Compiled | Blocked by | Expected gain |
 |---|---|---|---|
-| picoruby-regexp | 2 / 5 of 11 | rest parameters on the String wrappers (1.3) | Low: the engine is C; the wrappers are thin |
-| picoruby-vfs | 28 / 45 of 71 | rest parameters on `gets`, `printf`, `chmod`, `utime` (1.3); `Dir.open`, `VFS.sanitize` and more named at load (`alias`, `private :x`, `VFS.pwd`; 1.4); `load_file` waits through `f.read` on the block parameter (1.4); `VFS.split`, `sanitize_and_split`, `File.dirname` widened (a tuple return) | Moderate: the file I/O is C, the path and mode logic is Ruby |
-| picoruby-vim | 1 / 1 of 6 | every def waits through editor's `load_file_into_buffer`, `save_file_from_buffer` (`File.open` in a dependency, 1.4) or `getch` | Low here, high through editor, which is compiled already |
+| picoruby-regexp | 3 / 6 of 10 | a rest parameter on `Regexp.union` (1.3); `Regexp#==`, `MatchData#[]`, `String#split` named at load (1.4) | Low: the engine is C; the wrappers are thin |
+| picoruby-vfs | 28 / 40 of 71 | rest parameters on `gets`, `write`, `puts`, `printf`, `chmod`, `utime` (1.3); `Dir.open`, `VFS.sanitize` and more named at load (`alias`, `private :x`, `VFS.pwd`; 1.4); `VFS.split`, `sanitize_and_split`, `File.dirname` widened (a tuple return); `File.open`, `Dir.chdir`, `Dir#each`, `File#each_line` run the caller's block | Moderate: the file I/O is C, the path and mode logic is Ruby |
+| picoruby-vim | 3 / 4 of 6 | `start` and `_start` wait through `getch`; `exec_command` widened | Low here, high through editor, which is compiled already |
 | picoruby-vram | 5 / 5 of 5 | nothing | Low: `VRAM` itself is C; `Delegatable` forwards |
-| picoruby-yaml | 5 / 11 of 13 | `load`, `dump`, `parse`, `serialize`, `parse_value` and the two split helpers are widened (a YAML value is any type); `load_file` waits through `File.open` in a dependency (1.4); a bare `raise` in `is_integer?` (1.2) | Low: the parser is line-based on C String methods |
+| picoruby-yaml | 20 / 40 of 41 | 20 defs widened, `load`, `dump`, `parse`, `serialize`, `parse_value` among them (a YAML value is any type); a bare `raise` in `is_integer?` (1.2) | Low: the parser is line-based on C String methods |
 
 The measurements that keep them undeclared are in section 3.
 
@@ -294,6 +294,15 @@ The measurements that keep them undeclared are in section 3.
   `method_missing`, `respond_to?` are C) gains nothing from it. No
   declaration for consistency's sake, and no declaration for a gem
   that merely passes the twin.
+- **The generator does not pick a record by its `owner`.** Spinel
+  names the analysis of each record that shares its place
+  (matz/spinel#14660). One cfunc serves every owner, so a record of
+  one owner alone would take another owner's value for a wrong one.
+  Without the module's own analysis, a class outside the gem that
+  includes the module would get that wrong value. A cfunc per owner
+  would cost code size. The RBS of `JSON::Common` declares `@index:
+  Integer`, and with it host `JSON.parse` runs as fast as before the
+  join.
 - **vfs, vram, vim and yaml are not declared.** Measured on pico2_w
   (prod, one irb line, the median of three runs): `File.expand_path` +
   `File.dirname` x200 ran 0.88x, because the compiled def's work is one
@@ -334,6 +343,18 @@ The measurements that keep them undeclared are in section 3.
   generated C keeps the guarded `aot_nil_p`. Hot code that only needs
   the truth of a value tests the value itself (`elsif byte`), as
   picoruby-json does since b8798cce.
+- **picoruby-require stays in the irep.** Spinel refuses its mrblib
+  as a whole: `refuse_readonly_global_write()` rejects each assignment
+  to `$LOADED_FEATURES`, `$"`, `$LOAD_PATH`, `$:` and `$-I`, also at
+  the top level, because CRuby raises NameError there. The gem is the
+  place that creates these Arrays (`$LOADED_FEATURES = ["require"]`,
+  `$LOAD_PATH = []`, then `$:` and `$"` as their aliases), so it cannot
+  change them in place as other gems do. `aot_exclude` does not help,
+  because the refusal covers the file, not one def. The gem declares
+  no `spec.aot`, so only the twin compiles it, and the twin prints
+  "spinel produced no types for picoruby-require" with 0/7 defs. Its
+  work is a load path search and a file read, so the C would gain
+  little.
 
 ## 4. How to keep this document current
 
@@ -341,10 +362,13 @@ The measurements that keep them undeclared are in section 3.
   `rake test:gems:aot_twin32`, then refresh the counts in section 2
   (`SPINEL=mrbgems/picoruby-aot/lib/spinel/bin/spinel ruby
   mrbgems/picoruby-aot/tools/aot-gen --include-widened --gem GEM ...
-  --manifest FILE`). Move a done item to `architecture.md`.
+  --manifest FILE`; add `--deps-file
+  build/<target>/mrbgems/<an AOT gem>/aot/deps.json` to count against
+  the gems and dependencies of a build instead of every
+  `add_dependency 'name'` in the `mrbgem.rake` files). Move a done item to
+  `architecture.md`.
 - After a semantics change: update `architecture.md` section 4.
 - After a device measurement: add the number to `architecture.md`
   section 5 for a declared gem, or to section 3 here for a decision
   against.
-- When a gem is declared with `spec.aot`: remove its row from section 2
-  and add it to `architecture.md` section 2.
+- When a gem is declared with `spec.aot`: remove its row from section 2.

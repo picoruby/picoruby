@@ -22,6 +22,11 @@ MRuby::CrossBuild.new("picoruby-wasm#{ENV['PICORB_DEBUG'] ? '-debug' : ''}") do 
   conf.cc.defines << "MRB_INT32"
   conf.cc.defines << "MRB_WORD_BOXING"
   conf.cc.defines << "MRB_UTF8_STRING"
+  # No String length limit. mruby limits a String to 1 MiB on a platform
+  # that is not Linux, macOS or a BSD, and Emscripten is such a platform:
+  # an HTTP response body past 1 MiB raised ArgumentError. The wasm memory
+  # grows on demand, as on those hosts.
+  conf.cc.defines << "MRB_STR_LENGTH_MAX=0"
   # The method cache: mruby's default of 256 entries thrashes under a
   # browser app's class count (a VDOM diff spent a tenth of its time in
   # mrb_vm_find_method). Build-wide: the cache sits in mrb_state.

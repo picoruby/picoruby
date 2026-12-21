@@ -2,6 +2,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "picoruby.h"
+#include "picoruby/nocopy.h"
 #ifdef PICO_CYW43_ARCH_POLL
 #include "c_task_queue.h"
 #endif
@@ -1023,6 +1024,8 @@ ssl_socket_init(mrbc_vm *vm, mrbc_class *class_BasicSocket)
   /* SSLSocket */
   mrbc_class *class_SSLSocket = mrbc_define_class(vm, "SSLSocket", class_BasicSocket);
   mrbc_define_destructor(class_SSLSocket, mrbc_ssl_socket_free);
+  /* a copy would share the TLS session */
+  picorb_define_nocopy(vm, class_SSLSocket);
 
   mrbc_define_method(vm, class_SSLSocket, "new", c_ssl_socket_new);
 #ifdef PICO_CYW43_ARCH_POLL
@@ -1050,6 +1053,8 @@ ssl_socket_init(mrbc_vm *vm, mrbc_class *class_BasicSocket)
   /* SSLContext */
   mrbc_class *class_SSLContext = mrbc_define_class(vm, "SSLContext", mrbc_class_object);
   mrbc_define_destructor(class_SSLContext, mrbc_ssl_context_free);
+  /* the TLS library context has no copy */
+  picorb_define_nocopy(vm, class_SSLContext);
 
   mrbc_define_method(vm, class_SSLContext, "new", c_ssl_context_new);
   mrbc_define_method(vm, class_SSLContext, "ca_file=", c_ssl_context_set_ca_file);

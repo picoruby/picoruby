@@ -38,6 +38,18 @@ c_to_binary(struct VM *vm, mrbc_value v[], int argc)
   SET_RETURN(mrbc_string_new(vm, binary->data, binary->size));
 }
 
+/* Object#dup makes the copy with no data area, and to_binary of the copy
+ * then reads past it. The copy gets the bytes of the original. */
+static void
+c_dup(struct VM *vm, mrbc_value v[], int argc)
+{
+  if (v->tt != MRBC_TT_OBJECT) return;  /* the class: Object#dup leaves it */
+  iseq_binary *binary = (iseq_binary *)v->instance->data;
+  mrbc_value iseq = mrbc_instance_new(vm, v->instance->cls, sizeof(iseq_binary) + binary->size);
+  memcpy(iseq.instance->data, binary, sizeof(iseq_binary) + binary->size);
+  SET_RETURN(iseq);
+}
+
 static void
 c_eval(struct VM *vm, mrbc_value v[], int argc)
 {
@@ -50,6 +62,7 @@ mrbc_instruction_sequence_init(mrbc_vm *vm, mrbc_class *class_PicoRubyVM)
   mrbc_class *class_InstructionSequence = mrbc_define_class_under(0, class_PicoRubyVM, "InstructionSequence", mrbc_class_object);
   mrbc_define_method(vm, class_InstructionSequence, "compile", c_compile);
   mrbc_define_method(vm, class_InstructionSequence, "to_binary", c_to_binary);
+  mrbc_define_method(vm, class_InstructionSequence, "dup", c_dup);
   mrbc_define_method(vm, class_InstructionSequence, "eval", c_eval);
 }
 

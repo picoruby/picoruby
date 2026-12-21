@@ -15,7 +15,13 @@ module PicorubyAot
       @ivars = {}     # "Owner" => { "@x" => type }
       @civars = {}    # "Owner" => { "@x" => type }, the class's own (`self.@x`)
       @aliases = {}   # "Owner::name" (and "name" at the top) => type
+      @def_names = {} # the names a `def` declares, in any class (not an attr)
       sigfiles.each { |f| load_sig(f) }
+    end
+
+    # Does a class or a module declare a method of this name with `def`?
+    def declares_def?(name)
+      @def_names.key?(name.to_s)
     end
 
     # The declared type of the i-th positional parameter (required ones
@@ -72,6 +78,7 @@ module PicorubyAot
             params = (f.required_positionals + f.optional_positionals).map(&:type)
             kind = m.kind == :singleton ? "." : "#"
             @methods["#{full}#{kind}#{m.name}"] = { params: params, return: f.return_type }
+            @def_names[m.name.to_s] = true
           when RBS::AST::Members::InstanceVariable
             (@ivars[full] ||= {})[m.name.to_s] = m.type
           when RBS::AST::Members::ClassInstanceVariable

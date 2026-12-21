@@ -14,6 +14,11 @@ MRuby::CrossBuild.new("picoruby-wasm-test") do |conf|
   conf.cc.defines << "MRB_INT32"
   conf.cc.defines << "MRB_WORD_BOXING"
   conf.cc.defines << "MRB_UTF8_STRING"
+  # picoruby-wasm.rb has no String length limit (MRB_STR_LENGTH_MAX=0).
+  # The test build keeps one, 16 MiB, so that a test reaches the failure
+  # of a String allocation with a small allocation
+  # (picoruby-wasm/test/js_resume_error_test.rb).
+  conf.cc.defines << "MRB_STR_LENGTH_MAX=16777216"
   conf.cc.defines << "PICORB_DEBUG"
 
   conf.cc.command = 'emcc'
