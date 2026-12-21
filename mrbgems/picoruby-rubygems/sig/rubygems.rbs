@@ -1,0 +1,246 @@
+# RBS core ships RubyGems' signatures (Gem::VERSION, Version, Requirement,
+# Specification, the errors); this declares what this gem adds to them.
+module Gem
+  class Exception < RuntimeError
+  end
+  class GemNotFoundException < Exception
+  end
+  class LoadError < ::LoadError
+    attr_accessor name: String?
+    attr_accessor requirement: untyped
+  end
+  class MissingSpecError < LoadError
+  end
+  class MissingSpecVersionError < MissingSpecError
+  end
+  class ConflictError < LoadError
+  end
+
+  class Platform
+    self.@local: Platform?
+    @cpu: String?
+    @os: String
+    @version: String?
+    def self.local: () -> Platform
+    attr_accessor cpu: String?
+    attr_accessor os: String
+    attr_accessor version: String?
+    def initialize: (Platform | Array[String?] | String arch) -> void
+    def __parse: (String arch) -> void
+    def to_a: () -> [String?, String, String?]
+    def to_s: () -> String
+    def ==: (untyped other) -> bool
+    def eql?: (untyped other) -> bool
+    def hash: () -> Integer
+    def ===: (untyped other) -> bool?
+    def __linux_version: (String? v) -> String?
+    def inspect: () -> String
+  end
+
+  class PathSupport
+    @home: String?
+    @path: Array[String]
+    attr_reader home: String?
+    attr_reader path: Array[String]
+    def initialize: (?untyped env) -> void
+  end
+
+  self.@loaded_specs: Hash[String, Specification]?
+  self.@paths: PathSupport?
+
+  def self.loaded_specs: () -> Hash[String, Specification]
+  def self.try_activate: (String path) -> false
+  def self.ruby: () -> String
+  def self.ruby_version: () -> Version
+  def self.win_platform?: () -> bool
+  def self.platforms: () -> Array[String | Platform]
+  def self.paths: () -> PathSupport
+  def self.paths=: (Hash[String, String?] env) -> PathSupport
+  def self.path: () -> Array[String]
+  def self.dir: () -> String?
+  def self.clear_paths: () -> void
+  def self.__bundle_path: (untyped env) -> String?
+  def self.__bundle_setting: (String file, String key) -> String?
+
+  self.@setup_locks: Array[String]?
+  self.@skipped_specs: Array[String]?
+  def self.find_lockfile: (?String dir) -> String?
+  def self.setup: (?(String | Lockfile)? lockfile, ?Array[String] gem_path, ?strict: bool) -> Hash[String, Specification]
+  def self.skipped_specs: () -> Array[String]
+  def self.__reset_setup: () -> void
+  def self.__ordered_variants: (Array[Lockfile::Spec] variants) -> Array[Lockfile::Spec]
+  def self.__existing_dirs: (String dir, Array[String] require_paths) -> Array[String]
+  def self.__gem_dir_for: (Lockfile::Spec spec, Lockfile lock, Array[String] gem_path) -> [String, String?, bool]?
+  def self.__path_gem_dir: (String root, String name) -> String?
+  def self.__require_paths_for: (String dir, Lockfile::Spec spec, String? gem_home) -> Array[String]
+  def self.__require_paths_in: (String text) -> Array[String]?
+  def self.__specification_for: (Lockfile::Spec lock_spec, String dir, Array[String] require_paths, Lockfile lock) -> Specification
+
+  class Version
+    include Comparable
+    @version: String
+    @segments: Array[Integer | String]?
+    @canonical_segments: Array[Integer | String]?
+
+    def self.correct?: (untyped version) -> bool
+    def self.create: (Version | String | nil input) -> Version?
+    def initialize: (untyped version) -> void
+    attr_reader version: String
+    def to_s: () -> String
+    def segments: () -> Array[Integer | String]
+    def prerelease?: () -> bool
+    def __numeric_prefix: () -> Array[Integer]
+    def release: () -> Version
+    def bump: () -> Version
+    def canonical_segments: () -> Array[Integer | String]
+    def approximate_recommendation: () -> String
+    def <=>: (untyped other) -> Integer?
+    def eql?: (untyped other) -> bool
+    def hash: () -> Integer
+    def inspect: () -> String
+  end
+
+  class Requirement
+    @requirements: Array[[String, Version]]
+
+    def self.create: (*untyped inputs) -> Requirement
+    def self.default: () -> Requirement
+    def self.parse: (untyped obj) -> [String, Version]
+    attr_reader requirements: Array[[String, Version]]
+    def initialize: (*untyped requirements) -> void
+    def satisfied_by?: (Version | String version) -> bool
+    def ===: (Version | String version) -> bool
+    def =~: (Version | String version) -> bool
+    def none?: () -> bool
+    def to_s: () -> String
+    def ==: (untyped other) -> bool
+    def inspect: () -> String
+  end
+
+  class Dependency
+    @name: String
+    @requirement: Requirement
+    @type: Symbol
+
+    attr_reader name: String
+    attr_reader requirement: Requirement
+    attr_reader type: Symbol
+    def initialize: (untyped name, *untyped requirements, ?type: Symbol) -> void
+    def match?: (untyped name, Version | String version) -> bool
+    def to_s: () -> String
+    def inspect: () -> String
+  end
+
+  class Specification
+    @name: String?
+    @version: Version?
+    @platform: String?
+    @dependencies: Array[Dependency]
+    @gem_dir: String?
+    @require_paths: Array[String]
+    @source: Symbol?
+    @loaded_from: String?
+    @default_gem: bool
+
+    attr_accessor name: String?
+    attr_accessor version: Version?
+    attr_accessor platform: String?
+    attr_accessor dependencies: Array[Dependency]
+    attr_accessor gem_dir: String?
+    attr_accessor require_paths: Array[String]
+    attr_accessor source: Symbol?
+    attr_accessor loaded_from: String?
+    attr_writer default_gem: bool
+    def default_gem?: () -> bool
+    def full_gem_path: () -> String?
+    def full_gem_path=: (String?) -> String?
+    def initialize: (?String? name, ?(Version | String)? version) ?{ (Specification) -> void } -> void
+    def full_name: () -> String
+    def full_require_paths: () -> Array[String]
+    def runtime_dependencies: () -> Array[Dependency]
+    def add_dependency: (untyped name, *untyped requirements) -> Array[Dependency]
+    def add_runtime_dependency: (untyped name, *untyped requirements) -> Array[Dependency]
+    def ==: (untyped other) -> bool
+    def to_s: () -> String
+    def inspect: () -> String
+
+    def self.find_by_name: (untyped name, *untyped requirements) -> Specification
+    def self.find_all_by_name: (untyped name, *untyped requirements) -> Array[Specification]
+    def self.to_a: () -> Array[Specification]
+    def self.latest_specs: (?bool prerelease) -> Array[Specification]
+    def self.each: () { (Specification) -> void } -> singleton(Specification)
+    def self.reset: () -> void
+    def self.__missing: (singleton(LoadError) klass, String name, Requirement requirement) -> LoadError
+  end
+
+  class Lockfile
+    class Source
+      @type: Symbol
+      @remote: String?
+      @revision: String?
+      @branch: String?
+      @tag: String?
+      @ref: String?
+      @glob: String?
+      @specs: Array[Spec]
+      attr_accessor type: Symbol
+      attr_accessor remote: String?
+      attr_accessor revision: String?
+      attr_accessor branch: String?
+      attr_accessor tag: String?
+      attr_accessor ref: String?
+      attr_accessor glob: String?
+      attr_reader specs: Array[Spec]
+      def initialize: (Symbol type) -> void
+    end
+
+    class Spec
+      @name: String
+      @version: String
+      @platform: String
+      @dependencies: Array[[String, Array[String]]]
+      @source: Source
+      attr_reader name: String
+      attr_reader version: String
+      attr_reader platform: String
+      attr_reader dependencies: Array[[String, Array[String]]]
+      attr_reader source: Source
+      def initialize: (String name, String version, String platform, Source source) -> void
+      def full_name: () -> String
+    end
+
+    SOURCE_TYPES: Hash[String, Symbol]
+    @path: String?
+    @sources: Array[Source]
+    @specs: Hash[String, Spec]
+    @spec_names: Array[String]
+    @dependencies: Hash[String, Array[String]]
+    @pinned: Array[String]
+    @platforms: Array[String]
+    @bundled_with: String?
+    @ruby_version: String?
+    @sections: Array[String]
+    @variants: Hash[String, Array[Spec]]
+
+    def self.load: (String path) -> Lockfile
+    def self.parse: (String text, ?String? path) -> Lockfile
+    def self.__name_and_requirements: (String line) -> [String, Array[String]]
+    attr_reader path: String?
+    attr_reader sources: Array[Source]
+    attr_reader specs: Hash[String, Spec]
+    attr_reader spec_names: Array[String]
+    attr_reader dependencies: Hash[String, Array[String]]
+    attr_reader pinned: Array[String]
+    attr_reader platforms: Array[String]
+    attr_reader bundled_with: String?
+    attr_reader ruby_version: String?
+    attr_reader sections: Array[String]
+    def variants: (String name) -> Array[Spec]
+    def initialize: (String text, ?String? path) -> void
+    def __parse: (String text) -> nil
+  end
+end
+
+module Kernel
+  private def gem: (untyped name, *untyped requirements) -> bool
+end

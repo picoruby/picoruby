@@ -37,6 +37,34 @@ mrb_initialize(mrb_state *mrb, mrb_value self)
   return self;
 }
 
+/* MbedTLS::HMAC#initialize_copy(other), for dup and clone: mruby makes
+ * the copy with no data; the copy gets a clone of the context, with the
+ * key and the input so far, and goes on by itself */
+static mrb_value
+mrb_initialize_copy(mrb_state *mrb, mrb_value copy)
+{
+  mrb_value src;
+  mrb_get_args(mrb, "o", &src);
+  if (mrb_obj_equal(mrb, copy, src)) return copy;
+  if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
+    mrb_raise(mrb, E_TYPE_ERROR, "initialize_copy should take same class object");
+  }
+  void *src_instance = mrb_data_get_ptr(mrb, src, &mrb_hmac_context_type);
+  if (src_instance == NULL) {
+    mrb_raise(mrb, E_TYPE_ERROR, "uninitialized MbedTLS::HMAC");
+  }
+  void *hmac_instance = mrb_malloc(mrb, MbedTLS_hmac_instance_size());
+  if (MbedTLS_hmac_clone(hmac_instance, src_instance) != HMAC_SUCCESS) {
+    mrb_free(mrb, hmac_instance);
+    mrb_raise(mrb, E_RUNTIME_ERROR, "HMAC clone failed");
+  }
+  if (DATA_PTR(copy)) {
+    mrb_hmac_context_free(mrb, DATA_PTR(copy));
+  }
+  mrb_data_init(copy, hmac_instance, &mrb_hmac_context_type);
+  return copy;
+}
+
 static mrb_value
 mrb_update(mrb_state *mrb, mrb_value self)
 {
@@ -108,6 +136,7 @@ gem_mbedtls_hmac_init(mrb_state *mrb, struct RClass *module_MbedTLS)
   MRB_SET_INSTANCE_TT(class_MbedTLS_HMAC, MRB_TT_CDATA);
 
   mrb_define_method_id(mrb, class_MbedTLS_HMAC, MRB_SYM(initialize),  mrb_initialize, MRB_ARGS_REQ(2));
+  mrb_define_private_method_id(mrb, class_MbedTLS_HMAC, MRB_SYM(initialize_copy), mrb_initialize_copy, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MbedTLS_HMAC, MRB_SYM(update),      mrb_update,     MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MbedTLS_HMAC, MRB_SYM(reset),       mrb_reset,      MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MbedTLS_HMAC, MRB_SYM(digest),      mrb_digest,     MRB_ARGS_NONE());

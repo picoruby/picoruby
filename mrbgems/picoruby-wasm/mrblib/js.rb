@@ -41,7 +41,10 @@ module JS
           break if ev.nil?
           begin
             block.call(ev)
-          rescue => e
+          rescue ::StandardError => e
+            # A bare `rescue` names StandardError, which this scope (under
+            # BasicObject) cannot resolve: the callback's error would turn
+            # into a NameError that ends the task.
             $stderr.puts "Callback #{callback_id}: #{e.class}: #{e.message}"
           end
         end
@@ -64,7 +67,12 @@ module JS
     # (Task.new, setTimeout, registering an async listener).
     # capture / once / passive map to the DOM listener options; passive is
     # left to the browser default unless given explicitly.
-    def addEventListener(event_type, sync: false, capture: false, once: false, passive: nil, &block)
+    # stop_propagation: true stops the event at this element, in the
+    # dispatch. An asynchronous block cannot do that itself: it runs as a
+    # task after the dispatch, when the listeners of the ancestors already
+    # have the event.
+    def addEventListener(event_type, sync: false, capture: false, once: false, passive: nil,
+                         stop_propagation: false, &block)
       callback_id = block.object_id
       if sync
         ::JS::Object::CALLBACKS[callback_id] = block
@@ -72,7 +80,8 @@ module JS
         ::JS::Object._spawn_event_consumer(callback_id, block)
       end
       _add_event_listener(callback_id, event_type, sync, capture, once,
-                          passive.nil? ? -1 : (passive ? 1 : 0))
+                          passive.nil? ? -1 : (passive ? 1 : 0),
+                          stop_propagation ? true : false)
       callback_id
     end
 
@@ -83,7 +92,7 @@ module JS
       return unless block
       begin
         block.call(event)
-      rescue => e
+      rescue ::StandardError => e
         $stderr.puts "Callback #{callback_id}: #{e.class}: #{e.message}"
       end
     end
@@ -107,7 +116,7 @@ module JS
         result = ::JS.global._removeEventListener(callback_id)
         _close_event_queue(callback_id) if result
         result
-      rescue
+      rescue ::StandardError
         _close_event_queue(callback_id)
         false
       end

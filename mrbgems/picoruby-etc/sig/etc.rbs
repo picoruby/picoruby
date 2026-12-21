@@ -1,0 +1,27 @@
+# Etc, as CRuby's etc, for the mruby VM (picoruby-etc).
+module Etc
+  class Passwd < Struct[untyped]
+    def name: () -> String
+    def passwd: () -> String
+    def uid: () -> Integer
+    def gid: () -> Integer
+    def gecos: () -> String
+    def dir: () -> String
+    def shell: () -> String
+  end
+
+  class Group < Struct[untyped]
+    def name: () -> String
+    def passwd: () -> String
+    def gid: () -> Integer
+    def mem: () -> Array[String]
+  end
+
+  def self.nprocessors: () -> Integer
+  def self.getlogin: () -> String?
+  def self.uname: () -> { sysname: String, nodename: String, release: String, version: String, machine: String }
+  def self.getpwuid: (?Integer uid) -> Passwd
+  def self.getpwnam: (String name) -> Passwd
+  def self.getgrgid: (?Integer gid) -> Group
+  def self.getgrnam: (String name) -> Group
+end

@@ -159,7 +159,8 @@ typedef struct picorb_tcp_server {
 typedef struct picorb_tcp_server picorb_tcp_server_t;
 #endif
 
-picorb_tcp_server_t* TCPServer_create(picorb_state *vm, int port, int backlog);
+/* host: the address to listen on, NULL or "" for every interface */
+picorb_tcp_server_t* TCPServer_create(picorb_state *vm, const char *host, int port, int backlog);
 picorb_socket_t* TCPServer_accept_nonblock(picorb_state *vm, picorb_tcp_server_t *server);
 bool TCPServer_close(picorb_state *vm, picorb_tcp_server_t *server);
 int TCPServer_port(picorb_state *vm, picorb_tcp_server_t *server);
@@ -258,6 +259,9 @@ bool resolve_address(const char *host, char *ip, size_t ip_len);
   void udp_socket_init(mrb_state *mrb, struct RClass *class_BasicSocket);
   void ssl_socket_init(mrb_state *mrb, struct RClass *class_BasicSocket);
   void tcp_server_init(mrb_state *mrb, struct RClass *class_BasicSocket);
+  /* PICORB_SOCKET_IO: the TCP classes over mruby-io (src/mruby/socket_io.c) */
+  void socket_io_init(mrb_state *mrb, struct RClass *class_BasicSocket);
+  void socket_io_final(mrb_state *mrb);
 
   /* Forward declaration for mruby data type */
   struct mrb_data_type;

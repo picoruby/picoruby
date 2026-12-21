@@ -7,20 +7,36 @@
 require 'env'
 
 class IO
-  def raw(&block)
+  # The console's read_nonblock (C: raw mode for the call, Ctrl-C raises
+  # Interrupt, Ctrl-Z SignalException; nil when nothing was typed). STDIN
+  # is extended with it where IO is a stream class whose own read_nonblock
+  # reads the stream (POSIX, mruby-io); the embedded IO class has it as
+  # IO#read_nonblock itself. exception: is taken and makes no difference.
+  module ConsoleRead
+    def read_nonblock(maxlen, outbuf = nil, exception: true)
+      outbuf ? __console_read_nonblock(maxlen, outbuf) : __console_read_nonblock(maxlen)
+    end
+  end
+
+  # opts takes CRuby's keywords (min:, time:, intr:) and ignores them.
+  # The terminal comes back even when the block raises, and the
+  # exception goes on to the caller.
+  def raw(opts = nil, &block)
     raw!
-    res = block.call(self)
-  ensure
-    _restore_termios
-    return res
+    begin
+      block.call(self)
+    ensure
+      _restore_termios
+    end
   end
 
   def cooked(&block)
     cooked!
-    res = block.call(self)
-  ensure
-    _restore_termios
-    return res
+    begin
+      block.call(self)
+    ensure
+      _restore_termios
+    end
   end
 
   def getch

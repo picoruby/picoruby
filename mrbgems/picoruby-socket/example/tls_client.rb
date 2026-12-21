@@ -10,8 +10,8 @@ begin
   ctx = SSLContext.new
   ctx.verify_mode = SSLContext::VERIFY_PEER
 
-  # Set CA certificate if needed (for embedded platforms)
-  # ctx.set_ca(ca_addr, ca_size)
+  # On embedded platforms, set a CA certificate (a PEM file on the device)
+  # ctx.ca_file = "/etc/ssl/ca.pem"
 
   # Create TCP socket
   # Note: The TCP socket is used only to extract hostname and port.
