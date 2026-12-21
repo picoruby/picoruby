@@ -27,6 +27,22 @@ class UDPSocketTest < Picotest::Test
     sock.close
   end
 
+  # A socket that is an IO dups its descriptor, as in CRuby. A socket
+  # that keeps itself in C cannot be copied (issue #614).
+  def test_udp_socket_dup
+    sock = UDPSocket.new
+    if Object.const_defined?(:IO) && sock.is_a?(IO)
+      copy = sock.dup
+      assert_true(copy.fileno != sock.fileno)
+      copy.close
+      assert_false(sock.closed?)
+    else
+      assert_raise(TypeError) { sock.dup }
+      assert_raise(TypeError) { sock.clone } if sock.respond_to?(:clone)
+    end
+    sock.close
+  end
+
   def test_udp_socket_bind
     sock = UDPSocket.new
     sock.bind('127.0.0.1', 9998)

@@ -1,0 +1,5 @@
+module AOTExternal
+  def self.sum: (Array[Integer] a) -> Integer
+  def self.clamp: (Integer x, Integer lo, Integer hi) -> Integer
+  def self.label: (Integer n) -> String
+end

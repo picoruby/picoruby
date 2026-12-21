@@ -91,6 +91,15 @@ class MIDIBASELooperTest < Picotest::Test
     assert_equal 20, buffer.tick_at(2)
   end
 
+  # A buffer holds max_events records from the start (issue #614)
+  def test_event_buffer_cannot_be_copied
+    buffer = MIDIBASE::Looper::EventBuffer.new(2)
+    buffer.append(10, :note_on, 0, 60, 100)
+    assert_raise(TypeError) { buffer.dup }
+    assert_raise(TypeError) { buffer.clone }
+    assert_equal 1, buffer.count
+  end
+
   def test_event_buffer_capacity_clear_and_validation
     buffer = MIDIBASE::Looper::EventBuffer.new(1)
     assert_equal 0, buffer.append(65_535, :note_on, 15, 127, 127)

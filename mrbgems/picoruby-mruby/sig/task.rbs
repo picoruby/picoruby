@@ -12,6 +12,7 @@ class Task
   def self.tick: () -> Integer
   def self.run: () -> bool
   def status: () -> String
+  def raise: (?untyped exception, ?String message) -> self?
   def name: () -> (String | nil)
   def name=: (String name) -> String
   def priority: () -> Integer
