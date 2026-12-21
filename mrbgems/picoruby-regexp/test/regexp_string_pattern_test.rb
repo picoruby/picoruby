@@ -66,4 +66,14 @@ class RegexpStringPatternTest < Picotest::Test
     assert_equal "a\\.b", md.dup.regexp.source
     assert_raise(IndexError) { md[:name] }
   end
+
+  def test_last_match_regexp_frozen
+    return if RUBY_ENGINE == "mruby/c"
+    "xa.by".sub("a.b", "-")
+    md = $~
+    md.freeze
+    assert_equal "a\\.b", md.regexp.source
+    assert_equal "a\\.b", md.regexp.source
+    assert_raise(IndexError) { md[:name] }
+  end
 end

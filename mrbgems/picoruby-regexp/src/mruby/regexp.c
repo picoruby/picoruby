@@ -607,14 +607,17 @@ static mrb_value pattern_regexp(mrb_state *mrb, mrb_value pattern);
 
 /* @regexp of a MatchData. A sub or gsub with a String pattern finds it
  * with no Regexp (sub_literal) and leaves the String there; the Regexp
- * is made from it here, the first time something asks. */
+ * is made from it here, the first time something asks. A frozen
+ * MatchData keeps the String and makes the Regexp on each call. */
 static mrb_value
 md_regexp(mrb_state *mrb, mrb_value self)
 {
   mrb_value re = mrb_iv_get(mrb, self, MRB_IVSYM(regexp));
   if (mrb_string_p(re)) {
     re = pattern_regexp(mrb, re);
-    mrb_iv_set(mrb, self, MRB_IVSYM(regexp), re);
+    if (!mrb_frozen_p(mrb_basic_ptr(self))) {
+      mrb_iv_set(mrb, self, MRB_IVSYM(regexp), re);
+    }
   }
   return re;
 }
