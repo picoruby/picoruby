@@ -6,6 +6,7 @@
 #include "mruby/class.h"
 #include "mruby/data.h"
 #include "mruby/variable.h"
+#include "picoruby/nocopy.h"
 #ifdef PICO_CYW43_ARCH_POLL
 #include "task.h"
 #endif
@@ -232,6 +233,8 @@ udp_socket_init(mrb_state *mrb, struct RClass *basic_socket_class)
 
   udp_socket_class = mrb_define_class_id(mrb, MRB_SYM(UDPSocket), basic_socket_class);
   MRB_SET_INSTANCE_TT(udp_socket_class, MRB_TT_DATA);
+  /* a copy would share the socket; the IO build dups the descriptor */
+  picorb_define_nocopy(mrb, udp_socket_class);
 
   mrb_define_method_id(mrb, udp_socket_class, MRB_SYM(initialize), mrb_udp_socket_initialize, MRB_ARGS_NONE());
 #ifdef PICO_CYW43_ARCH_POLL

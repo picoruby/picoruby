@@ -28,6 +28,11 @@ MRuby::CrossBuild.new("mrbc-wasm") do |conf|
   conf.linker.flags << '-sWASM=1'
   conf.linker.flags << '-sNODERAWFS=1'
   conf.linker.flags << '-sALLOW_MEMORY_GROWTH=1'
+  # The default is 64 KB. callMain() copies every argument onto the stack,
+  # and the parser is recursive (one level of an expression takes 2 KB), so
+  # a few hundred input files with long paths overflowed it. 8 MB is the
+  # usual main-thread stack of a native mrbc.
+  conf.linker.flags << '-sSTACK_SIZE=8MB'
   conf.linker.flags << '-sEXPORTED_RUNTIME_METHODS=["callMain"]'
   conf.linker.flags << '-sEXIT_RUNTIME=1'
   conf.linker.flags << '-sEXECUTABLE=1'

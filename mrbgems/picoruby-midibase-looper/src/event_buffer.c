@@ -3,6 +3,7 @@
 #include <mruby/class.h>
 #include <mruby/data.h>
 #include <mruby/presym.h>
+#include "picoruby/nocopy.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -261,6 +262,8 @@ mrb_picoruby_midibase_looper_gem_init(mrb_state *mrb)
     mrb, looper, MRB_SYM(EventBuffer), mrb->object_class
   );
   MRB_SET_INSTANCE_TT(event_buffer_class, MRB_TT_DATA);
+  /* a buffer holds max_events records from the start: no hidden second one */
+  picorb_define_nocopy(mrb, event_buffer_class);
 
   mrb_define_const_id(mrb, event_buffer_class, MRB_SYM(RECORD_SIZE), mrb_int_value(mrb, EVENT_RECORD_SIZE));
   mrb_define_method_id(mrb, event_buffer_class, MRB_SYM(initialize), event_buffer_initialize, MRB_ARGS_REQ(1));

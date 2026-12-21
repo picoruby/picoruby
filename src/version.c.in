@@ -33,6 +33,13 @@ picorb_version_with_build_info(void)
   );
 }
 
+/* The date RUBY_DESCRIPTION shows, as CRuby's does */
+const char*
+picorb_release_date(void)
+{
+  return(PICORUBY_BUILD_DATE);
+}
+
 void
 picorb_description(const char *platform, char *description, unsigned int description_size)
 {

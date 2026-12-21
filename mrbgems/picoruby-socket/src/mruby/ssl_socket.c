@@ -5,6 +5,7 @@
 #include "mruby/data.h"
 #include "mruby/string.h"
 #include "mruby/variable.h"
+#include "picoruby/nocopy.h"
 #ifdef PICO_CYW43_ARCH_POLL
 #include "task.h"
 #endif
@@ -435,6 +436,11 @@ mrb_ssl_socket_connect(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_RUNTIME_ERROR, "SSL socket is not initialized");
   }
 
+  /* SSLSocket.open already connected; connect is then a no-op */
+  if (!SSLSocket_closed(mrb, ssl_sock)) {
+    return self;
+  }
+
   if (!SSLSocket_connect(mrb, ssl_sock)) {
 #if !defined(PICORB_PLATFORM_POSIX) && !defined(PICORB_PLATFORM_ESP32)
     const char *net_error = Net_get_last_error();
@@ -720,6 +726,8 @@ ssl_socket_init(mrb_state *mrb, struct RClass *basic_socket_class)
   /* SSLContext class */
   ssl_context_class = mrb_define_class_id(mrb, MRB_SYM(SSLContext), mrb->object_class);
   MRB_SET_INSTANCE_TT(ssl_context_class, MRB_TT_DATA);
+  /* the TLS library context has no copy */
+  picorb_define_nocopy(mrb, ssl_context_class);
 
   mrb_define_method_id(mrb, ssl_context_class, MRB_SYM(initialize), mrb_ssl_context_initialize, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, ssl_context_class, MRB_SYM_E(ca_file), mrb_ssl_context_set_ca_file, MRB_ARGS_REQ(1));
@@ -739,8 +747,18 @@ ssl_socket_init(mrb_state *mrb, struct RClass *basic_socket_class)
   mrb_define_const_id(mrb, ssl_context_class, MRB_SYM(VERIFY_PEER), mrb_int_value(mrb, SSL_VERIFY_PEER));
 
   /* SSLSocket class */
+#ifdef PICORB_SOCKET_IO
+  /* Where the sockets are IO objects this one is not (as OpenSSL's in
+   * CRuby): it reads and writes through its own methods, and takes the
+   * IO-like Ruby methods from BasicSocket::IOCompat (mrblib) */
+  (void)basic_socket_class;
+  ssl_socket_class = mrb_define_class_id(mrb, MRB_SYM(SSLSocket), mrb->object_class);
+#else
   ssl_socket_class = mrb_define_class_id(mrb, MRB_SYM(SSLSocket), basic_socket_class);
+#endif
   MRB_SET_INSTANCE_TT(ssl_socket_class, MRB_TT_DATA);
+  /* a copy would share the TLS session */
+  picorb_define_nocopy(mrb, ssl_socket_class);
 
   mrb_define_method_id(mrb, ssl_socket_class, MRB_SYM(initialize), mrb_ssl_socket_initialize, MRB_ARGS_REQ(2));
 #ifdef PICO_CYW43_ARCH_POLL

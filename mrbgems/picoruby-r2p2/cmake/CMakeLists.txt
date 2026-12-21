@@ -97,7 +97,7 @@ endif()
 # Core1 is used for PSG audio processing but doesn't access flash during BTStack operations
 add_compile_definitions(PICO_FLASH_ASSUME_CORE1_SAFE=1)
 
-set(PICORBC ${PICORUBY_ROOT}/bin/mrbc)
+set(PICORBC ${PICORUBY_ROOT}/build/${MRUBY_CONFIG}/bin/mrbc)
 
 add_custom_target(mrbdir ALL
   COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/mrb
@@ -269,10 +269,12 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   ${CMAKE_BINARY_DIR}/mrb
   ${R2P2_GEM_DIR}/include
   ${PICORUBY_ROOT}/include
-  ${PICORUBY_ROOT}/mrbgems/mruby-compiler/lib/prism/include
-  # Prism's generated headers are written under build_root, not the submodule
-  ${PICORUBY_ROOT}/build/prism/include
   ${PICORUBY_ROOT}/mrbgems/mruby-compiler/include
+  # Prism's generated headers are written under build_root, not the submodule;
+  # before the submodule's include directory, which may hold older generated
+  # headers of its own.
+  ${PICORUBY_ROOT}/build/prism/include
+  ${PICORUBY_ROOT}/mrbgems/mruby-compiler/vendor/prism/include
   ${PICORUBY_ROOT}/build/${MRUBY_CONFIG}/include
   ${PICORUBY_ROOT}/mrbgems/picoruby-socket/include
 

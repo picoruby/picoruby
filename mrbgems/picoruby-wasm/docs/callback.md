@@ -41,6 +41,18 @@ For convenience, an asynchronous listener automatically calls `preventDefault()`
 as SPA navigation handlers. This does not apply to synchronous listeners, which call
 `preventDefault` themselves.
 
+An asynchronous block runs as a task after the dispatch. A `stopPropagation` in the
+block is too late: the listeners of the ancestors already have the event. Pass
+`stop_propagation: true` to stop the event in the dispatch. The block still runs as a
+task, and it can suspend.
+
+```ruby
+# A click on the button does not reach the listener of the row.
+button.addEventListener('click', stop_propagation: true) do |event|
+  remove_row
+end
+```
+
 ## Synchronous Listeners
 
 `addEventListener` accepts `sync: true`, plus the DOM listener options `capture:`,

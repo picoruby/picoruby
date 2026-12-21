@@ -1,7 +1,31 @@
 class SocketError < StandardError
 end
 
-class BasicSocket
+# What BasicSocket::IOCompat needs of the class it is included in
+interface _SocketStream
+  def readpartial: (Integer maxlen) -> String
+  def send: (String data, Integer flags) -> Integer
+  def closed?: () -> bool
+  def remote_host: () -> String
+  def remote_port: () -> Integer
+end
+
+# The signatures describe the host build, where the sockets are IO objects.
+class BasicSocket < IO
+  # The IO-like methods written in Ruby: BasicSocket's where a socket is no
+  # IO (lwIP, mruby/c), SSLSocket's everywhere
+  module IOCompat : Kernel, _SocketStream
+    def puts: (*untyped args) -> nil
+    def gets: (?String sep) -> String?
+    def print: (*untyped args) -> nil
+    def eof?: () -> bool
+    def peeraddr: () -> Array[String | Integer]
+    def remote_address: () -> Addrinfo
+    def local_address: () -> nil
+    def write: (*String str) -> Integer
+    def read: (?Integer maxlen) -> (String | nil)
+  end
+
   CONNECTION_TIMEOUT_MS: Integer
   READ_TIMEOUT_MS: Integer
 
@@ -9,22 +33,60 @@ class BasicSocket
   @interrupted: bool?
   @int_handler: Proc?
   @previous_int_handler: Signal::handler_t
+  @remote_host: String?
+  @remote_port: Integer?
+  @do_not_reverse_lookup: bool?
 
-  def puts: (*untyped args) -> nil
-  def gets: (?String sep) -> String?
-  def print: (*untyped args) -> nil
-  def eof?: () -> bool
+  def self.__peername: (Integer fd) -> [String, Integer]
+  def self.__sockname: (Integer fd) -> [String, Integer]
+  def self.__unix_sockname: (Integer fd) -> String
+  def self.__unix_peername: (Integer fd) -> String
+  def self.__shutdown: (Integer fd, Integer how) -> Integer
+  def self.__ready?: (Integer fd) -> bool
+  # the table of waits on a descriptor (socket_io.c)
+  def self.__wait_add: (Integer fd, bool writable, Task::Queue queue) -> Task::Queue
+  def self.__wait_delete: (Task::Queue queue) -> nil
+  def self.__wait_parkable?: () -> bool
+
   def peeraddr: () -> Array[String | Integer]
-  def remote_address: () -> String
-  def local_address: () -> nil
-  def write: (*String str) -> Integer
-  def send: (String data, Integer flags) -> Integer
-  def read: (?Integer maxlen) -> (String | nil)
-  def readpartial: (Integer maxlen) -> String
-  def read_nonblock: (Integer maxlen) -> String?
-  def closed?: () -> bool
+  def remote_address: () -> Addrinfo
+  def local_address: () -> Addrinfo
+  private def __addrinfo: (String host, Integer port) -> Addrinfo
+  def addr: () -> Array[String | Integer]
+  def send: (String data, ?Integer flags) -> Integer
+  # the reads and writes that wait on the caller's task
+  def wait_readable: (?Numeric? timeout) -> self?
+  def gets: (*untyped args) -> String?
+  def readline: (*untyped args) -> String
+  def readlines: (*untyped args) -> Array[String]
+  def readpartial: (Integer maxlen, ?String? outbuf) -> String
+  def read: (?Integer? length, ?String? outbuf) -> String?
+  def getc: () -> String?
+  def getbyte: () -> Integer?
+  def readchar: () -> String
+  def readbyte: () -> Integer
+  def eof?: () -> bool
+  def eof: () -> bool
+  def write: (*_ToS objs) -> Integer
+  def <<: (_ToS obj) -> self
+  def print: (*_ToS objs) -> nil
+  def puts: (*untyped objs) -> nil
+  def putc: (Integer | String c) -> (Integer | String)
+  private def __rbuf_size: () -> Integer
+  private def __rbuf_index: (String sep) -> Integer
+  private def __rbuf_fill: () -> (Integer | false | nil)
+  private def __rbuf_wait: () -> void
+  private def __gets_args: (Array[untyped] args, Integer? limit) -> Array[untyped]
+  private def __rbuf_join: (String? head, String? tail) -> String?
+  private def __puts_lines: (Array[untyped] objs, String out) -> void
+  # the bare call: a String, or nil with nothing pending; with exception:
+  # false, :wait_readable instead of nil
+  def read_nonblock: (Integer maxlen, ?String? buf) -> String?
+                   | (Integer maxlen, ?String? buf, exception: bool) -> (String | :wait_readable | nil)
   def ready?: () -> bool
-  def close: () -> void
+  def shutdown: (?Integer how) -> Integer
+  def do_not_reverse_lookup: () -> bool?
+  def do_not_reverse_lookup=: (bool? value) -> bool?
   def remote_host: () -> String
   def remote_port: () -> Integer
   private def __connection_timeout_ms: () -> Integer

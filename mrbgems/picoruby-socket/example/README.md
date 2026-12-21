@@ -79,7 +79,7 @@ ruby tls_client_embedded.rb
 
 **Features:**
 - Shows how to use CA certificates on embedded systems
-- Memory-efficient certificate loading
+- Certificate verification with a PEM file on the device
 - Platform-specific considerations
 
 ## TLS Certificate Verification
@@ -110,26 +110,17 @@ ctx.verify_mode = SSLContext::VERIFY_PEER
 ```
 
 ### Production (Embedded platforms)
-On embedded platforms (RP2040, ESP32), load CA certificate from memory:
+On embedded platforms (RP2040, RP2350, ESP32), put a PEM file on the device and specify its path:
 
 ```ruby
-# Define CA certificate as a string constant
-CA_CERT = <<~CERT
-  -----BEGIN CERTIFICATE-----
-  MIIDdzCCAl+gAwIBAgIEAgAAuTANBgkqhkiG9w0BAQUFADBaMQswCQYDVQQGEwJJ
-  ...
-  -----END CERTIFICATE-----
-CERT
-
-# Get address and size
-ca_addr = CA_CERT.object_id
-ca_size = CA_CERT.bytesize
-
-# Configure SSL context
 ctx = SSLContext.new
-ctx.set_ca(ca_addr, ca_size)
+ctx.ca_file = "/etc/ssl/ca.pem"
 ctx.verify_mode = SSLContext::VERIFY_PEER
 ```
+
+`ca_file=` reads the whole file into RAM. Use a file that contains only the necessary CA certificates.
+
+On RP2040 and RP2350, always set a CA certificate. Without a CA certificate, `VERIFY_PEER` does not verify the server certificate, and the connection continues.
 
 ## API Usage
 
@@ -164,8 +155,8 @@ ssl.close
 
 ```ruby
 ctx = SSLContext.new
-tcp = TCPSocket.new('example.com', 443)
-ssl = SSLSocket.open(tcp, ctx)  # Connects automatically
+ssl = SSLSocket.open('example.com', 443, ctx)  # Connects automatically
+# Do not call ssl.connect after SSLSocket.open. The socket is already connected.
 ```
 
 ## Implementation Notes
@@ -215,14 +206,15 @@ ssl.write("GET / HTTP/1.1\r\n")
 - System CA certificates available
 - `ca_file` parameter supported
 
-### RP2040
+### RP2040 and RP2350
 - Uses mbedTLS via LwIP altcp_tls
-- Requires CA certificate in memory
-- Use `set_ca(addr, size)` method
+- Does not have system CA certificates
+- `ca_file` parameter supported
 
 ### ESP32
-- SSL support available (implementation TBD)
-- Platform-specific configuration may be required
+- Uses mbedTLS
+- Does not have system CA certificates
+- `ca_file` parameter supported
 
 ## See Also
 

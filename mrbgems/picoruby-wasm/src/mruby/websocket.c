@@ -7,6 +7,7 @@
 #include "mruby/string.h"
 #include "mruby/variable.h"
 #include "mruby/hash.h"
+#include "picoruby/nocopy.h"
 
 #include "task.h"
 
@@ -35,9 +36,9 @@ static const struct mrb_data_type picorb_websocket_type = {
   "picorb_websocket", picorb_websocket_free
 };
 
-EM_JS(int, ws_new, (const char* url), {
+EM_JS(int, ws_new, (const char* url, int url_len), {
   try {
-    const ws = new WebSocket(UTF8ToString(url));
+    const ws = new WebSocket(UTF8ToString(url, url_len, true));
     const refId = globalThis.picorubyRefs.push(ws) - 1;
     return refId;
   } catch(e) {
@@ -46,11 +47,11 @@ EM_JS(int, ws_new, (const char* url), {
   }
 });
 
-EM_JS(void, ws_send, (int ref_id, const char* data), {
+EM_JS(void, ws_send, (int ref_id, const char* data, int data_len), {
   try {
     const ws = globalThis.picorubyRefs[ref_id];
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(UTF8ToString(data));
+      ws.send(UTF8ToString(data, data_len, true));
     }
   } catch(e) {
     console.error('WebSocket send failed:', e);
@@ -93,11 +94,11 @@ EM_JS(int, ws_ready_state, (int ref_id), {
   }
 });
 
-EM_JS(void, ws_set_binary_type, (int ref_id, const char* type), {
+EM_JS(void, ws_set_binary_type, (int ref_id, const char* type, int type_len), {
   try {
     const ws = globalThis.picorubyRefs[ref_id];
     if (ws) {
-      ws.binaryType = UTF8ToString(type);
+      ws.binaryType = UTF8ToString(type, type_len, true);
     }
   } catch(e) {
     console.error('WebSocket set_binary_type failed:', e);
@@ -205,9 +206,10 @@ static mrb_value
 mrb_websocket_initialize(mrb_state *mrb, mrb_value self)
 {
   const char *url;
-  mrb_get_args(mrb, "z", &url);
+  mrb_int url_len;
+  mrb_get_args(mrb, "s", &url, &url_len);
 
-  int ref_id = ws_new(url);
+  int ref_id = ws_new(url, (int)url_len);
   if (ref_id < 0) {
     mrb_raise(mrb, E_RUNTIME_ERROR, "Failed to create WebSocket");
   }
@@ -224,14 +226,15 @@ static mrb_value
 mrb_websocket_send(mrb_state *mrb, mrb_value self)
 {
   const char *data;
-  mrb_get_args(mrb, "z", &data);
+  mrb_int data_len;
+  mrb_get_args(mrb, "s", &data, &data_len);
 
   picorb_websocket *ws = (picorb_websocket *)DATA_PTR(self);
   if (!ws) {
     mrb_raise(mrb, E_RUNTIME_ERROR, "WebSocket not initialized");
   }
 
-  ws_send(ws->ref_id, data);
+  ws_send(ws->ref_id, data, (int)data_len);
   return mrb_nil_value();
 }
 
@@ -348,7 +351,7 @@ mrb_websocket_set_binary_type(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_RUNTIME_ERROR, "WebSocket not initialized");
   }
 
-  ws_set_binary_type(ws->ref_id, RSTRING_PTR(type));
+  ws_set_binary_type(ws->ref_id, RSTRING_PTR(type), (int)RSTRING_LEN(type));
   return type;
 }
 
@@ -374,6 +377,8 @@ mrb_websocket_init(mrb_state *mrb)
   struct RClass *module_JS = mrb_define_module_id(mrb, MRB_SYM(JS));
   class_WebSocket = mrb_define_class_under_id(mrb, module_JS, MRB_SYM(WebSocket), mrb->object_class);
   MRB_SET_INSTANCE_TT(class_WebSocket, MRB_TT_DATA);
+  /* a copy would share the connection */
+  picorb_define_nocopy(mrb, class_WebSocket);
 
   mrb_define_method_id(mrb, class_WebSocket, MRB_SYM(initialize), mrb_websocket_initialize, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_WebSocket, MRB_SYM(send), mrb_websocket_send, MRB_ARGS_REQ(1));

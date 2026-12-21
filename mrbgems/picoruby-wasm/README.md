@@ -10,7 +10,8 @@ If you want to **use** PicoRuby.wasm rather than develop it, see the [npm packag
 PicoRuby.wasm uses a task suspension model instead of Emscripten's ASYNCIFY:
 
 - Ruby tasks cooperatively yield to the JavaScript event loop, which pumps the
-  mruby-task single-step scheduler from a small `setTimeout`-driven batch loop
+  mruby-task single-step scheduler from a small batch loop (a message when work
+  remains, a 4 ms timer when idle)
 - Scheduler-driven GC is enabled by default so GC work is driven from scheduler
   idle points rather than latency-sensitive allocation paths
 - Async operations (setTimeout, fetch, addEventListener) suspend the current task, cleanly exiting the `setjmp` scope

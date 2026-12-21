@@ -177,4 +177,61 @@ class JSSyncEventTest < Picotest::Test
     assert_equal(RuntimeError, error)
     JS::Object.removeEventListener(id)
   end
+
+  # stop_propagation: true stops the event in the dispatch, before the
+  # asynchronous block runs. A block that calls stopPropagation itself is
+  # too late: it runs as a task, after the dispatch. An EventTarget has no
+  # tree, so the flag of the event is what tells: cancelBubble is true once
+  # the propagation is stopped.
+  def test_stop_propagation_option_stops_the_event_in_the_dispatch
+    target = new_target
+    seen = []
+    id = target.addEventListener('stop-opt', stop_propagation: true) { |ev| seen << ev[:type] }
+    event = new_event('stop-opt')
+    target.dispatchEvent(event)
+
+    # The dispatch is over and the block did not run yet.
+    assert_equal([], seen)
+    assert_equal(true, event[:cancelBubble])
+    # The block still runs, as a task.
+    assert_equal(true, wait_until { seen == ['stop-opt'] })
+    JS::Object.removeEventListener(id)
+  end
+
+  def test_event_propagates_without_the_option
+    target = new_target
+    id = target.addEventListener('stop-default') { |_ev| }
+    event = new_event('stop-default')
+    target.dispatchEvent(event)
+
+    assert_equal(false, event[:cancelBubble])
+    JS::Object.removeEventListener(id)
+  end
+
+  def test_stop_propagation_in_an_async_block_is_too_late
+    target = new_target
+    done = false
+    id = target.addEventListener('stop-late') do |ev|
+      ev.stopPropagation
+      done = true
+    end
+    event = new_event('stop-late')
+    target.dispatchEvent(event)
+
+    assert_equal(false, event[:cancelBubble])
+    wait_until { done }
+    JS::Object.removeEventListener(id)
+  end
+
+  def test_stop_propagation_option_with_a_sync_listener
+    target = new_target
+    seen = []
+    id = target.addEventListener('stop-sync', sync: true, stop_propagation: true) { |ev| seen << ev[:type] }
+    event = new_event('stop-sync')
+    target.dispatchEvent(event)
+
+    assert_equal(['stop-sync'], seen)
+    assert_equal(true, event[:cancelBubble])
+    JS::Object.removeEventListener(id)
+  end
 end

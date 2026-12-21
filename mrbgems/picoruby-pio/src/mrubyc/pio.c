@@ -1,4 +1,5 @@
 #include <mrubyc.h>
+#include "picoruby/nocopy.h"
 
 static void
 c_sm_init(mrbc_vm *vm, mrbc_value *v, int argc)
@@ -231,6 +232,8 @@ mrbc_pio_init(mrbc_vm *vm)
 {
   mrbc_class *mrbc_module_PIO = mrbc_define_module(vm, "PIO");
   mrbc_class *mrbc_class_SM = mrbc_define_class_under(vm, mrbc_module_PIO, "StateMachine", mrbc_class_object);
+  /* a copy would drive the same state machine */
+  picorb_define_nocopy(vm, mrbc_class_SM);
 
   mrbc_define_method(vm, mrbc_class_SM, "init", c_sm_init);
   mrbc_define_method(vm, mrbc_class_SM, "start", c_sm_start);
