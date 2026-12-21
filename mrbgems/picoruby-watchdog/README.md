@@ -65,12 +65,16 @@ end
 
 ### nRF52
 
-- The WDT has no stop task, so `disable` does nothing once `enable` has
-  run: the watchdog must be fed until the next reset. Plan for that
-  before enabling it.
-- `enable` refuses a timeout shorter than about 0.5 ms. The counter is
-  specified from 0xF ticks of the 32.768 kHz clock upward, and anything
-  below that resets the board faster than it can reach a prompt.
+- The WDT has no stop task. Once `enable` has run, `disable` raises
+  `NotImplementedError`, and the watchdog must be fed until the next
+  reset. Plan for that before enabling it. `disable` before `enable`
+  does nothing.
+- The timeout cannot change while the WDT runs, so a second `enable`
+  raises `RuntimeError`.
+- `enable` raises `ArgumentError` for a timeout shorter than about
+  0.5 ms. The counter is specified from 0xF ticks of the 32.768 kHz
+  clock upward, and anything below that resets the board faster than it
+  can reach a prompt.
 - `start_tick` has nothing to configure: the counter is wired to the
   32.768 kHz LFCLK with no prescaler.
 - `get_count` returns 0. The hardware exposes the reload value but never
