@@ -23,6 +23,12 @@ namespace :wasm do
         %w[init.iife.js picoruby.js picoruby.wasm].each do |fname|
           FileUtils.copy_file(File.join(source_dir, fname), File.join(dist_dir, fname))
         end
+        # The gems of IRB for Binding#irb, in the debug package only
+        irb_gems = File.join(source_dir, "irb-gems.json")
+        if source_variant == "debug"
+          raise "#{irb_gems} is missing: run `rake wasm:irb_gems`" unless File.file?(irb_gems)
+          FileUtils.copy_file(irb_gems, File.join(dist_dir, "irb-gems.json"))
+        end
       end
 
       package_json_path = File.join(package_dir, "package.json")
@@ -61,6 +67,7 @@ namespace :wasm do
     env = debug ? "PICORB_DEBUG=1 " : ""
     sh "CONFIG=picoruby-wasm #{env}rake clean"
     sh "CONFIG=picoruby-wasm #{env}rake"
+    Rake::Task["wasm:irb_gems"].invoke if debug
   end
 
   desc "Build mrbc WASM"
@@ -75,8 +82,47 @@ namespace :wasm do
   end
 
   desc "Build debug PicoRuby WASM into npm/picoruby/debug and mrbc WASM"
-  task :build_debug => :build_mrbc do
+  task :build_debug => [:build_mrbc, :irb_gems] do
     sh "CONFIG=picoruby-wasm PICORB_DEBUG=1 rake"
+  end
+
+  # The Ruby files of IRB and its gems for Binding#irb of the debug build
+  # (picoruby-wasm-irb), which fetches them from beside picoruby.js: one
+  # JSON object of the path of each file under the gem directory and its
+  # text. The gems are those of the Gemfile.lock of picoirb, which
+  # `rake picoirb:gems` fetches; only the text files of their require_paths
+  # go in, with their gemspecs. A binary file, such as a font of the HTML
+  # templates of rdoc, stays out: Ruby code does not load it.
+  desc "Make npm/picoruby/debug/irb-gems.json, the gems of IRB for the debug build"
+  task :irb_gems do
+    require 'json'
+    require 'bundler'
+    gem_dir = File.expand_path("build/irb-gems")
+    lockfile = "mrbgems/picoruby-bin-picoirb/Gemfile.lock"
+    sh "rake picoirb:gems GEM_DIR=#{gem_dir}"
+    files = {}
+    skipped = 0
+    Bundler::LockfileParser.new(File.read(lockfile)).specs.each do |s|
+      full_name = "#{s.name}-#{s.version}"
+      spec_path = "specifications/#{full_name}.gemspec"
+      files[spec_path] = File.read(File.join(gem_dir, spec_path))
+      spec = Gem::Specification.load(File.join(gem_dir, spec_path))
+      spec.require_paths.each do |require_path|
+        base = File.join(gem_dir, "gems", full_name)
+        Dir.glob("#{base}/#{require_path}/**/*").sort.each do |path|
+          next unless File.file?(path)
+          text = File.binread(path).force_encoding(Encoding::UTF_8)
+          unless text.valid_encoding? && !text.include?("\0")
+            skipped += 1
+            next
+          end
+          files[path.delete_prefix("#{gem_dir}/")] = text
+        end
+      end
+    end
+    output = File.join(picoruby_npm_dir, "debug", "irb-gems.json")
+    File.write(output, JSON.generate(files))
+    puts "#{output}: #{files.size} files, #{File.size(output)} bytes (#{skipped} binary files left out)"
   end
 
   desc "Build production PicoRuby WASM into npm/picoruby/dist"

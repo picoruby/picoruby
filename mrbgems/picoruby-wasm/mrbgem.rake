@@ -4,7 +4,6 @@ MRuby::Gem::Specification.new('picoruby-wasm') do |spec|
   spec.summary = 'PicoRuby for WebAssembly'
 
   spec.add_conflict 'picoruby-mrubyc'
-  spec.add_conflict 'picoruby-regexp'
   spec.add_conflict 'picoruby-regexp_light'
 
   spec.add_dependency 'mruby-compiler'
@@ -72,7 +71,7 @@ MRuby::Gem::Specification.new('picoruby-wasm') do |spec|
     elsif ENV['PICORB_DEBUG']
       server_ip = ENV['PICORB_DEBUG_SERVER_IP'] || '127.0.0.1'
       optdebug = "-O0 -gsource-map --source-map-base http://#{server_ip}:8080/"
-      exported_funcs = '["_picorb_init", "_picorb_create_task", "_picorb_create_task_from_mrb", "_picorb_create_task_with_filename", "_mrb_tick_wasm", "_mrb_run_step", "_mrb_run_step_status", "_mrb_gc_scheduler_pending_wasm", "_malloc", "_free", "_mrb_get_globals_json", "_mrb_eval_string", "_mrb_get_component_debug_info", "_mrb_get_component_state_by_id", "_mrb_debug_get_status", "_mrb_debug_continue", "_mrb_debug_get_locals", "_mrb_debug_eval_in_binding", "_mrb_debug_step", "_mrb_debug_next", "_mrb_debug_get_callstack"]'
+      exported_funcs = '["_picorb_init", "_picorb_create_task", "_picorb_create_task_from_mrb", "_picorb_create_task_with_filename", "_mrb_tick_wasm", "_mrb_run_step", "_mrb_run_step_status", "_mrb_gc_scheduler_pending_wasm", "_malloc", "_free", "_mrb_get_globals_json", "_mrb_eval_string", "_mrb_get_component_debug_info", "_mrb_get_component_state_by_id", "_mrb_debug_protocol"]'
     else
       optdebug = '-g0 -O2'
       # PICORB_WASM_PROFILING=1 keeps the function names (the wasm name

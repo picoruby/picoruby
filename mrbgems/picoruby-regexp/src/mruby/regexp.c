@@ -603,6 +603,25 @@ md_index(picorb_match_data *md, mrb_int *idx)
   return 0 <= *idx && *idx < n;
 }
 
+static mrb_value pattern_regexp(mrb_state *mrb, mrb_value pattern);
+
+/* @regexp of a MatchData. A sub or gsub with a String pattern finds it
+ * with no Regexp (sub_literal) and leaves the String there; the Regexp
+ * is made from it here, the first time something asks. A frozen
+ * MatchData keeps the String and makes the Regexp on each call. */
+static mrb_value
+md_regexp(mrb_state *mrb, mrb_value self)
+{
+  mrb_value re = mrb_iv_get(mrb, self, MRB_IVSYM(regexp));
+  if (mrb_string_p(re)) {
+    re = pattern_regexp(mrb, re);
+    if (!mrb_frozen_p(mrb_basic_ptr(self))) {
+      mrb_iv_set(mrb, self, MRB_IVSYM(regexp), re);
+    }
+  }
+  return re;
+}
+
 /* the group an argument stands for: an Integer index (negative
  * counts from the end) or a String or Symbol group name. false when
  * an index is out of range; IndexError on a name the pattern does not
@@ -621,8 +640,13 @@ md_resolve(mrb_state *mrb, mrb_value self, picorb_match_data *md, mrb_value arg,
     *idx = mrb_as_int(mrb, arg);
     return md_index(md, idx);
   }
-  picorb_regexp *re = get_regexp(mrb, mrb_iv_get(mrb, self, MRB_IVSYM(regexp)));
-  int g = picorb_rx_group_named(re->prog, md->caps, (const uint8_t *)name, (size_t)nlen);
+  /* A String pattern has no named group, and a long one makes no Regexp
+   * (pattern too large): answer without one */
+  int g = -1;
+  if (!mrb_string_p(mrb_iv_get(mrb, self, MRB_IVSYM(regexp)))) {
+    picorb_regexp *re = get_regexp(mrb, md_regexp(mrb, self));
+    g = picorb_rx_group_named(re->prog, md->caps, (const uint8_t *)name, (size_t)nlen);
+  }
   if (g < 0) mrb_raisef(mrb, E_INDEX_ERROR, "undefined group name reference: %l", name, (size_t)nlen);
   *idx = g;
   return TRUE;
@@ -703,7 +727,7 @@ static mrb_value
 mrb_match_data_regexp(mrb_state *mrb, mrb_value self)
 {
   get_match_data(mrb, self);
-  return mrb_iv_get(mrb, self, MRB_IVSYM(regexp));
+  return md_regexp(mrb, self);
 }
 
 /* MatchData#pre_match -> String before the match */
@@ -954,6 +978,16 @@ mrb_match_data_bytes_p(mrb_state *mrb, mrb_value self)
   return mrb_bool_value(get_match_data(mrb, self)->bytes);
 }
 
+/* MatchData#__literal? -> a sub or gsub with a String pattern made it,
+ * and it has the String in place of a Regexp (see md_regexp): the
+ * pattern has no named group */
+static mrb_value
+mrb_match_data_literal_p(mrb_state *mrb, mrb_value self)
+{
+  get_match_data(mrb, self);
+  return mrb_bool_value(mrb_string_p(mrb_iv_get(mrb, self, MRB_IVSYM(regexp))));
+}
+
 /* String#__binary? -> the String is binary (String#b) */
 static mrb_value
 mrb_string_binary_p(mrb_state *mrb, mrb_value self)
@@ -1042,6 +1076,73 @@ sub_string(mrb_state *mrb, mrb_value self, mrb_value re_obj, mrb_value repl, mrb
   return n ? c.out : mrb_nil_value();
 }
 
+/* The first occurrence of needle (nlen > 0) in s at byte offset pos or
+ * after it, or -1 */
+static mrb_int
+literal_find(const char *s, mrb_int len, mrb_int pos, const char *needle, mrb_int nlen)
+{
+  while (pos + nlen <= len) {
+    const char *p = (const char *)memchr(s + pos, needle[0], (size_t)(len - nlen + 1 - pos));
+    if (!p) return -1;
+    mrb_int at = (mrb_int)(p - s);
+    if (memcmp(p, needle, (size_t)nlen) == 0) return at;
+    pos = at + 1;
+  }
+  return -1;
+}
+
+/* sub / gsub of a String pattern with a String replacement, without a
+ * Regexp: the pattern matches itself, so a byte search finds what the
+ * engine would. Only where the result is the same: a pattern that is not
+ * empty, a replacement with no backslash (no \0, \1 or \k<name> to
+ * expand), and a pattern and a subject that are both valid UTF-8 (in
+ * valid UTF-8 a match of the bytes starts and ends on characters; a
+ * String of broken bytes, such as a byteslice in a character, can match
+ * in a character). mrb_str_valid_encoding_p() keeps its answer on the
+ * String, so a String is read for it once at most. Answers
+ * undef where it does not apply, so the caller takes the Regexp path;
+ * otherwise the new String, or nil without a match. $~ follows, with the
+ * pattern String as its regexp until something asks (md_regexp). */
+static mrb_value
+sub_literal(mrb_state *mrb, mrb_value self, mrb_value pattern, mrb_value repl, mrb_bool global)
+{
+  mrb_int plen = RSTRING_LEN(pattern);
+  mrb_int rlen = RSTRING_LEN(repl);
+  if (plen == 0 || RSTR_BINARY_P(mrb_str_ptr(pattern)) || RSTR_BINARY_P(mrb_str_ptr(self)) ||
+      memchr(RSTRING_PTR(repl), '\\', (size_t)rlen) != NULL ||
+      !mrb_str_valid_encoding_p(mrb, pattern) || !mrb_str_valid_encoding_p(mrb, self)) {
+    return mrb_undef_value();
+  }
+  const char *s = RSTRING_PTR(self);
+  mrb_int len = RSTRING_LEN(self);
+  mrb_int at = literal_find(s, len, 0, RSTRING_PTR(pattern), plen);
+  if (at < 0) {
+    set_last_match(mrb, mrb_nil_value());
+    return mrb_nil_value();
+  }
+  mrb_value out = mrb_str_new_capa(mrb, len);
+  mrb_int last = 0, found = at;
+  while (at >= 0) {
+    mrb_str_cat(mrb, out, s + last, at - last);
+    mrb_str_cat(mrb, out, RSTRING_PTR(repl), rlen);
+    found = at;
+    last = at + plen;
+    if (!global) break;
+    at = literal_find(s, len, last, RSTRING_PTR(pattern), plen);
+  }
+  mrb_str_cat(mrb, out, s + last, len - last);
+  int32_t caps[2] = { (int32_t)found, (int32_t)(found + plen) };
+  /* a frozen copy, so that a change to the caller's String later does
+   * not change $~.regexp */
+  mrb_value pat = pattern;
+  if (!mrb_frozen_p(mrb_basic_ptr(pattern))) {
+    pat = mrb_str_dup(mrb, pattern);
+    mrb_obj_freeze(mrb, pat);
+  }
+  set_last_match(mrb, match_data_new(mrb, pat, self, caps, 2, FALSE));
+  return out;
+}
+
 /* String#__sub(re, replacement, global) -> String, or nil without a match */
 static mrb_value
 mrb_string_sub_c(mrb_state *mrb, mrb_value self)
@@ -1111,9 +1212,15 @@ sub_common(mrb_state *mrb, mrb_value self, mrb_bool global, mrb_bool bang)
   mrb_int argc;
   mrb_get_args(mrb, "o*&", &pattern, &argv, &argc, &blk);
   if (bang) mrb_check_frozen_value(mrb, self);
-  mrb_value re = pattern_regexp(mrb, pattern);
-  mrb_value result;
-  if (argc == 1) {
+  mrb_value result = mrb_undef_value();
+  if (argc == 1 && mrb_string_p(pattern) && mrb_string_p(argv[0])) {
+    result = sub_literal(mrb, self, pattern, argv[0], global);
+  }
+  if (!mrb_undef_p(result)) {
+    /* the byte search answered */
+  }
+  else if (argc == 1) {
+    mrb_value re = pattern_regexp(mrb, pattern);
     mrb_value repl = argv[0];
     if (mrb_hash_p(repl)) {
       return sub_loop(mrb, self, re, repl, mrb_nil_value(), global, bang);
@@ -1124,7 +1231,7 @@ sub_common(mrb_state *mrb, mrb_value self, mrb_bool global, mrb_bool bang)
     result = sub_string(mrb, self, re, repl, global);
   }
   else if (argc == 0 && !mrb_nil_p(blk)) {
-    return sub_loop(mrb, self, re, mrb_nil_value(), blk, global, bang);
+    return sub_loop(mrb, self, pattern_regexp(mrb, pattern), mrb_nil_value(), blk, global, bang);
   }
   else {
     mrb_raisef(mrb, E_ARGUMENT_ERROR, "wrong number of arguments (given %i, expected 2)", argc + 1);
@@ -1635,6 +1742,7 @@ mrb_picoruby_regexp_gem_init(mrb_state *mrb)
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM(__smatch), mrb_regexp_smatch, MRB_ARGS_REQ(4));
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM_Q(__bytes), mrb_regexp_bytes_p, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM_Q(__bytes), mrb_match_data_bytes_p, MRB_ARGS_NONE());
+  mrb_define_method_id(mrb, class_MatchData, MRB_SYM_Q(__literal), mrb_match_data_literal_p, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, string_class, MRB_SYM_Q(__binary), mrb_string_binary_p, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM_Q(__has_high), mrb_regexp_has_high_p, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, string_class, MRB_SYM_Q(__has_high), mrb_string_has_high_p, MRB_ARGS_NONE());

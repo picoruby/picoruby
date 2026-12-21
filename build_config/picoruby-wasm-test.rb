@@ -19,6 +19,9 @@ MRuby::CrossBuild.new("picoruby-wasm-test") do |conf|
   # of a String allocation with a small allocation
   # (picoruby-wasm/test/js_resume_error_test.rb).
   conf.cc.defines << "MRB_STR_LENGTH_MAX=16777216"
+  # As picoruby-wasm.rb: no cap of dynamic symbols and of Array elements
+  conf.cc.defines << "MRB_SYMBOL_MAX=0"
+  conf.cc.defines << "MRB_ARY_LENGTH_MAX=0"
   conf.cc.defines << "PICORB_DEBUG"
 
   conf.cc.command = 'emcc'

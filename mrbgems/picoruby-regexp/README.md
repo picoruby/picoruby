@@ -190,6 +190,14 @@ the reason and the byte offset in the pattern.
 - `sub` and `gsub` do not expand `` \` `` or `\'`. An unterminated `\k<name`
   in a replacement stays as written; CRuby raises.
 - `String#[]=` does not take a Regexp.
+- On mruby, `sub` and `gsub` with a String pattern and a String replacement
+  search the bytes and make no Regexp. The `MatchData` in `$~` makes the
+  Regexp when `regexp` is called. Two things follow:
+  - On a frozen `MatchData`, each call of `regexp` makes a new Regexp, so
+    two calls do not give the same object (`equal?`).
+  - A pattern longer than the engine takes (2,045 bytes of ASCII) still
+    substitutes, but `regexp` raises `RegexpError` ("pattern too large").
+    `names`, `named_captures` and `[]` with a name do not need the Regexp.
 
 ## Example
 

@@ -1,0 +1,143 @@
+module WasmIRB
+  # the Gemfile.lock of picoruby-bin-picoirb, from a file that mrbgem.rake writes
+  LOCKFILE: String
+  POLL_MS: Integer
+  WAIT_MS: Integer
+  PANEL_MS: Integer
+  INSTALLING: String
+
+  self.@gem_path: Array[String]
+  self.@gems_url: String?
+  self.@owner: Task?
+  self.@input_method: Class?
+
+  def self.gem_path: () -> Array[String]
+  def self.gem_path=: (Array[String]) -> Array[String]
+  def self.gems_url=: (String?) -> String?
+  def self.setup: () -> Class
+  def self.gems_url: () -> String
+  def self.install_gems: (String dir) -> void
+  def self.io: () -> JS::Object
+  def self.waitable?: () -> bool
+  def self.start: (Binding binding, bool show_code) -> nil
+  def self.start_toplevel: () -> bool
+  def self.js_int: (untyped value, Integer default) -> Integer
+  def self.winsize: (JS::Object js) -> [Integer, Integer]
+  private def self.warn_without_panel: (Binding binding) -> void
+  private def self.take_session: (Task task) -> bool
+  private def self.wait_for_session: (Task task) -> void
+  private def self.session: (Binding binding, bool show_code) -> void
+  private def self.mkdir_p: (String dir) -> void
+
+  module TerminalInputMethod
+    @stdin: Terminal::In
+    @stdout: Terminal::Out
+
+    def initialize: (untyped completor, Terminal::In input, Terminal::Out out) -> void
+  end
+
+  module Terminal
+    class In
+      @js: JS::Object
+      @session: Integer
+      @bytes: Array[Integer]
+      @out: Out?
+
+      def initialize: (JS::Object js, Integer session) -> void
+      attr_accessor out: Out?
+      def wait_readable: (?Float? timeout) -> In?
+      def getbyte: () -> Integer?
+      def getc: () -> String?
+      def ungetc: (untyped c) -> nil
+      def readpartial: (Integer maxlen) -> String
+      def tty?: () -> bool
+      def raw: (**untyped) { (In) -> untyped } -> untyped
+      def raw!: (**untyped) -> nil
+      def cooked!: (**untyped) -> nil
+      def winsize: () -> [Integer, Integer]
+      def winsize=: (untyped size) -> void
+      def external_encoding: () -> Encoding
+      private def fill: () -> void
+    end
+
+    class Out < StringIO
+      @js: JS::Object
+
+      def initialize: (JS::Object js) -> void
+      def write: (*untyped args) -> Integer
+      def drain: () -> void
+      def tty?: () -> bool
+      def winsize: () -> [Integer, Integer]
+    end
+
+    class Route
+      @task: Task
+      @terminal: Out
+      @before: untyped
+
+      def initialize: (Task task, Out terminal, untyped before) -> void
+      def write: (*untyped args) -> untyped
+      def print: (*untyped args) -> untyped
+      def puts: (*untyped args) -> untyped
+      def printf: (*untyped args) -> untyped
+      def putc: (untyped c) -> untyped
+      def <<: (untyped obj) -> Route
+      def flush: () -> Route
+      def sync: () -> untyped
+      def sync=: (untyped value) -> untyped
+      def tty?: () -> untyped
+      def isatty: () -> untyped
+      def fileno: () -> untyped
+      def winsize: () -> [Integer, Integer]
+      def method_missing: (Symbol name, *untyped args, **untyped kw) ?{ (*untyped) -> untyped } -> untyped
+      def respond_to_missing?: (Symbol name, ?bool include_private) -> bool
+      private def target: () -> untyped
+    end
+  end
+
+  module BindingIRB : Binding
+    def irb: (?show_code: bool) -> nil
+  end
+end
+
+# The parts of IRB of CRuby that WasmIRB calls. IRB comes from a gem at
+# run time and has no RBS here.
+module IRB
+  def self.setup: (String? ap_path, argv: Array[String]) -> void
+  def self.initialized?: () -> bool
+  def self.conf: () -> Hash[Symbol, untyped]
+
+  class InputMethod
+  end
+
+  class RelineInputMethod < InputMethod
+    def initialize: (untyped completor) -> void
+  end
+
+  class RegexpCompletor
+  end
+
+  class WorkSpace
+    def initialize: (Binding binding) -> void
+    def code_around_binding: () -> String
+  end
+
+  class Context
+    def irb_path=: (String path) -> String
+  end
+
+  class Irb
+    def initialize: (WorkSpace workspace, InputMethod input_method, from_binding: bool) -> void
+    def context: () -> Context
+    def run: (Hash[Symbol, untyped] conf) -> untyped
+  end
+end
+
+# The parts of Reline that WasmIRB calls. Reline comes from a gem at run
+# time and has no RBS here.
+module Reline
+  def self.input=: (untyped io) -> untyped
+  def self.output=: (untyped io) -> untyped
+  def self.add_dialog_proc: (Symbol name, untyped p) -> void
+  def self.dig_perfect_match_proc=: (untyped p) -> untyped
+end

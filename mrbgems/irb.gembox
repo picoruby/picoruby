@@ -1,6 +1,8 @@
-# The gems that CRuby's IRB and Reline need on top of the other gemboxes,
-# and that nothing else in the build uses. A build that takes this
-# gembox also needs these defines, set before any gem:
+# The gems that CRuby's IRB and Reline need on top of the stdlib gembox.
+# The host build (default.rb) has the mruby and picoruby gems of the
+# second half for other CRuby libraries too; the wasm debug build has
+# them for IRB only. A build that takes this gembox also needs these
+# defines, set before any gem:
 #
 #   MRB_USE_REFINEMENTS      IRB refines Binding for its completion
 #   MRC_PRISM_SERIALIZATION  picoruby-prism keeps the serialization API
@@ -26,4 +28,34 @@ MRuby::GemBox.new do |conf|
   # Encoding#name on the constants of Encoding, and Encoding::EUC_JP as a
   # name only, which CRuby libraries such as IRB use
   conf.gem core: "picoruby-encoding-ext"
+
+  # The standard mruby gems that the stdlib gembox leaves out:
+  #   mruby-task-thread         Mutex (Reline::Core) and Thread
+  #   mruby-encoding-transcode  String#encode (Reline)
+  #   mruby-struct              Struct (Reline::KillRing)
+  #   mruby-stringio            StringIO (IRB's ls and history commands)
+  #   mruby-catch               catch and throw (IRB::Irb#run)
+  #   mruby-class-ext           Module#name (IRB::RubyLex)
+  #   mruby-symbol-ext          Symbol#end_with? (IRB::RubyLex)
+  #   mruby-errno               Errno (IRB::ColorPrinter)
+  #   mruby-exit                SystemExit (IRB::Irb#eval_input)
+  #   mruby-compar-ext          Comparable#clamp (Reline::LineEditor)
+  mruby_gems = "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems"
+  %w[
+    mruby-task-thread
+    mruby-encoding-transcode
+    mruby-struct
+    mruby-stringio
+    mruby-catch
+    mruby-class-ext
+    mruby-symbol-ext
+    mruby-errno
+    mruby-exit
+    mruby-compar-ext
+  ].each { |g| conf.gem gemdir: "#{mruby_gems}/#{g}" }
+  # Gem.setup over the lock of IRB's gems
+  conf.gem core: "picoruby-rubygems"
+  # require "rbconfig" (Reline) and require "pathname" (IRB::History)
+  conf.gem core: "picoruby-rbconfig"
+  conf.gem core: "picoruby-pathname"
 end
