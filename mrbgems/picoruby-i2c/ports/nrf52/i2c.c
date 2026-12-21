@@ -305,7 +305,7 @@ begin_transfer(int unit_num, uint8_t addr)
 }
 
 /*
- * Arm the transfer, then release the bus.
+ * Release the bus, then start the transfer.
  *
  * RESUME is triggered unconditionally, as nrfx does on every transfer:
  * on a unit that is not suspended it does nothing, and on one that is,
@@ -313,15 +313,16 @@ begin_transfer(int unit_num, uint8_t addr)
  * suspend state in software instead would mean any desync -- an aborted
  * transfer, a timeout -- leaves the flag lying and the unit unrecoverable.
  *
- * Order matters: START first so the next transfer is queued, RESUME
- * second so the suspended transaction continues into it rather than
- * ending.
+ * RESUME before START, the order of twim_xfer in nrfx (v2.11.0,
+ * drivers/src/nrfx_twim.c), which is the path nrfx takes for the same
+ * case as read(addr, len, reg): a write with NO_STOP, then a separate
+ * transfer that continues the held bus with a repeated start.
  */
 static void
-start_and_resume(NRF_TWIM_Type *twim, nrf_twim_task_t start_task)
+resume_and_start(NRF_TWIM_Type *twim, nrf_twim_task_t start_task)
 {
-  nrf_twim_task_trigger(twim, start_task);
   nrf_twim_task_trigger(twim, NRF_TWIM_TASK_RESUME);
+  nrf_twim_task_trigger(twim, start_task);
 }
 
 /*
@@ -338,7 +339,7 @@ start_and_resume(NRF_TWIM_Type *twim, nrf_twim_task_t start_task)
  * Tracked in software because the SUSPENDED event is cleared by the wait
  * that observed it, so the peripheral offers no way to ask afterwards.
  * Used only to decide whether to release, never to decide whether to
- * RESUME: start_and_resume does that unconditionally, for the reason
+ * RESUME: resume_and_start does that unconditionally, for the reason
  * given above it.
  */
 static void
@@ -401,7 +402,7 @@ I2C_write_timeout_us(int unit_num, uint8_t addr, uint8_t *src, size_t len,
   nrf_twim_tx_buffer_set(twim, src, len);
   nrf_twim_shorts_set(twim, nostop ? (uint32_t)NRF_TWIM_SHORT_LASTTX_SUSPEND_MASK
                                    : (uint32_t)NRF_TWIM_SHORT_LASTTX_STOP_MASK);
-  start_and_resume(twim, NRF_TWIM_TASK_STARTTX);
+  resume_and_start(twim, NRF_TWIM_TASK_STARTTX);
 
   int result = wait_for(twim,
                         nostop ? NRF_TWIM_EVENT_SUSPENDED : NRF_TWIM_EVENT_STOPPED,
@@ -489,7 +490,7 @@ I2C_read_timeout_us(int unit_num, uint8_t addr, uint8_t *dst, size_t len,
      reads to a gap in the SDK's enum. */
   nrf_twim_shorts_set(twim, nostop ? TWIM_SHORTS_LASTRX_SUSPEND_Msk
                                    : (uint32_t)NRF_TWIM_SHORT_LASTRX_STOP_MASK);
-  start_and_resume(twim, NRF_TWIM_TASK_STARTRX);
+  resume_and_start(twim, NRF_TWIM_TASK_STARTRX);
 
   int result = wait_for(twim,
                         nostop ? NRF_TWIM_EVENT_SUSPENDED : NRF_TWIM_EVENT_STOPPED,
