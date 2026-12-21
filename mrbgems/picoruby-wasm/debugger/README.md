@@ -130,6 +130,9 @@ session ends, and the status bar shows the number of them. Type `exit` in the
 top-level IRB to let them start. A `binding.irb` in the code of the session
 returns `nil` at once.
 
+The terminal shows the output of the session's task only. The output of the
+other tasks goes to the console of the page, as before the session.
+
 When no panel reads the page, `binding.irb` writes a warning in the console of
 the page after one second. The program continues to wait. Open the PicoRuby
 panel to show the session.

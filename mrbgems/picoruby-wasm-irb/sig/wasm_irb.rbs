@@ -69,6 +69,30 @@ module WasmIRB
       def tty?: () -> bool
       def winsize: () -> [Integer, Integer]
     end
+
+    class Route
+      @task: Task
+      @terminal: Out
+      @before: untyped
+
+      def initialize: (Task task, Out terminal, untyped before) -> void
+      def write: (*untyped args) -> untyped
+      def print: (*untyped args) -> untyped
+      def puts: (*untyped args) -> untyped
+      def printf: (*untyped args) -> untyped
+      def putc: (untyped c) -> untyped
+      def <<: (untyped obj) -> Route
+      def flush: () -> Route
+      def sync: () -> untyped
+      def sync=: (untyped value) -> untyped
+      def tty?: () -> untyped
+      def isatty: () -> untyped
+      def fileno: () -> untyped
+      def winsize: () -> [Integer, Integer]
+      def method_missing: (Symbol name, *untyped args, **untyped kw) ?{ (*untyped) -> untyped } -> untyped
+      def respond_to_missing?: (Symbol name, ?bool include_private) -> bool
+      private def target: () -> untyped
+    end
   end
 
   module BindingIRB : Binding

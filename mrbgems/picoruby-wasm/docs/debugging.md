@@ -100,6 +100,11 @@ One session runs at a time. A `binding.irb` of another task waits until the
 session ends. The status bar of the panel shows the number of them. A
 `binding.irb` in the code of the session returns `nil` at once.
 
+During a session, `$stdout` and `$stderr` send the output of the session's
+task to the terminal. The output of the other tasks goes to the console of the
+page, as before the session. A `Task.new` that you type in IRB is another
+task, so its `puts` goes to the console.
+
 When no panel reads the page, `binding.irb` writes a warning in the console of
 the page after one second. The program continues to wait. Open the PicoRuby
 panel in DevTools to show the session. The extension 0.2 does not read the

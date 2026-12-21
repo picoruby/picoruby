@@ -18,7 +18,9 @@
 # waits for a key, the task sleeps, and the other tasks and the page go
 # on. One session runs at a time: a binding.irb of another task waits
 # until the session ends, and a binding.irb in the session's own task
-# returns nil at once. When no panel reads picorubyIrb, a binding.irb
+# returns nil at once. The output of the session's task goes to the
+# terminal, and that of the other tasks to the console of the page
+# (Terminal::Route). When no panel reads picorubyIrb, a binding.irb
 # writes a warning in the console of the page and waits all the same.
 # Where the task cannot wait (WasmIRB.waitable? of src/wasm_irb.c), a
 # binding.irb raises RuntimeError.
@@ -289,9 +291,11 @@ module WasmIRB
       stdout = $stdout
       stderr = $stderr
       js[:active] = true
-      # What the code of the session writes goes to the terminal too
-      $stdout = out
-      $stderr = out
+      # What the code of the session writes goes to the terminal too; what
+      # the other tasks write goes where it went
+      task = Task.current
+      $stdout = Terminal::Route.new(task, out, stdout)
+      $stderr = Terminal::Route.new(task, out, stderr)
       begin
         Reline.input = input
         Reline.output = out
@@ -456,6 +460,89 @@ module WasmIRB
 
       def winsize
         WasmIRB.winsize(@js)
+      end
+    end
+
+    # $stdout and $stderr while a session runs. What the task of the
+    # session writes goes to the terminal; what another task writes, such
+    # as a block of a timer or an event, goes where it went before the
+    # session (the console of the page).
+    class Route
+      def initialize(task, terminal, before)
+        @task = task
+        @terminal = terminal
+        @before = before
+      end
+
+      def write(*args)
+        target.write(*args)
+      end
+
+      def print(*args)
+        target.print(*args)
+      end
+
+      def puts(*args)
+        target.puts(*args)
+      end
+
+      def printf(*args)
+        target.printf(*args)
+      end
+
+      def putc(c)
+        target.putc(c)
+      end
+
+      def <<(obj)
+        target << obj
+        self
+      end
+
+      def flush
+        target.flush
+        self
+      end
+
+      def sync
+        target.sync
+      end
+
+      def sync=(value)
+        target.sync = value
+      end
+
+      def tty?
+        target.tty?
+      end
+
+      def isatty
+        target.tty?
+      end
+
+      def fileno
+        @before.fileno
+      end
+
+      def winsize
+        @terminal.winsize
+      end
+
+      # The other methods of an IO, such as set_encoding that IRB calls.
+      # The methods above have names of Kernel's private methods (puts,
+      # print, ...), which a call with a receiver does not reach here with.
+      def method_missing(name, *args, **kw, &block)
+        t = target
+        return super unless t.respond_to?(name)
+        t.__send__(name, *args, **kw, &block)
+      end
+
+      def respond_to_missing?(name, include_private = false)
+        target.respond_to?(name) || super
+      end
+
+      private def target
+        Task.current.equal?(@task) ? @terminal : @before
       end
     end
   end
