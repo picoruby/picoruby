@@ -4,8 +4,9 @@
 - Built on Nordic's `app_usbd` HID class, not TinyUSB.
 - Keyboard, mouse and consumer control share **one** HID interface and are
   told apart by report ID, where the RP2040 port gives each an interface of
-  its own. nRF52840 has eight IN endpoints and R2P2 already spends four on
-  two CDC ACM pairs and MSC, so three more would not fit.
+  its own. nRF52840 has seven bulk and interrupt IN endpoints,
+  and R2P2 already spends five on two CDC ACM pairs and MSC, so three
+  more would not fit.
 - A consequence of sharing: `ready?` is per-endpoint. A mouse report offered
   while a key report is still in flight is refused, and the send returns
   false rather than queueing.
