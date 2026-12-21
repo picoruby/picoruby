@@ -236,12 +236,7 @@ class PicoRubyDebugger {
         if (result === 'undefined') {
           this.updateStatus('PicoRuby Module not found');
           // The module comes up after the page loads: look again for a while
-          if (this.connectTries < CONNECT_TRIES) {
-            this.connectTries += 1;
-            setTimeout(() => {
-              if (gen === this.generation) this.checkConnection();
-            }, CONNECT_RETRY_MS);
-          }
+          this.retryConnection(gen);
           return;
         }
 
@@ -288,9 +283,24 @@ class PicoRubyDebugger {
         });
       })
       .catch(err => {
+        if (gen !== this.generation) return;
+        // Right after a navigation the page cannot eval yet ("Operation
+        // failed"): look again for a while before telling the error
+        if (this.retryConnection(gen)) return;
         console.error('Connection check error:', err);
         this.updateStatus('Error: ' + err.message);
       });
+  }
+
+  // Calls checkConnection again after CONNECT_RETRY_MS, unless the panel
+  // has looked CONNECT_TRIES times. Returns whether it will.
+  retryConnection(gen) {
+    if (CONNECT_TRIES <= this.connectTries) return false;
+    this.connectTries += 1;
+    setTimeout(() => {
+      if (gen === this.generation) this.checkConnection();
+    }, CONNECT_RETRY_MS);
+    return true;
   }
 
   // The message for a debug build of the page that this panel cannot work
