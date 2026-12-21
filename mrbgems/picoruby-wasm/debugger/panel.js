@@ -12,7 +12,7 @@ const PROTOCOL = 1;
 // picoruby-wasm-irb (WasmIRB.io) does, when there is none
 const ENSURE_IO = `
   if (!window.picorubyIrb) {
-    window.picorubyIrb = { active: false, input: [], output: [], rows: 24, cols: 80, waiting: 0 };
+    window.picorubyIrb = { active: false, session: 0, input: [], output: [], rows: 24, cols: 80, waiting: 0 };
   }
   const io = window.picorubyIrb;
 `;
@@ -34,6 +34,9 @@ class PicoRubyDebugger {
     // An IRB session runs in the page (picoruby-wasm-irb). Its bytes go
     // through window.picorubyIrb of the page.
     this.active = false;
+    // The number of the session that the terminal shows. Each key goes
+    // with it, and the page drops the keys for another session.
+    this.session = 0;
     this.waiting = 0;
     this.isConnected = false;
     this.pollTimer = null;
@@ -91,11 +94,12 @@ class PicoRubyDebugger {
   flushInput() {
     if (this.sending || this.pendingInput.length === 0) return;
     const strings = this.pendingInput.splice(0);
+    const session = this.session;
     this.sending = true;
     this.evalInPage(`
       (function() {
         ${ENSURE_IO}
-        for (const s of ${JSON.stringify(strings)}) io.input.push(s);
+        for (const s of ${JSON.stringify(strings)}) io.input.push({ session: ${session}, data: s });
         return true;
       })()
     `).catch(() => {}).finally(() => {
@@ -276,13 +280,18 @@ class PicoRubyDebugger {
         io.panelSeen = Date.now();
         return {
           active: io.active === true,
+          session: io.session || 0,
           output: io.output.splice(0).join(''),
           waiting: io.waiting || 0
         };
       })()
     `).then(state => {
       if (!state) return;
-      if (state.active && !this.active) this.enterSession();
+      // A session can end and the next can start between two polls
+      if (state.active && this.active && state.session !== this.session) {
+        this.nextSession(state.session);
+      }
+      if (state.active && !this.active) this.enterSession(state.session);
       // A session can start and end between two polls: show its output
       if (state.output) this.term.write(state.output);
       if (!state.active && this.active) this.exitSession();
@@ -296,11 +305,19 @@ class PicoRubyDebugger {
     });
   }
 
-  enterSession() {
+  enterSession(session) {
     this.active = true;
+    this.session = session;
     this.starting = false;
     this.updateSessionStatus();
     this.term.focus();
+  }
+
+  // The keys not sent yet were for the session that ended
+  nextSession(session) {
+    this.session = session;
+    this.pendingInput = [];
+    this.updateSessionStatus();
   }
 
   exitSession() {

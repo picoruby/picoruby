@@ -39,10 +39,11 @@ module WasmIRB
   module Terminal
     class In
       @js: JS::Object
+      @session: Integer
       @bytes: Array[Integer]
       @out: Out?
 
-      def initialize: (JS::Object js) -> void
+      def initialize: (JS::Object js, Integer session) -> void
       attr_accessor out: Out?
       def wait_readable: (?Float? timeout) -> In?
       def getbyte: () -> Integer?

@@ -4,7 +4,10 @@
 # the JavaScript object that the panel reads and writes:
 #
 #   active   true while a session runs
-#   input    an Array of strings that the terminal sent: the keys
+#   session  the number of the session: each session takes the next one
+#   input    an Array of the keys that the terminal sent, each an object
+#            {session: the number of the session the panel saw, data: a
+#            string}; a session takes the ones with its own number only
 #   output   an Array of strings for the terminal: the panel takes them
 #   rows     the size of the terminal: the panel sets them
 #   cols
@@ -152,6 +155,7 @@ module WasmIRB
       return io if io.is_a?(JS::Object)
       io = JS.global.create_object
       io[:active] = false
+      io[:session] = 0
       io[:input] = JS.global.create_array
       io[:output] = JS.global.create_array
       io[:rows] = 24
@@ -274,7 +278,12 @@ module WasmIRB
       # Keys pressed before the session are not for it
       queue = js[:input]
       queue.splice(0) if queue.is_a?(JS::Object)
-      input = Terminal::In.new(js)
+      # Keys that the panel sends for an earlier session are not for it
+      # either: the panel can miss the end of a session and the start of
+      # the next between two reads
+      number = js_int(js[:session], 0) + 1
+      js[:session] = number
+      input = Terminal::In.new(js, number)
       out = Terminal::Out.new(js)
       input.out = out
       stdout = $stdout
@@ -324,14 +333,15 @@ module WasmIRB
 
   # The terminal of the panel as the IO objects that Reline and IRB use
   module Terminal
-    # The keys from globalThis.picorubyIrb.input, as bytes. Each string of
-    # the input is what the terminal sent at once, such as one key or a
-    # paste. In takes one string at a time, and wait_readable(0) looks at
+    # The keys from globalThis.picorubyIrb.input, as bytes. The data of each
+    # key is what the terminal sent at once, such as one key or a paste.
+    # In takes one data string at a time, and wait_readable(0) looks at
     # the rest of that string only: Reline takes the bytes that are ready
     # after a key for a paste, in which Enter is a newline.
     class In
-      def initialize(js)
+      def initialize(js, session)
         @js = js
+        @session = session
         @bytes = []
         @out = nil
       end
@@ -403,12 +413,18 @@ module WasmIRB
         Encoding::UTF_8
       end
 
-      # Takes the next string of the input, if any
+      # Takes the next key of the input for this session, if any, and
+      # drops the keys for another session before it
       private def fill
         queue = @js[:input]
         return unless queue.is_a?(JS::Object)
-        s = queue.shift
-        s.to_s.each_byte { |b| @bytes << b } unless s.nil?
+        while true
+          key = queue.shift
+          return unless key.is_a?(JS::Object)
+          next unless WasmIRB.js_int(key[:session], 0) == @session
+          key[:data].to_s.each_byte { |b| @bytes << b }
+          return
+        end
       end
     end
 

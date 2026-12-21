@@ -180,16 +180,22 @@ through `window.picorubyIrb`, a JavaScript object with these properties:
 | Property    | Purpose                                                          |
 |-------------|------------------------------------------------------------------|
 | `active`    | `true` while a session runs                                      |
-| `input`     | an Array of strings from the terminal: the extension pushes them |
+| `session`   | the number of the session: each session takes the next number    |
+| `input`     | an Array of keys from the terminal: the extension pushes them    |
 | `output`    | an Array of strings for the terminal: the extension takes them   |
 | `rows`      | the number of rows of the terminal: the extension sets it        |
 | `cols`      | the number of columns of the terminal: the extension sets it     |
 | `waiting`   | the number of `binding.irb` calls that wait for the session      |
 | `panelSeen` | the time of the last read (`Date.now()`): the extension sets it  |
 
-Each string of `input` is what the terminal sent at once: one key, or a
-paste. Reline treats the bytes that come together as a paste, in which Enter
-is a newline. The extension pushes each string as it is.
+Each key of `input` is an object `{session, data}`. The `data` string is what
+the terminal sent at once: one key, or a paste. Reline treats the bytes that
+come together as a paste, in which Enter is a newline.
+
+The `session` number of a key is the number of the session that the terminal
+showed. A session takes only the keys with its own number and drops the
+others. One session can end and the next can start between two reads of the
+extension. Then the keys for the first session do not go to the next one.
 
 The extension reads `window.picorubyIrb` every 20 ms while a session runs,
 and every 200 ms at other times.
