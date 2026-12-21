@@ -60,4 +60,6 @@ i2c.scan  # Prints addresses of connected devices
 - Internal pull-ups are enabled, but at roughly 13 kOhm they are too weak
   for anything but a short, lightly loaded bus. Fit external pull-ups.
 - `sda_pin:` and `scl_pin:` are required; there is no board default.
+- The first `I2C.new` fixes the pins of a unit. A later `I2C.new` on the
+  same unit with different pins fails until the board restarts.
 - Transfers are limited to 65535 bytes, and addresses to 7 bits.
