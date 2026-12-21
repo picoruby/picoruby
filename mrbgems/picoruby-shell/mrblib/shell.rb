@@ -21,6 +21,10 @@ class Shell
 
   DeviceInstances = {}
 
+  # The directory of the system files, which setup_system_files sets: ""
+  # on a device, and "#{Dir.pwd}/.r2p2" for r2p2 on POSIX
+  SYSTEM_ROOT = [""]
+
   def self.get_device(type, name)
     key = "#{type}_#{name}".upcase
     DeviceInstances[key] ||= case key
@@ -128,8 +132,29 @@ class Shell
     end
     $LOAD_PATH.clear
     $LOAD_PATH << "#{root}/lib"
+    SYSTEM_ROOT[0] = root.to_s
+    if Machine.posix?
+      # Kernel#system gives this HOME to a command of the host. A reboot
+      # inherits it, and the HOME below too, so the first one stays.
+      host_home = ENV['HOME']
+      ENV['R2P2_HOST_HOME'] ||= host_home if host_home
+    end
     ENV['HOME'] = "#{root}/home"
-    ENV['PATH'] = "#{root}/bin"
+    bin = "#{root}/bin"
+    if Machine.posix?
+      # The programs of the host stay on the PATH for Kernel#system. A
+      # PATH that a reboot inherits has bin first already.
+      host = ENV['PATH'].to_s
+      prefix = "#{bin}:"
+      if host == bin
+        host = ""
+      elsif host.start_with?(prefix)
+        host = host[prefix.size, host.size - prefix.size].to_s
+      end
+      ENV['PATH'] = host.empty? ? bin : "#{bin}:#{host}"
+    else
+      ENV['PATH'] = bin
+    end
     ENV['DFU_DIR'] = "#{root}/etc/dfu"
     ENV['WIFI_CONFIG_PATH'] = "#{root}/etc/network/wifi.yml"
     ENV["WIFI_MODULE"] = "none" # possibly overwritten in CYW43.init
@@ -163,7 +188,8 @@ class Shell
     #     trigger_nmble: 22
     #     led_ble: cyw43_led
     #     led_wifi: 23
-    config = YAML.load_file(config_file)
+    # An empty file loads as nil
+    config = YAML.load_file(config_file) || {}
     # @type var config: Hash[String, untyped]
     env = config['env']
     if env&.respond_to?(:keys)
@@ -279,13 +305,19 @@ class Shell
       file = File.expand_path(name, Dir.pwd)
       return File.file?(name) ? name : nil
     end
-    paths = ENV['PATH']&.split(";")
+    posix = Machine.posix?
+    paths = ENV['PATH']&.split(posix ? ":" : ";")
     if paths
+      root = SYSTEM_ROOT[0].to_s
       pi = 0
       while pi < paths.size
-        file = "#{paths[pi]}/#{name}"
-        return file if File.file? file
+        dir = paths[pi].to_s
         pi += 1
+        # On POSIX the PATH has the directories of the host too, whose
+        # programs are not Ruby
+        next if posix && !dir.start_with?(root)
+        file = "#{dir}/#{name}"
+        return file if File.file? file
       end
     end
     nil
@@ -526,7 +558,11 @@ class Shell
         when "quit", "exit"
           break
         else
-          if buffer.lines[-1][-1] == "\\" || !sandbox.compile("begin; _ = (#{script}); rescue Exception => _; end; _", filename: "(irb)")
+          # The rescue clause itself gives the exception as the value of the
+          # begin expression. A trailing `; _` after `end` compiles to
+          # `RETURN R1` without a MOVE, and on mruby/c Sandbox#result then
+          # reads a register that does not hold the exception.
+          if buffer.lines[-1][-1] == "\\" || !sandbox.compile("begin; _ = (#{script}); rescue Exception => _; _; end", filename: "(irb)")
             buffer.put :ENTER
           else
             editor.feed_at_bottom
@@ -554,7 +590,9 @@ class Shell
       end
     end
   ensure
-    sandbox.terminate
+    # close, not terminate: terminate leaves the task in the scheduler
+    # and registered as a GC root, so every irb session leaks one task.
+    sandbox.close
   end
 
   def builtin?(name)

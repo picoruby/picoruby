@@ -53,7 +53,7 @@ static const struct mrb_data_type picorb_match_data_type = {
 
 /* EM_JS functions */
 
-EM_JS(int, regexp_new, (const char *pattern, const char *flags), {
+EM_JS(int, regexp_new, (const char *pattern, int pattern_len, const char *flags), {
   try {
     var flagStr = UTF8ToString(flags);
     // Auto-add 'd' flag (ES2022) so result.indices is available for per-capture offsets.
@@ -61,7 +61,7 @@ EM_JS(int, regexp_new, (const char *pattern, const char *flags), {
     // Auto-add 'u' flag so '.', char classes and \p{...} operate on Unicode
     // code points -- mruby strings here are UTF-8 (MRB_UTF8_STRING).
     if (flagStr.indexOf('u') < 0) flagStr += 'u';
-    var re = new RegExp(UTF8ToString(pattern), flagStr);
+    var re = new RegExp(UTF8ToString(pattern, pattern_len, true), flagStr);
     return globalThis.picorubyRefs.push(re) - 1;
   } catch(e) {
     console.error('RegExp creation failed:', e);
@@ -73,7 +73,7 @@ EM_JS(int, regexp_test, (int ref_id, const char *str, int str_len), {
   try {
     var re = globalThis.picorubyRefs[ref_id];
     re.lastIndex = 0;
-    return re.test(UTF8ToString(str, str_len)) ? 1 : 0;
+    return re.test(UTF8ToString(str, str_len, true)) ? 1 : 0;
   } catch(e) {
     return 0;
   }
@@ -90,7 +90,7 @@ EM_JS(int, regexp_exec, (int ref_id, const char *str, int str_len, int base_byte
   try {
     var re = globalThis.picorubyRefs[ref_id];
     re.lastIndex = 0;
-    var jsStr = UTF8ToString(str, str_len);
+    var jsStr = UTF8ToString(str, str_len, true);
     var result = re.exec(jsStr);
     if (result === null) return -1;
 
@@ -166,7 +166,9 @@ EM_JS(int, regexp_match_char_end, (int ref_id, int idx), {
   return (e == null) ? -1 : e.charEnd;
 });
 
-EM_JS(char *, regexp_match_item, (int ref_id, int idx), {
+// The returned buffer may hold an embedded NUL, so the byte length goes to
+// *out_len and the caller must not read the text with strlen.
+EM_JS(char *, regexp_match_item, (int ref_id, int idx, int *out_len), {
   var info = globalThis.picorubyRefs[ref_id];
   var e = info.entries[idx];
   if (e == null) return 0;
@@ -175,6 +177,7 @@ EM_JS(char *, regexp_match_item, (int ref_id, int idx), {
   var len = lengthBytesUTF8(item) + 1;
   var ptr = _malloc(len);
   stringToUTF8(item, ptr, len);
+  HEAP32[out_len >> 2] = len - 1;
   return ptr;
 });
 
@@ -192,12 +195,14 @@ EM_JS(void, regexp_release_ref, (int ref_id), {
   }
 });
 
-EM_JS(char *, regexp_source, (int ref_id), {
+// The source may hold an embedded NUL, so the byte length goes to *out_len.
+EM_JS(char *, regexp_source, (int ref_id, int *out_len), {
   var re = globalThis.picorubyRefs[ref_id];
   var str = re.source;
   var len = lengthBytesUTF8(str) + 1;
   var ptr = _malloc(len);
   stringToUTF8(str, ptr, len);
+  HEAP32[out_len >> 2] = len - 1;
   return ptr;
 });
 
@@ -285,7 +290,12 @@ match_data_create_obj(mrb_state *mrb, int ref_id, mrb_value str, mrb_value regex
   data->regexp = regexp;
 
   struct RData *rdata = mrb_data_object_alloc(mrb, class_MatchData, data, &picorb_match_data_type);
-  return mrb_obj_value(rdata);
+  mrb_value obj = mrb_obj_value(rdata);
+  /* The GC does not see the values in the C data: the instance variables
+   * keep them alive as long as the MatchData */
+  mrb_iv_set(mrb, obj, MRB_IVSYM(string), str);
+  mrb_iv_set(mrb, obj, MRB_IVSYM(regexp), regexp);
+  return obj;
 }
 
 /* ---- Regexp class methods ---- */
@@ -318,19 +328,35 @@ mrb_regexp_compile(mrb_state *mrb, mrb_value self)
     build_js_flags("", 0, js_flags, sizeof(js_flags));
   }
 
-  /* Create a null-terminated pattern string */
-  char *pat_cstr = (char *)mrb_malloc(mrb, pattern_len + 1);
-  memcpy(pat_cstr, pattern, pattern_len);
-  pat_cstr[pattern_len] = '\0';
-
-  int ref_id = regexp_new(pat_cstr, js_flags);
-  mrb_free(mrb, pat_cstr);
+  int ref_id = regexp_new(pattern, (int)pattern_len, js_flags);
 
   if (ref_id < 0) {
     mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid regular expression");
   }
 
   return regexp_create_obj(mrb, ref_id);
+}
+
+/* Regexp#initialize_copy(other), for dup and clone: mruby makes the copy
+ * with no data. The copy refers to the JS RegExp of the original: every
+ * search sets lastIndex to 0 first, and nothing releases the reference,
+ * so the two can share it. */
+static mrb_value
+mrb_regexp_init_copy(mrb_state *mrb, mrb_value copy)
+{
+  mrb_value src;
+  mrb_get_args(mrb, "o", &src);
+  if (mrb_obj_equal(mrb, copy, src)) return copy;
+  if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
+    mrb_raise(mrb, E_TYPE_ERROR, "initialize_copy should take same class object");
+  }
+  picorb_regexp *from = (picorb_regexp *)mrb_data_get_ptr(mrb, src, &picorb_regexp_type);
+  if (!from) mrb_raise(mrb, E_RUNTIME_ERROR, "Regexp not initialized");
+  picorb_regexp *data = (picorb_regexp *)mrb_malloc(mrb, sizeof(picorb_regexp));
+  data->ref_id = from->ref_id;
+  picorb_regexp_free(mrb, DATA_PTR(copy));
+  mrb_data_init(copy, data, &picorb_regexp_type);
+  return copy;
 }
 
 /* Regexp#match(str, pos=0) -> MatchData or nil */
@@ -443,9 +469,10 @@ mrb_regexp_source(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_RUNTIME_ERROR, "Regexp not initialized");
   }
 
-  char *src = regexp_source(re->ref_id);
+  int src_len = 0;
+  char *src = regexp_source(re->ref_id, &src_len);
   if (!src) return mrb_str_new_lit(mrb, "");
-  mrb_value str = mrb_str_new_cstr(mrb, src);
+  mrb_value str = mrb_str_new(mrb, src, src_len);
   free(src);
   return str;
 }
@@ -459,7 +486,8 @@ mrb_regexp_to_s(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_RUNTIME_ERROR, "Regexp not initialized");
   }
 
-  char *src = regexp_source(re->ref_id);
+  int src_len = 0;
+  char *src = regexp_source(re->ref_id, &src_len);
   char *flags = regexp_flags(re->ref_id);
   if (!src) src = strdup("");
   if (!flags) flags = strdup("");
@@ -483,7 +511,7 @@ mrb_regexp_to_s(mrb_state *mrb, mrb_value self)
   mrb_value result = mrb_str_new_lit(mrb, "(?");
   mrb_str_cat_cstr(mrb, result, ruby_flags);
   mrb_str_cat_lit(mrb, result, ":");
-  mrb_str_cat_cstr(mrb, result, src);
+  mrb_str_cat(mrb, result, src, src_len);
   mrb_str_cat_lit(mrb, result, ")");
 
   free(src);
@@ -500,7 +528,8 @@ mrb_regexp_inspect(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_RUNTIME_ERROR, "Regexp not initialized");
   }
 
-  char *src = regexp_source(re->ref_id);
+  int src_len = 0;
+  char *src = regexp_source(re->ref_id, &src_len);
   char *flags = regexp_flags(re->ref_id);
   if (!src) src = strdup("");
   if (!flags) flags = strdup("");
@@ -519,7 +548,7 @@ mrb_regexp_inspect(mrb_state *mrb, mrb_value self)
   ruby_flags[j] = '\0';
 
   mrb_value result = mrb_str_new_lit(mrb, "/");
-  mrb_str_cat_cstr(mrb, result, src);
+  mrb_str_cat(mrb, result, src, src_len);
   mrb_str_cat_lit(mrb, result, "/");
   mrb_str_cat_cstr(mrb, result, ruby_flags);
 
@@ -578,6 +607,28 @@ mrb_regexp_options(mrb_state *mrb, mrb_value self)
 
 /* ---- MatchData class methods ---- */
 
+/* MatchData#initialize_copy(other), for dup and clone: mruby makes the
+ * copy with no data. The copy refers to the JS match info of the
+ * original, which no search changes, and to its subject and Regexp. */
+static mrb_value
+mrb_match_data_init_copy(mrb_state *mrb, mrb_value copy)
+{
+  mrb_value src;
+  mrb_get_args(mrb, "o", &src);
+  if (mrb_obj_equal(mrb, copy, src)) return copy;
+  if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
+    mrb_raise(mrb, E_TYPE_ERROR, "initialize_copy should take same class object");
+  }
+  picorb_match_data *from =
+    (picorb_match_data *)mrb_data_get_ptr(mrb, src, &picorb_match_data_type);
+  if (!from) mrb_raise(mrb, E_RUNTIME_ERROR, "MatchData not initialized");
+  picorb_match_data *data = (picorb_match_data *)mrb_malloc(mrb, sizeof(picorb_match_data));
+  *data = *from;
+  picorb_match_data_free(mrb, DATA_PTR(copy));
+  mrb_data_init(copy, data, &picorb_match_data_type);
+  return copy;
+}
+
 /* MatchData#[](idx) -> String or nil */
 static mrb_value
 mrb_match_data_aref(mrb_state *mrb, mrb_value self)
@@ -598,9 +649,10 @@ mrb_match_data_aref(mrb_state *mrb, mrb_value self)
     return mrb_nil_value();
   }
 
-  char *item = regexp_match_item(md->ref_id, (int)idx);
+  int item_len = 0;
+  char *item = regexp_match_item(md->ref_id, (int)idx, &item_len);
   if (!item) return mrb_nil_value();
-  mrb_value str = mrb_str_new_cstr(mrb, item);
+  mrb_value str = mrb_str_new(mrb, item, item_len);
   free(item);
   return str;
 }
@@ -622,9 +674,10 @@ mrb_match_data_to_a(mrb_state *mrb, mrb_value self)
     if (regexp_match_item_is_undefined(md->ref_id, i)) {
       mrb_ary_push(mrb, ary, mrb_nil_value());
     } else {
-      char *item = regexp_match_item(md->ref_id, i);
+      int item_len = 0;
+      char *item = regexp_match_item(md->ref_id, i, &item_len);
       if (item) {
-        mrb_ary_push(mrb, ary, mrb_str_new_cstr(mrb, item));
+        mrb_ary_push(mrb, ary, mrb_str_new(mrb, item, item_len));
         free(item);
       } else {
         mrb_ary_push(mrb, ary, mrb_nil_value());
@@ -751,9 +804,10 @@ mrb_match_data_captures(mrb_state *mrb, mrb_value self)
     if (regexp_match_item_is_undefined(md->ref_id, i)) {
       mrb_ary_push(mrb, ary, mrb_nil_value());
     } else {
-      char *item = regexp_match_item(md->ref_id, i);
+      int item_len = 0;
+      char *item = regexp_match_item(md->ref_id, i, &item_len);
       if (item) {
-        mrb_ary_push(mrb, ary, mrb_str_new_cstr(mrb, item));
+        mrb_ary_push(mrb, ary, mrb_str_new(mrb, item, item_len));
         free(item);
       } else {
         mrb_ary_push(mrb, ary, mrb_nil_value());
@@ -773,9 +827,10 @@ mrb_match_data_to_s(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_RUNTIME_ERROR, "MatchData not initialized");
   }
 
-  char *item = regexp_match_item(md->ref_id, 0);
+  int item_len = 0;
+  char *item = regexp_match_item(md->ref_id, 0, &item_len);
   if (!item) return mrb_str_new_lit(mrb, "");
-  mrb_value str = mrb_str_new_cstr(mrb, item);
+  mrb_value str = mrb_str_new(mrb, item, item_len);
   free(item);
   return str;
 }
@@ -805,10 +860,11 @@ mrb_match_data_inspect(mrb_state *mrb, mrb_value self)
     if (regexp_match_item_is_undefined(md->ref_id, i)) {
       mrb_str_cat_lit(mrb, result, "nil");
     } else {
-      char *item = regexp_match_item(md->ref_id, i);
+      int item_len = 0;
+      char *item = regexp_match_item(md->ref_id, i, &item_len);
       if (item) {
         mrb_str_cat_lit(mrb, result, "\"");
-        mrb_str_cat_cstr(mrb, result, item);
+        mrb_str_cat(mrb, result, item, item_len);
         mrb_str_cat_lit(mrb, result, "\"");
         free(item);
       } else {
@@ -834,7 +890,7 @@ ensure_regexp(mrb_state *mrb, mrb_value pattern)
     /* Create Regexp from string */
     char js_flags[16];
     build_js_flags("", 0, js_flags, sizeof(js_flags));
-    int ref_id = regexp_new(RSTRING_PTR(pattern), js_flags);
+    int ref_id = regexp_new(RSTRING_PTR(pattern), RSTRING_LEN(pattern), js_flags);
     if (ref_id < 0) {
       mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid regular expression");
     }
@@ -942,9 +998,10 @@ static void
 append_match_item(mrb_state *mrb, mrb_value result, int match_ref, int capture_idx)
 {
   if (regexp_match_item_is_undefined(match_ref, capture_idx)) return;
-  char *item = regexp_match_item(match_ref, capture_idx);
+  int item_len = 0;
+  char *item = regexp_match_item(match_ref, capture_idx, &item_len);
   if (!item) return;
-  mrb_str_cat_cstr(mrb, result, item);
+  mrb_str_cat(mrb, result, item, item_len);
   free(item);
 }
 
@@ -1171,8 +1228,9 @@ do_string_sub_gsub(mrb_state *mrb, mrb_value self, mrb_bool global)
 
     /* Compute and append the replacement text. */
     if (has_block) {
-      char *full = regexp_match_item(match_ref, 0);
-      mrb_value full_str = mrb_str_new_cstr(mrb, full ? full : "");
+      int full_len = 0;
+      char *full = regexp_match_item(match_ref, 0, &full_len);
+      mrb_value full_str = full ? mrb_str_new(mrb, full, full_len) : mrb_str_new_lit(mrb, "");
       if (full) free(full);
       regexp_release_ref(match_ref);
       match_ref = -1;
@@ -1183,8 +1241,9 @@ do_string_sub_gsub(mrb_state *mrb, mrb_value self, mrb_bool global)
       }
       mrb_str_cat_str(mrb, result, yield_str);
     } else if (has_hash_replacement) {
-      char *full = regexp_match_item(match_ref, 0);
-      mrb_value full_str = mrb_str_new_cstr(mrb, full ? full : "");
+      int full_len = 0;
+      char *full = regexp_match_item(match_ref, 0, &full_len);
+      mrb_value full_str = full ? mrb_str_new(mrb, full, full_len) : mrb_str_new_lit(mrb, "");
       if (full) free(full);
       mrb_value hash_value = mrb_hash_get(mrb, replacement, full_str);
       if (!mrb_str_equal(mrb, self, source)) {
@@ -1259,6 +1318,7 @@ mrb_regexp_init(mrb_state *mrb)
   mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(compile), mrb_regexp_compile, MRB_ARGS_ARG(1, 2));
   mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(new), mrb_regexp_compile, MRB_ARGS_ARG(1, 2));
 
+  mrb_define_private_method_id(mrb, class_Regexp, MRB_SYM(initialize_copy), mrb_regexp_init_copy, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM(match), mrb_regexp_match, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM_Q(match), mrb_regexp_match_p, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, class_Regexp, mrb_intern_lit(mrb, "==="), mrb_regexp_case_eq, MRB_ARGS_REQ(1));
@@ -1277,6 +1337,7 @@ mrb_regexp_init(mrb_state *mrb)
   class_MatchData = mrb_define_class_id(mrb, MRB_SYM(MatchData), mrb->object_class);
   MRB_SET_INSTANCE_TT(class_MatchData, MRB_TT_DATA);
 
+  mrb_define_private_method_id(mrb, class_MatchData, MRB_SYM(initialize_copy), mrb_match_data_init_copy, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MatchData, MRB_OPSYM(aref), mrb_match_data_aref, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(to_a), mrb_match_data_to_a, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(length), mrb_match_data_length, MRB_ARGS_NONE());

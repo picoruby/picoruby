@@ -21,7 +21,8 @@ For one gem the build does these steps:
 1. The workspace prepares the input for Spinel: an entry file, the
    gem's mrblib files with their `RUBY_ENGINE == "..."` branches folded
    for mruby (Spinel answers "spinel" and would keep the mruby/c side;
-   lines and columns do not move), and Ruby stubs for the C-implemented
+   lines and columns do not move; a ternary keeps its live value
+   alone), and Ruby stubs for the C-implemented
    methods of the dependencies, generated from their RBS. A class or a
    method that a bare CRuby (`ruby --disable=gems`) defines gets no
    stub: Spinel has it as a builtin. A library the generator itself
@@ -29,7 +30,9 @@ For one gem the build does these steps:
 2. Spinel writes the types. The generator keys on the node spans, kinds,
    signatures and `nullable` fields of the emit-types contract. An
    older Spinel builds and runs, but every def then stays in the irep,
-   and the build says so.
+   and the build says so. A Spinel that stops at an error (a syntax
+   error in the folded copy) writes no types: every def stays in the
+   irep, and the build names the error.
 3. The generator classifies every def and writes one C file,
    `build/<target>/mrbgems/<gem>/aot/aot_<gem>.c`, and a copy of each
    mrblib file with the compiled defs blanked out (the line numbers do
@@ -38,10 +41,15 @@ For one gem the build does these steps:
 4. mrbc compiles the stripped Ruby. The gem's `gem_init.c` loads that
    irep and then calls `mrb_aot_<gem>_register`, so the classes the
    Ruby opens exist when the cfuncs are added.
+   A gem can add Ruby files from outside `mrblib/` to `spec.rbfiles`
+   (`mrblib_io/` of picoruby-socket). The generator does not read them.
+   mrbc takes them as they are, in their place in the order.
 
 The generated C depends on the mrblib files, the gem's RBS, the
 generator sources, the gem's `mrbgem.rake` (the flags live there) and
-the Spinel binary. A change to any of them regenerates.
+the Spinel binary. A change to any of them regenerates. A change to
+another gem does not, even when the gem calls it. To regenerate the C,
+remove `build/<target>/mrbgems/<gem>/aot/` and build again.
 
 ## 2. Build integration
 
@@ -52,6 +60,7 @@ author knows the gem's hot path and keeps the tests the twin runs:
 spec.aot = true                 # the typed methods
 spec.aot_include_widened = true # the widened ones as well
 spec.aot_exclude = %w[PSG::Driver#debug_dump]   # these stay in the irep
+spec.aot_procs_do_not_wait = %w[Keyboard#handle_mt_key]   # its Procs never wait
 ```
 
 A target turns the machinery on. Without `conf.aot` a declaration
@@ -71,16 +80,19 @@ there, which fetches the vendored parsers (prism, rbs) from
 rubygems.org once, then `make`. A later build rebuilds Spinel only when
 the submodule's checkout moved. A build without `conf.aot` never
 touches the submodule. `SPINEL=/path/to/spinel` in the environment
-overrides the submodule; `path:` overrides both.
+overrides the submodule; `path:` overrides both. Spinel reads the RBS
+through `spinel_rbs_extract`, which `make` puts beside the binary;
+without it Spinel types from the gem's own calls only, so the generator
+stops when Spinel reports it missing. A copy of Spinel takes its whole
+`bin/`.
 
 The R2P2 configs build with AOT when `PICORB_AOT=1` is set. FemtoRuby
 (mruby/c) ignores `aot`. A gem without an mrblib keeps the plain path.
 
-The gems that declare `spec.aot`: picoruby-json, picoruby-editor,
-picoruby-midibase-mml, picoruby-keyboard, picoruby-uri, picoruby-marshal,
-picoruby-shell and picoruby-funicular (marshal, shell and funicular with
-`aot_include_widened`). picoruby-aot-probe declares it for the twin only.
-Shell is not in the wasm build; funicular is only there.
+The `mrbgem.rake` of each gem is the only record of what it declares.
+To list the gems, run
+`grep -E 'spec\.aot(_include_widened)? = true' mrbgems/*/mrbgem.rake`.
+Only the twin (section 5) compiles a gem that does not declare `spec.aot`.
 
 ## 3. Which defs compile
 
@@ -101,8 +113,12 @@ A `def` becomes a cfunc when all of these hold:
   `terminate`, `name` return at once), and on wasm the
   `_*_and_suspend` primitives behind `JS::Promise#await` and `JS.fetch`),
   directly or through another method of the gem or of another gem of
-  the build (`aot-gen --deps`, the build's gem set written to
-  `aot/deps.txt`; a gem the target does not carry cannot be called). A
+  the build (`aot-gen --deps-file`, the build's gem set written to
+  `aot/deps.json` with the name, the directory, the require name and
+  the resolved dependencies of each gem, so that a gem outside
+  `mrbgems/` is found too and a dependency in a branch the build does
+  not take is left out;
+  a gem the target does not carry cannot be called). A
   cfunc cannot yield to other tasks. Spinel types nothing inside
   a dependency, so there the search follows only what it can resolve: a
   bare call to the same scope, a receiver the RBS or a guard settles
@@ -136,6 +152,35 @@ A `def` becomes a cfunc when all of these hold:
   `unless`, a `when K` of `case x`, and the right side of `x.is_a?(K)
   && ...`, unless the name is written again between the guard and the
   call. The innermost guard names the class.
+- The method does not run a Proc it did not write. A Proc that a cfunc
+  calls runs under the C frame, and a wait in it cannot give the CPU
+  to other tasks. The search above sees the build's gems only, so it
+  cannot tell whether such a Proc waits.
+  - The Proc the caller gives: `yield`, a call on the `&blk` or on a
+    parameter (`block.call(m)`), or the `&blk` passed on. The callers
+    do not follow: a block that a caller writes is searched as part of
+    the caller's body.
+  - Another value's `call` (`@callback.call`), a Proc stored by code
+    the search does not see. Every method that reaches it stays in the
+    irep too, through a bare call or a receiver the source settles. A
+    call on an untyped receiver does not follow, as a search by name
+    would take in most of a gem (`gsub`, `+`).
+
+  - A method that the application defines (a lifecycle hook:
+    `child.component_mounted if child.respond_to?(:component_mounted)`).
+    The build has no code for it, as for a stored Proc, and every method
+    that reaches the call stays in the irep in the same way. Three
+    things name such a call: the def asks the same receiver
+    `respond_to?(:name)`, the RBS of the build declares a `def name`,
+    and no def of the build has this name. A duck test of a core method
+    (`list.include?` behind `list.respond_to?(:include?)`) has no
+    declaration in the RBS of the build, and a method of a dependency
+    has a def, so both compile.
+
+  `spec.aot_procs_do_not_wait` names the methods whose Procs the gem
+  knows never to wait (the block given to `Keyboard#start` sends a
+  report). Those compile as before. The same list covers a method that
+  calls a method of the application.
 - The method is not a hook the VM calls while the irep loads:
   `inherited`, `included`, `extended`, `prepended`, `method_added`,
   `singleton_method_added`. The gem's own `include` runs the hook
@@ -198,6 +243,19 @@ the values the calls pass. A parameter that takes more than one kind of
 value (`Marshal.dump(obj)`) is widened whatever the RBS says, and a call
 of one kind narrows it to that kind. `aot_include_widened` is the way
 to compile such defs.
+
+Spinel analyzes some bodies more than once and writes each analysis at
+the same positions. Two examples:
+
+- a module's method, for the module and for each class that includes it
+- an inherited singleton method that calls `new`, for each subclass
+
+One cfunc serves all of them, so the generator joins the records of a
+node and does not read their `owner`. The joined type is the one type when all records agree, else
+poly. The node can be nil when any record allows nil.
+`JSON::Common#expect` reads `@index` as `Integer?`: the module's own
+analysis allows nil, and the analyses for `JSON::Parser` and
+`JSON::Digger` do not.
 
 ### 3.1 Supported syntax
 
@@ -350,6 +408,15 @@ calls are in `include/picoruby_aot.h` and `src/picoruby_aot.c`.
   waits for the scheduler under a compiled method cannot be switched
   away from, as a callee behind `mrb_funcall` cannot. The gem's author
   judges.
+- The same holds for a fiber. A block under a compiled method that
+  calls `Fiber.yield` raises FiberError "can't cross C function
+  boundary". External iteration does that for each value, so `next` and
+  `peek` on an Enumerator of a compiled method (`enum_for(:each)`, or a
+  generator block that calls one) raise where the irep answers.
+  `Task.pass` in a fiber that such a block resumed raises RuntimeError
+  "can't pass across C function boundary". Internal iteration (`to_a`,
+  `map`, `Enumerator::Lazy`) does not switch fibers and is not affected,
+  and such a block can call `next` on another Enumerator.
 - A block literal at a call site (`File.open(path) { |f| f.read }`)
   becomes a cfunc of its own. The call site makes a Proc of it with
   `mrb_proc_new_cfunc_with_env`. The env holds self, each outer local
@@ -434,6 +501,21 @@ calls are in `include/picoruby_aot.h` and `src/picoruby_aot.c`.
   the outermost cfunc returns to the VM. An immediate needs nothing.
   `mrb_protect_error` restores the arena after the function it ran and
   protects only its result: hence the cells of a begin (4.3).
+- A `while` or `until` restores the arena at the head of each turn, as
+  the VM's frame does at every instruction, so what a turn made and
+  dropped is garbage from the next turn on instead of staying until the
+  method returns (a loop of thousands of turns, each making a few
+  Strings, ran out of memory). Right after the restore the turn
+  protects again the boxed locals and parameters that the loop writes:
+  a value set before the loop sits below the saved index and the
+  restore keeps it, but a write in the loop goes to the local's or the
+  parameter's own C variable, above the index. A cell holds its slot
+  from the method's entry, and no temporary lives across a statement.
+  `aot_protect` is always inlined (`-Os` left it a call), so a local
+  that holds an immediate costs one test per turn.
+  An inline iteration restores the arena at the end of each turn the
+  same way; its body's writes to the method's locals go to cells, so it
+  has nothing to protect.
 - A direct call runs on the C stack, with no mruby frame: a backtrace
   does not list it, and deep recursion through compiled methods is
   bounded by the C stack. Each impl calls `mrb_c_stack_check` on entry.
@@ -511,9 +593,16 @@ GC, the method lookups before the direct calls and the DOM calls.
 ## 6. Tools and layout
 
 - `tools/aot-gen --gem GEM --out-c FILE --out-rb DIR [--manifest FILE]
-  [--exclude A#b,C.d] [--include-widened] [--types JSON]`: the generator
-  the build calls. It runs Spinel itself unless `--types` is given
-  (`SPINEL=/path/to/spinel`, or `spinel` on PATH).
+  [--exclude A#b,C.d] [--include-widened] [--procs-do-not-wait A#b,C.d]
+  [--deps-file JSON] [--types JSON]`: the generator the build calls. It runs Spinel itself
+  unless `--types` is given (`SPINEL=/path/to/spinel`, or `spinel` on
+  PATH). The build passes
+  `--deps-file build/<target>/mrbgems/GEM/aot/deps.json`: its gems with
+  their directories, require names and the dependencies it resolved. A
+  run by hand without it knows the gems under `mrbgems/` only and takes
+  every `add_dependency 'name'` of a `mrbgem.rake` (not the form with
+  parentheses), whatever branch it is in; pass the build's file to get
+  what the build gets.
 - `tools/aot-analyze [--all | GEM...]`: run Spinel over gems and report
   how many defs are fully typed.
 - `tools/picoruby_aot/`: the gem graph (`gems.rb`), the RBS-to-Ruby

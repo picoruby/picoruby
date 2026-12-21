@@ -27,6 +27,10 @@ module Picotest
 
     attr_reader :result
 
+    # The name of the running test, set by the script Picotest::Runner
+    # generates. Not test_*: list_tests would take it for a test.
+    attr_accessor :current_test
+
     def list_tests
       result = [] #: Array[Symbol]
       self.methods.each do |m|
@@ -86,6 +90,16 @@ module Picotest
     end
 
     def teardown
+    end
+
+    # What the generated script calls after each test, passed or not
+    def finish_test
+      begin
+        teardown
+      rescue => e
+        report_exception({method: @current_test, raise_message: "teardown #{e.class}: #{e.message}"})
+      end
+      clear_doubles
     end
 
     def self.ruby_command
@@ -223,7 +237,9 @@ module Picotest
     # private
 
     def report(result, error_message, expected, actual)
-      method = (caller(2, 1) or raise)[0]
+      # caller is for a test run without the runner. On PicoRuby it has no
+      # frames of the built-in picotest, so it cannot name the test there.
+      method = @current_test || (caller(2, 1) or raise)[0]
       if result
         print "#{Picotest::GREEN}.#{Picotest::RESET}"
         @result["success_count"] += 1

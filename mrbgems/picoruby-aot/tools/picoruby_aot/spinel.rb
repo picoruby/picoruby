@@ -39,16 +39,21 @@ module PicorubyAot
       FileUtils.rm_rf(@root)
       FileUtils.mkdir_p(feature_root(:stubs))
       FileUtils.mkdir_p(feature_root(:source))
+      ensure_features
       @graph.each do |g|
         next if g.rbfiles.empty?
-        [:stubs, :source].each do |mode|
-          path = File.join(feature_root(mode), g.require_name + ".rb")
-          FileUtils.mkdir_p(File.dirname(path))
-          body = mode == :source ? g.rbfiles.map { |f| "require_relative #{rel(copy_of(g, f), path).inspect}\n" }.join : "# #{g.name}: provided by RBS stubs\n"
-          File.write(path, body)
-        end
+        path = File.join(feature_root(:source), g.require_name + ".rb")
+        FileUtils.mkdir_p(File.dirname(path))
+        File.write(path, g.rbfiles.map { |f| "require_relative #{rel(copy_of(g, f), path).inspect}\n" }.join)
       end
       self
+    end
+
+    def ensure_features
+      @graph.each do |g|
+        next if g.rbfiles.empty?
+        write_if_changed(File.join(feature_root(:stubs), g.require_name + ".rb"), "# provided by RBS stubs\n")
+      end
     end
 
     # The engine the generated C runs on, which the workspace folds the
@@ -57,13 +62,10 @@ module PicorubyAot
 
     # The copy of mrblib file `f` of gem `g` that Spinel reads: the source
     # with its RUBY_ENGINE branches folded, under src/<gem>/, refreshed when
-    # the source is newer. Positions in the copy are positions in the source.
+    # the folded text changes. Positions in the copy are positions in the source.
     def copy_of(g, f)
       copy = File.join(@root, "src", g.name, f.sub(g.dir + "/", ""))
-      unless File.exist?(copy) && File.mtime(copy) >= File.mtime(f)
-        FileUtils.mkdir_p(File.dirname(copy))
-        File.write(copy, EngineFold.fold(File.read(f), engine: ENGINE))
-      end
+      write_if_changed(copy, EngineFold.fold(File.read(f), engine: ENGINE))
       copy
     end
 
@@ -120,9 +122,17 @@ module PicorubyAot
 
     private
 
-    # A require_relative target as a path relative to the requiring file.
-    # Spinel 2026.09.12 joins even an absolute target onto the requiring
-    # file's directory, so an absolute path is not portable across releases.
+    def write_if_changed(path, content)
+      return if File.exist?(path) && File.read(path) == content
+      FileUtils.mkdir_p(File.dirname(path))
+      tmp = "#{path}.#{Process.pid}.tmp"
+      File.write(tmp, content)
+      File.rename(tmp, path)
+    end
+
+    # A require_relative target as a path relative to the requiring file,
+    # so the workspace still works when its directory moves. (Spinel
+    # 2026.09.12 also joined an absolute target onto that directory.)
     def rel(target, from_file)
       Pathname.new(target).relative_path_from(Pathname.new(File.dirname(from_file))).to_s
     end
@@ -145,6 +155,15 @@ module PicorubyAot
              "--rbs", entry.sig_dir, "--emit-types", "-o", out_json, "--force"]
       log = IO.popen(cmd, err: [:child, :out], &:read)
       status = $?.exitstatus
+      # Spinel reads the RBS through spinel_rbs_extract, a helper make puts
+      # beside the binary. Without it Spinel warns and goes on with no RBS:
+      # the types then come from the gem's own calls only, and the C would
+      # take a value a caller may pass by the RBS (a Float where the gem
+      # passes an Integer) for a wrong one. Stop instead.
+      if log.include?("spinel_rbs_extract was not found")
+        abort "picoruby-aot: #{@binary} cannot read the RBS: spinel_rbs_extract " \
+              "is not beside it. Build Spinel with make, or copy its whole bin/."
+      end
       json = File.exist?(out_json) ? JSON.parse(File.read(out_json)) : nil
       # Spinel read the folded copies; every record names the source instead,
       # in the file too, so what is kept under out/ reads as the generator did.

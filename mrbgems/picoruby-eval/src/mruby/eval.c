@@ -71,6 +71,10 @@ create_proc_from_string(mrb_state *mrb, const char *s, mrb_int len, mrb_value bi
     mrc_ccontext_free(cc);
     mrb_raise(mrb, E_SCRIPT_ERROR, "codegen error");
   }
+  /* The compiler created the irep with refcnt 1 and mrb_proc_new() took its
+     own reference. Release the compiler's, so the irep is freed with the
+     proc. */
+  mrb_irep_decref(mrb, (mrb_irep *)irep);
   if (c->ci > c->cibase) {
     ci = &c->ci[-1];
   }
@@ -97,7 +101,6 @@ create_proc_from_string(mrb_state *mrb, const char *s, mrb_int len, mrb_value bi
   mrb_vm_ci_target_class_set(mrb->c->ci, target_class);
   /* mrb_codedump_all(mrb, proc); */
 
-//  mrc_irep_free(cc, irep);
   mrc_ccontext_free(cc);
 
   return proc;

@@ -33,7 +33,35 @@ MRuby::Gem::Specification.new('picoruby-shell') do |spec|
     if build.femtoruby?
       spec.add_dependency 'picoruby-dir'
     elsif build.picoruby?
-      spec.add_dependency 'mruby-dir', gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-dir"
+      mruby_gems = "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems"
+      spec.add_dependency 'mruby-dir', gemdir: "#{mruby_gems}/mruby-dir"
+      # Kernel#system runs a command of the host, as CRuby's does, rather
+      # than a job of this shell: mrblib/kernel.rb is left out. mruby-process
+      # and the gems it needs are named here with their gemdir, since a bare
+      # name would be fetched from the mgem list.
+      spec.rbfiles -= ["#{dir}/mrblib/kernel.rb"]
+      # and with the terminal handed to the command while it runs
+      spec.rbfiles << "#{dir}/mrblib_host/system.rb"
+      # File::Stat for ls, which mruby-io does not define. A build with
+      # mruby's mruby-io-stat has the real one: the stand-in is left out
+      # there, since it would define the class before that gem initializes
+      # and its methods (size on a path File.stat never sets) would come
+      # before the gem's. The block runs once the build config is read, so
+      # a gem the config adds after this one is in build.gems.
+      unless build.gems.any? { |g| g.name == "mruby-io-stat" }
+        spec.rbfiles << "#{dir}/mrblib_host/file_stat.rb"
+      end
+      spec.add_dependency 'mruby-process-spawn', gemdir: "#{mruby_gems}/mruby-process-spawn"
+      spec.add_dependency 'mruby-process', gemdir: "#{mruby_gems}/mruby-process"
+      spec.add_dependency 'mruby-signal', gemdir: "#{mruby_gems}/mruby-signal"
+      spec.add_dependency 'mruby-struct', gemdir: "#{mruby_gems}/mruby-struct"
+      # The other tasks run while the command does: mruby-task-thread makes
+      # Process.waitpid wait as a thread does, where mruby-process was
+      # initialized before it, so it is named after mruby-process. It
+      # brings Thread, Mutex and Queue too, and its Kernel#sleep and
+      # IO.select.
+      spec.add_dependency 'mruby-task-thread', gemdir: "#{mruby_gems}/mruby-task-thread"
+      spec.add_dependency 'mruby-fiber', gemdir: "#{mruby_gems}/mruby-fiber"
     end
   end
 

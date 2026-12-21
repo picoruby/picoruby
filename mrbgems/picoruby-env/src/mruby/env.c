@@ -53,13 +53,22 @@ mrb_env_s_new(mrb_state *mrb, mrb_value klass)
   return self;
 }
 
+/* ENV[key] = value; nil for value removes the variable, as in CRuby */
 static mrb_value
 mrb_env_aset(mrb_state *mrb, mrb_value self)
 {
   mrb_value key;
   mrb_value value;
-  mrb_get_args(mrb, "SS", &key, &value);
+  mrb_get_args(mrb, "So", &key, &value);
   ENV *env = (ENV *)mrb_data_get_ptr(mrb, self, &mrb_env_type);
+  if (mrb_nil_p(value)) {
+    mrb_hash_delete_key(mrb, env->hash, key);
+    ENV_unsetenv(RSTRING_PTR(key));
+    return mrb_nil_value();
+  }
+  if (!mrb_string_p(value)) {
+    mrb_raisef(mrb, E_TYPE_ERROR, "no implicit conversion of %C into String", mrb_obj_class(mrb, value));
+  }
   mrb_hash_set(mrb, env->hash, key, value);
   ENV_setenv(RSTRING_PTR(key), RSTRING_PTR(value), 1);
   if (strcmp((const char *)RSTRING_PTR(key), "TZ") == 0) {

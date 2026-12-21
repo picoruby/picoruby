@@ -59,7 +59,7 @@ module MRuby
       # generated its templates in place still holds them (ignored by git),
       # and those are from the Prism of that time.
       cc.include_paths << "#{build_root}/prism/include"
-      cc.include_paths << "#{MRUBY_ROOT}/mrbgems/mruby-compiler/lib/prism/include"
+      cc.include_paths << "#{MRUBY_ROOT}/mrbgems/mruby-compiler/vendor/prism/include"
       # Workaround: To avoid error in compiling gem_init.c
       cc.include_paths << "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/include"
       # Pass PICORUBY_VERSION to mruby-compiler
@@ -93,7 +93,7 @@ module MRuby
 
     # Spinel-typed AOT of mrblib methods into mruby cfuncs (mrbgems/picoruby-aot).
     # This is the per-target switch; a gem still has to opt in with
-    # `conf.gem(core: 'x') { |g| g.aot = true }`. Without this call nothing
+    # `spec.aot = true` in its mrbgem.rake. Without this call nothing
     # about the build changes.
     #
     #   conf.aot                              # the Spinel submodule, built in place

@@ -79,4 +79,7 @@ module AOTProbe
     attr_accessor last_us: Integer
     def observe: (Integer now_us) -> Integer
   end
+
+  def self.churn: (Integer n) -> String
+  def self.churn_param: (String s, Integer n) -> String
 end
