@@ -220,10 +220,25 @@ abort_transfer(NRF_TWIM_Type *twim)
   /* Generating a STOP takes a bit period or two. Bounded so a bus held
      low by a stuck slave cannot trap us here as well. */
   uint32_t budget = spin_budget(STOP_TIMEOUT_US);
+  bool stopped = false;
   while (budget-- > 0) {
     if (nrf_twim_event_check(twim, NRF_TWIM_EVENT_STOPPED)) {
+      stopped = true;
       break;
     }
+  }
+  if (!stopped) {
+    /*
+     * No STOP could be generated -- a slave holding SCL low prevents it --
+     * so the transfer is still in progress, and EasyDMA still points at
+     * the caller's buffer. That buffer is often on the stack of a frame
+     * about to return; if the slave lets go later, the DMA would write
+     * into whatever lives there by then. Power-cycling the peripheral is
+     * the one way to end the transfer here, the same reinitialisation
+     * that the short-transfer paths below already do.
+     */
+    nrf_twim_disable(twim);
+    nrf_twim_enable(twim);
   }
   nrf_twim_event_clear(twim, NRF_TWIM_EVENT_STOPPED);
   /* A NACK on the last byte sets SUSPENDED as well as ERROR; leaving it
@@ -251,6 +266,25 @@ wait_for(NRF_TWIM_Type *twim, nrf_twim_event_t done_event, uint32_t timeout_us)
     }
     if (nrf_twim_event_check(twim, done_event)) {
       nrf_twim_event_clear(twim, done_event);
+      /*
+       * ERROR may have been raised after it was checked above but before
+       * done_event was, and a NACK on the last byte raises both. Neither
+       * shows in the byte count, which includes the byte that got the
+       * NACK, so look again; nrfx reads ERRORSRC after its loop for the
+       * same reason.
+       */
+      if (nrf_twim_event_check(twim, NRF_TWIM_EVENT_ERROR)) {
+        nrf_twim_event_clear(twim, NRF_TWIM_EVENT_ERROR);
+        if (done_event == NRF_TWIM_EVENT_STOPPED) {
+          /* The bus is already released; only the leftovers go. */
+          nrf_twim_event_clear(twim, NRF_TWIM_EVENT_SUSPENDED);
+          (void)nrf_twim_errorsrc_get_and_clear(twim);
+        } else {
+          /* Suspended for a repeated start: release the bus. */
+          abort_transfer(twim);
+        }
+        return I2C_ERROR_UNDETERMINED;
+      }
       return 0;
     }
   }
