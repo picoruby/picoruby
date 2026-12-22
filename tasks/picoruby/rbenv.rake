@@ -84,6 +84,15 @@ namespace :rbenv do
       end
     end
 
+    # The tarball has no .git: the build reads the commit from this file
+    # (MRuby::Build#commit_info) for the version strings
+    git = lambda { |args| `git -C #{MRUBY_ROOT} #{args}`.strip }
+    File.write("#{dest}/REVISION", <<~REVISION)
+      hash=#{git.call("log -1 --format=%h")}
+      timestamp=#{git.call("log -1 --format=%ct")}
+      branch=#{git.call("branch --show-current")}
+    REVISION
+
     tarball = tarball_path.call
     puts "==> Creating #{File.basename(tarball)}..."
     sh "tar czf #{tarball} -C #{release_dir} #{prefix}"

@@ -256,9 +256,11 @@ The file goes to `share/ruby-build/picoruby-4.1.0`.
    r2p2-specific ones: pico-sdk, rp2040js). Thus the tarball has only
    tracked files.
 3. Removes the symlinks that point into an excluded submodule
-4. Creates a `.tar.gz` and computes SHA256
-5. Writes the commit of `HEAD` to a file next to the tarball
-6. Writes and prints the definition for ruby-build
+4. Writes a `REVISION` file with the hash, the time and the branch of the commit.
+   The tarball has no `.git`, so the build reads the file for the version strings.
+5. Creates a `.tar.gz` and computes SHA256
+6. Writes the commit of `HEAD` to a file next to the tarball
+7. Writes and prints the definition for ruby-build
 
 Each run gives a tarball with a different SHA256.
 Thus `rake rbenv:release` uploads the file of this task, and it does not make a new one.
