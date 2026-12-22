@@ -61,6 +61,36 @@ namespace :wasm do
     end
   end
 
+  # Each binary has the version and the commit it was built from in its
+  # description. A binary of an earlier build stops the publish.
+  check_release_artifacts = lambda do |version|
+    revision = `git log -1 --format=%h`.strip
+    picoruby_marks = ["picoruby #{version} (", "revision #{revision})"]
+    artifacts = {
+      "#{picoruby_npm_dir}/dist/picoruby.wasm" => picoruby_marks,
+      "#{picoruby_npm_dir}/debug/picoruby.wasm" => picoruby_marks,
+      "#{mrbc_npm_dir}/dist/mrbc.wasm" => [" #{revision})"]
+    }
+    errors = []
+    artifacts.each do |path, marks|
+      unless File.file?(path)
+        errors << "#{path} is missing"
+        next
+      end
+      binary = File.binread(path)
+      marks.each do |mark|
+        errors << "#{path} does not have #{mark.inspect}" unless binary.include?(mark)
+      end
+    end
+    irb_gems = "#{picoruby_npm_dir}/debug/irb-gems.json"
+    errors << "#{irb_gems} is missing" unless File.file?(irb_gems)
+    unless errors.empty?
+      abort "The WASM artifacts are not of #{version} (#{revision}):\n  " \
+            "#{errors.join("\n  ")}\nRun `rake wasm:build_release_binaries` first."
+    end
+    puts "The WASM artifacts are of #{version} (#{revision})."
+  end
+
   # PICORB_DEBUG changes the compile flags of the whole library, so
   # each mode gets a clean build in its own build directory.
   clean_build_picoruby = lambda do |debug|
@@ -167,8 +197,15 @@ namespace :wasm do
       abort "Not logged in to npm. Run `rake wasm:npm:login` first."
     end
 
-    desc "Build and publish versioned production and debug npm packages"
-    task :publish => [:whoami, "wasm:build_release_binaries"] do
+    desc "Check that the WASM artifacts are of this version and commit"
+    task :check do
+      check_release_artifacts.call(picoruby_version.call)
+    end
+
+    # No build here: the packages get the binaries that
+    # wasm:build_release_binaries made and that were checked after it.
+    desc "Publish versioned production and debug npm packages (build with wasm:build_release_binaries first)"
+    task :publish => [:whoami, :check] do
       version = picoruby_version.call
       debug_version = "#{version}-debug"
       publish_mrbc_npm.call(version)

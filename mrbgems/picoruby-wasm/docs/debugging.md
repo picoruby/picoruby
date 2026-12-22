@@ -51,6 +51,7 @@ Switch back to `@latest` before deploying to production.
 To publish new production and debug builds from source:
 
 ```bash
+rake wasm:build_release_binaries
 rake wasm:npm:publish
 ```
 
