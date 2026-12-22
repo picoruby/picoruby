@@ -86,8 +86,11 @@ When a gem is missing, `picoirb` shows the missing gems and stops with the exit 
 When `build/host/bin/picoirb` exists, `ruby-build` makes `irb` a link to it.
 Thus the `irb` of an rbenv version of PicoRuby starts `picoirb`.
 
-`ruby-build` does not install the gems.
-Install them into the version with `GEM_DIR`:
+`ruby-build` then also installs the gems.
+It runs `rake picoirb:gems` with `GEM_DIR` set to `lib/picoruby/gems` of the version.
+A `ruby-build` that does not have this step makes the link only.
+
+To install the gems again, run the task in the repository:
 
 ```sh
 rake picoirb:gems GEM_DIR=$(rbenv prefix <version>)/lib/picoruby/gems
