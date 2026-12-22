@@ -21,6 +21,12 @@ class GpioTest < Picotest::Test
     end
   end
 
+  def test_initialize_with_pin_out_of_range
+    assert_raise(ArgumentError) do
+      GPIO.new(256, GPIO::OUT)
+    end
+  end
+
   def test_setmode
     gpio = GPIO.new(5, GPIO::IN)
     assert_equal(GPIO::IN, gpio.instance_variable_get(:@dir))

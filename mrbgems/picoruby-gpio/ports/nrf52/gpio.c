@@ -11,10 +11,12 @@ GPIO_pin_num_from_char(const uint8_t *str)
   return -1;
 }
 
-void
+int
 GPIO_init(uint8_t pin)
 {
+  if (NUMBER_OF_PINS <= pin) return -1;
   nrf_gpio_cfg_default(pin);
+  return 0;
 }
 
 void

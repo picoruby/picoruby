@@ -30,7 +30,12 @@ static void
 c__init(mrbc_vm *vm, mrbc_value *v, int argc)
 {
   int pin_number = pin_num(vm, v[1]);
-  if (-1 < pin_number) GPIO_init(pin_number);
+  /* GPIO_init() takes a uint8_t: a larger number must not reach it */
+  if (-1 < pin_number &&
+      (UINT8_MAX < pin_number || GPIO_init((uint8_t)pin_number) < 0)) {
+    mrbc_raisef(vm, MRBC_CLASS(ArgumentError), "No such GPIO pin: %d", pin_number);
+    return;
+  }
   SET_INT_RETURN(0);
 }
 

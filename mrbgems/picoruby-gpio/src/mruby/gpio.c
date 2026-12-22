@@ -47,7 +47,11 @@ pin_num(mrb_state *mrb, int *opt_value)
 static mrb_value
 mrb__init(mrb_state *mrb, mrb_value self)
 {
-  GPIO_init(pin_num(mrb, NULL));
+  int pin_number = pin_num(mrb, NULL);
+  /* GPIO_init() takes a uint8_t: a larger number must not reach it */
+  if (UINT8_MAX < pin_number || GPIO_init((uint8_t)pin_number) < 0) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "No such GPIO pin: %d", pin_number);
+  }
   return mrb_int_value(mrb, 0);
 }
 
