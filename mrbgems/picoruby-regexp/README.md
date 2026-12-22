@@ -199,6 +199,22 @@ the reason and the byte offset in the pattern.
     substitutes, but `regexp` raises `RegexpError` ("pattern too large").
     `names`, `named_captures` and `[]` with a name do not need the Regexp.
 
+## Allocation
+
+On mruby, the binding allocates as CRuby does, or less:
+
+- A match that publishes `$~` (`=~`, `===`, `index`, `[]`, `start_with?`,
+  `sub` with a String...) refills the scope's `MatchData` in place until
+  Ruby code has seen it: a read of `$~` (also `$1`, `$&` and friends), an
+  assignment to it, `Regexp.last_match`, `match`, or a `dup`. A seen
+  `MatchData` is left intact and the next match makes a new one. The
+  subject copy a `MatchData` keeps is the subject itself when it is frozen,
+  or the earlier copy when the text is the same, so a loop matching one
+  String allocates nothing; `match?` makes no `MatchData`.
+- Rest arguments are read from the VM stack (`mrb_get_args("*!")`):
+  `start_with?`, `sub`, `gsub`, and `index`, `rindex`, `[]`, `slice`,
+  `slice!` with a String or Integer argument allocate nothing of their own.
+
 ## Example
 
 ```ruby
