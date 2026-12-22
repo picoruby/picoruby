@@ -5,11 +5,15 @@
 
 #define IVPINNUM()    mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(pin)))
 
+/*
+ * The HAL takes the pin as a uint8_t, so check the range here, before a
+ * larger or a negative number is narrowed.
+ */
 static int
 pin_num(mrb_state *mrb, int *opt_value)
 {
   mrb_value pin;
-  int pin_number;
+  mrb_int pin_number;
   if (opt_value) {
     /* "i" stores an mrb_int, which is 64-bit with MRB_INT64: never hand it
      * an int* directly (that overruns the caller's stack variable). */
@@ -35,10 +39,13 @@ pin_num(mrb_state *mrb, int *opt_value)
     default:
       pin_number = -1;
   }
-  if (pin_number < 0) {
+  if (pin_number < 0 || UINT8_MAX < pin_number) {
+    if (mrb_integer_p(pin)) {
+      mrb_raisef(mrb, E_ARGUMENT_ERROR, "No such GPIO pin: %v", pin);
+    }
     mrb_raisef(mrb, E_ARGUMENT_ERROR, "Wrong GPIO pin name: %v", pin);
   }
-  return pin_number;
+  return (int)pin_number;
 }
 
 /*
@@ -48,8 +55,7 @@ static mrb_value
 mrb__init(mrb_state *mrb, mrb_value self)
 {
   int pin_number = pin_num(mrb, NULL);
-  /* GPIO_init() takes a uint8_t: a larger number must not reach it */
-  if (UINT8_MAX < pin_number || GPIO_init((uint8_t)pin_number) < 0) {
+  if (GPIO_init((uint8_t)pin_number) < 0) {
     mrb_raisef(mrb, E_ARGUMENT_ERROR, "No such GPIO pin: %d", pin_number);
   }
   return mrb_int_value(mrb, 0);
@@ -116,9 +122,7 @@ mrb_s_pull_down_at(mrb_state *mrb, mrb_value klass)
 static mrb_value
 mrb_s_high_at_p(mrb_state *mrb, mrb_value klass)
 {
-  mrb_int pin_number;
-  mrb_get_args(mrb, "i", &pin_number);
-  if (GPIO_read(pin_number) == 0) {
+  if (GPIO_read(pin_num(mrb, NULL)) == 0) {
     return mrb_false_value();
   } else {
     return mrb_true_value();
@@ -131,9 +135,7 @@ mrb_s_high_at_p(mrb_state *mrb, mrb_value klass)
 static mrb_value
 mrb_s_low_at_p(mrb_state *mrb, mrb_value klass)
 {
-  mrb_int pin_number;
-  mrb_get_args(mrb, "i", &pin_number);
-  if (GPIO_read(pin_number) == 0) {
+  if (GPIO_read(pin_num(mrb, NULL)) == 0) {
     return mrb_true_value();
   } else {
     return mrb_false_value();
