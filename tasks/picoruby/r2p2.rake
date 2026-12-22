@@ -60,9 +60,57 @@ namespace :r2p2 do
   desc "Initialize git submodules for R2P2"
   task :setup do
     FileUtils.cd MRUBY_ROOT do
-      sh "git submodule update --init --recursive mrbgems/picoruby-r2p2/lib/pico-sdk"
-      sh "git submodule update --init mrbgems/picoruby-r2p2/lib/rp2040js"
+      pico_sdk = "mrbgems/picoruby-r2p2/lib/pico-sdk"
+      sh "git submodule update --init --recursive --depth 1 #{pico_sdk}"
+      # A shallow update fetches the commit by its hash, and no tag comes
+      # with it. r2p2:check_pico_sdk needs the tag. A fetch with --depth
+      # cuts the history of a full clone, so do it only without the tag.
+      tag = `git -C #{pico_sdk} describe --tags --exact-match 2>/dev/null`.chomp
+      unless tag == PICO_SDK_TAG
+        sh "git -C #{pico_sdk} fetch --depth 1 origin tag #{PICO_SDK_TAG}"
+      end
+      sh "git submodule update --init --depth 1 mrbgems/picoruby-r2p2/lib/rp2040js"
     end
+  end
+
+  # The firmware of a release: the prod build of each pair, as .uf2.gz and
+  # .uf2.zip. A build directory keeps the files of earlier builds, so the
+  # files are found by the version and the commit in their names.
+  release_targets = [%w[femtoruby pico], %w[picoruby pico2_w]]
+  release_files = lambda do
+    version = File.read("#{MRUBY_ROOT}/include/version.h").match(/#define PICORUBY_VERSION "(.+?)"/)[1]
+    revision = `git -C #{MRUBY_ROOT} rev-parse --short HEAD`.strip
+    files = []
+    errors = []
+    release_targets.each do |vm, board|
+      dir = r2p2_build_dir(vm, board, "prod")
+      %w[gz zip].each do |ext|
+        pattern = "#{dir}/R2P2-#{vm.upcase}-#{version}-#{board.upcase}-*-#{revision}.uf2.#{ext}"
+        found = Dir.glob(pattern)
+        if found.size == 1
+          files << found[0]
+        elsif found.empty?
+          errors << "no file for #{pattern} (run `rake r2p2:#{vm}:#{board}:prod`)"
+        else
+          errors << "#{found.size} files for #{pattern}: delete the ones that are not of the release"
+        end
+      end
+    end
+    abort "The firmware of #{version} (#{revision}) is not ready:\n  #{errors.join("\n  ")}" unless errors.empty?
+    [version, files]
+  end
+
+  desc "List the firmware files of this version and commit that r2p2:release uploads"
+  task :release_files do
+    _version, files = release_files.call
+    puts files
+  end
+
+  desc "Upload the firmware of this version and commit to the GitHub Release"
+  task :release do
+    version, files = release_files.call
+    # The release must already exist
+    sh "gh", "release", "upload", version, *files, "--clobber", chdir: MRUBY_ROOT
   end
 
   task :check_pico_sdk => :check_pico_sdk_path do
