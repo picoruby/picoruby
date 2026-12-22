@@ -14,13 +14,17 @@
 
 // for the client
 #define ENABLE_LE_CENTRAL
-#define MAX_NR_GATT_CLIENTS 1
+// A GATT client per central link: the BLE class and another client of the
+// shared host (ports/rp2040/btstack_owner.h) can each have one
+#define MAX_NR_GATT_CLIENTS 2
 
 // BTstack configuration. buffers, sizes, ...
 #define HCI_OUTGOING_PRE_BUFFER_SIZE 4
 #define HCI_ACL_PAYLOAD_SIZE (255 + 4)
 #define HCI_ACL_CHUNK_SIZE_ALIGNMENT 4
-#define MAX_NR_HCI_CONNECTIONS 1
+// A link each for the BLE class and the other clients of the shared host
+// (ports/rp2040/btstack_owner.h), e.g. a peripheral and a central
+#define MAX_NR_HCI_CONNECTIONS 3
 #define MAX_NR_SM_LOOKUP_ENTRIES 3
 #define MAX_NR_WHITELIST_ENTRIES 16
 #define MAX_NR_LE_DEVICE_DB_ENTRIES 16
