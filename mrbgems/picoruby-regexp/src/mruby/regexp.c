@@ -20,8 +20,10 @@
  * the GC marks.
  *
  * MatchData: a data object holding the capture positions as byte
- * offsets, with the frozen subject as @string and the Regexp as
- * @regexp.
+ * offsets, with the subject as @string (itself when it is frozen, a
+ * frozen copy otherwise, as CRuby's rb_str_new_frozen) and the Regexp
+ * as @regexp. The rest-argument specs are the no-copy "*!": nothing here
+ * keeps argv past the call.
  */
 
 typedef struct {
@@ -343,8 +345,11 @@ match_data_new(mrb_state *mrb, mrb_value re_obj, mrb_value str, const int32_t *c
 
   struct RData *data = mrb_data_object_alloc(mrb, class_MatchData, md, &match_data_type);
   mrb_value obj = mrb_obj_value(data);
-  mrb_value frozen = mrb_str_dup(mrb, str);
-  mrb_obj_freeze(mrb, frozen);
+  mrb_value frozen = str;
+  if (!mrb_frozen_p(mrb_obj_ptr(str))) {
+    frozen = mrb_str_dup(mrb, str);
+    mrb_obj_freeze(mrb, frozen);
+  }
   mrb_iv_set(mrb, obj, MRB_IVSYM(string), frozen);
   mrb_iv_set(mrb, obj, MRB_IVSYM(regexp), re_obj);
   return obj;
@@ -1210,7 +1215,7 @@ sub_common(mrb_state *mrb, mrb_value self, mrb_bool global, mrb_bool bang)
   mrb_value pattern, blk;
   const mrb_value *argv;
   mrb_int argc;
-  mrb_get_args(mrb, "o*&", &pattern, &argv, &argc, &blk);
+  mrb_get_args(mrb, "o*!&", &pattern, &argv, &argc, &blk);
   if (bang) mrb_check_frozen_value(mrb, self);
   mrb_value result = mrb_undef_value();
   if (argc == 1 && mrb_string_p(pattern) && mrb_string_p(argv[0])) {
@@ -1275,7 +1280,7 @@ mrb_string_start_with(mrb_state *mrb, mrb_value self)
 {
   const mrb_value *argv;
   mrb_int argc;
-  mrb_get_args(mrb, "*", &argv, &argc);
+  mrb_get_args(mrb, "*!", &argv, &argc);
   for (mrb_int i = 0; i < argc; i++) {
     mrb_value pre = argv[i];
     if (regexp_p(mrb, pre)) {
@@ -1460,7 +1465,7 @@ fallback(mrb_state *mrb, mrb_value self, mrb_sym name)
   const mrb_value *argv;
   mrb_int argc;
   mrb_value blk;
-  mrb_get_args(mrb, "*&", &argv, &argc, &blk);
+  mrb_get_args(mrb, "*!&", &argv, &argc, &blk);
   return mrb_funcall_with_block(mrb, self, name, argc, argv, blk);
 }
 
@@ -1470,7 +1475,7 @@ regexp_first(mrb_state *mrb, mrb_value *re)
 {
   const mrb_value *argv;
   mrb_int argc;
-  mrb_get_args(mrb, "*", &argv, &argc);
+  mrb_get_args(mrb, "*!", &argv, &argc);
   if (argc < 1 || !regexp_p(mrb, argv[0])) return FALSE;
   *re = argv[0];
   return TRUE;
