@@ -48,6 +48,23 @@ class GpioTest < Picotest::Test
     end
   end
 
+  def test_instance_methods_with_pin_out_of_range
+    gpio = GPIO.new(5, GPIO::OUT)
+    gpio.instance_variable_set(:@pin, 300)
+    assert_raise(ArgumentError) do
+      gpio.read
+    end
+    assert_raise(ArgumentError) do
+      gpio.write(1)
+    end
+    assert_raise(ArgumentError) do
+      gpio.high?
+    end
+    assert_raise(ArgumentError) do
+      gpio.low?
+    end
+  end
+
   def test_setmode
     gpio = GPIO.new(5, GPIO::IN)
     assert_equal(GPIO::IN, gpio.instance_variable_get(:@dir))

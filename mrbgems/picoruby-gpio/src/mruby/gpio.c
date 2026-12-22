@@ -3,26 +3,17 @@
 #include <mruby/variable.h>
 #include <mruby/string.h>
 
-#define IVPINNUM()    mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(pin)))
+/* @pin holds what GPIO.new got: a number, or a name that the port resolves */
+#define IVPINNUM()    pin_num_from_value(mrb, mrb_iv_get(mrb, self, MRB_IVSYM(pin)))
 
 /*
  * The HAL takes the pin as a uint8_t, so check the range here, before a
  * larger or a negative number is narrowed.
  */
 static int
-pin_num(mrb_state *mrb, int *opt_value)
+pin_num_from_value(mrb_state *mrb, mrb_value pin)
 {
-  mrb_value pin;
   mrb_int pin_number;
-  if (opt_value) {
-    /* "i" stores an mrb_int, which is 64-bit with MRB_INT64: never hand it
-     * an int* directly (that overruns the caller's stack variable). */
-    mrb_int value;
-    mrb_get_args(mrb, "oi", &pin, &value);
-    *opt_value = (int)value;
-  } else {
-    mrb_get_args(mrb, "o", &pin);
-  }
   switch (mrb_type(pin)) {
     case MRB_TT_INTEGER: {
       pin_number = mrb_integer(pin);
@@ -46,6 +37,23 @@ pin_num(mrb_state *mrb, int *opt_value)
     mrb_raisef(mrb, E_ARGUMENT_ERROR, "Wrong GPIO pin name: %v", pin);
   }
   return (int)pin_number;
+}
+
+/* The pin of a class method: its first argument */
+static int
+pin_num(mrb_state *mrb, int *opt_value)
+{
+  mrb_value pin;
+  if (opt_value) {
+    /* "i" stores an mrb_int, which is 64-bit with MRB_INT64: never hand it
+     * an int* directly (that overruns the caller's stack variable). */
+    mrb_int value;
+    mrb_get_args(mrb, "oi", &pin, &value);
+    *opt_value = (int)value;
+  } else {
+    mrb_get_args(mrb, "o", &pin);
+  }
+  return pin_num_from_value(mrb, pin);
 }
 
 /*
