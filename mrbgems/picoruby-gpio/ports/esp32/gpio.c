@@ -10,12 +10,14 @@ GPIO_pin_num_from_char(const uint8_t *str)
   return -1;
 }
 
-void
+int
 GPIO_init(uint8_t pin)
 {
+  if (GPIO_NUM_MAX <= pin || !GPIO_IS_VALID_GPIO(pin)) return -1;
   gpio_reset_pin(pin);
   // gpio_reset_pin enables the pull-up. Start without pulls, so that IN floats.
   gpio_set_pull_mode(pin, GPIO_FLOATING);
+  return 0;
 }
 
 void

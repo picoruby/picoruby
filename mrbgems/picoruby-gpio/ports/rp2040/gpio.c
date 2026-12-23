@@ -11,13 +11,17 @@ GPIO_pin_num_from_char(const uint8_t *str)
   return -1;
 }
 
-void
+int
 GPIO_init(uint8_t pin)
 {
+  // The pico-sdk indexes the bank registers by pin without a check in
+  // release builds.
+  if (NUM_BANK0_GPIOS <= pin) return -1;
   gpio_init(pin);
   // gpio_init keeps the pulls from the chip reset or from the R2P2 startup.
   // Start without pulls, so that IN floats.
   gpio_disable_pulls(pin);
+  return 0;
 }
 
 void

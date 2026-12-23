@@ -35,7 +35,7 @@ value = GPIO.read_at(15)
 
 ### Instance Methods
 
-- `GPIO.new(pin, flags, alt_function = nil)` - Initialize GPIO pin
+- `GPIO.new(pin, flags, alt_function = nil)` - Initialize GPIO pin. Raises `ArgumentError` if the board has no such pin
 - `write(value)` - Write 0 or 1 to the pin
 - `read()` - Read pin value (returns 0 or 1)
 - `high?()` - Check if pin is HIGH
