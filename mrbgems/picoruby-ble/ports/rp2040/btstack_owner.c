@@ -15,12 +15,16 @@
 #define MAX_LINKS 4
 #define LINK_MEMBERS 3
 
-/* Links where we are the peripheral (BTstack allows 1 by default and stops
- * advertising while it has that many): one each for two advertising clients
- * (the BLE class and a BLE-MIDI device). Within MAX_NR_HCI_CONNECTIONS
+/* Links where we are the peripheral: BTstack does not advertise while it
+ * has this many. 1, BTstack's own default; a build with two advertising
+ * clients (the BLE class and a BLE-MIDI device, say) that are to be
+ * connected at the same time defines 2. At most MAX_NR_HCI_CONNECTIONS
  * (btstack_config.h), which also counts the links made as a central. */
 #ifndef PICORUBY_BTSTACK_MAX_PERIPHERAL_LINKS
-#define PICORUBY_BTSTACK_MAX_PERIPHERAL_LINKS 2
+#define PICORUBY_BTSTACK_MAX_PERIPHERAL_LINKS 1
+#endif
+#if PICORUBY_BTSTACK_MAX_PERIPHERAL_LINKS > MAX_NR_HCI_CONNECTIONS
+#error "PICORUBY_BTSTACK_MAX_PERIPHERAL_LINKS exceeds MAX_NR_HCI_CONNECTIONS"
 #endif
 
 typedef struct {
