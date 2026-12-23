@@ -20,6 +20,7 @@ A release of PicoRuby 4.1.0 or later has these artifacts:
 The maintainer does these tasks:
 
 - Decide the version and the release title.
+- Enable release immutability in the settings of the repository (one time only).
 - Run `rake wasm:npm:login`.
 - Start `openocd` and `gdb` in tmux panes.
 - Connect the board, and change it between the Pico and the Pico 2 W.
@@ -42,6 +43,8 @@ Claude Code asks the maintainer before each of them:
 A version on npm is permanent.
 npm does not accept the same version again, so run `rake wasm:npm:publish` after the other uploads.
 
+A published release on GitHub is permanent too (see "Immutable release" below).
+
 ## Prerequisites
 
 - `gh` CLI with push access to `picoruby/picoruby`
@@ -53,6 +56,25 @@ npm does not accept the same version again, so run `rake wasm:npm:publish` after
 - A `ruby-build` whose `build_package_picoruby` installs the gems of `picoirb`
 - A debug probe, a Pico and a Pico 2 W
 - All submodules initialized (`git submodule update --init --recursive`, then `rake r2p2:setup`)
+- Release immutability enabled for `picoruby/picoruby`
+
+### Immutable release
+
+The releases of PicoRuby are immutable releases of GitHub.
+When a release is published, GitHub locks its tag and its assets.
+GitHub also makes a signed attestation of the release, which has the digest of each asset.
+Thus a user can verify a firmware file with `gh release verify-asset`, and the release needs no checksum file.
+
+Make sure that the setting is on:
+
+```bash
+gh api repos/picoruby/picoruby/immutable-releases --jq .enabled    # shows true
+```
+
+A draft release is not locked.
+Upload all the assets to the draft, and publish the release last.
+After that, no asset can be added, changed or deleted, and the tag cannot move.
+When a published asset is wrong, release a new version.
 
 ## Step 1: Prepare the release commit
 
@@ -196,12 +218,14 @@ It stops when a file is missing, or when two files match (two builds on differen
 ## Step 3: Tag and draft release
 
 ```bash
+gh api repos/picoruby/picoruby/immutable-releases --jq .enabled    # must show true
 git tag 4.1.0
 git push origin 4.1.0
 gh release create 4.1.0 --title '<title>' --notes '<notes>' --draft
 ```
 
 The tag must be on the release commit of Step 1.
+Stop when the setting is not `true`: a release that is published without it has no attestation.
 
 ## Step 4: Upload and publish
 
@@ -210,10 +234,14 @@ The maintainer runs `rake wasm:npm:login` before this step.
 ```bash
 rake rbenv:release
 rake r2p2:release
+gh release view 4.1.0 --json assets --jq '.assets[].name'    # 5 assets
 rake wasm:npm:whoami
 rake wasm:npm:publish
 gh release edit 4.1.0 --draft=false
 ```
+
+`gh release edit 4.1.0 --draft=false` locks the release.
+Run it only when the draft has the 5 assets: the tarball and 4 firmware files.
 
 No task of this step builds.
 Each task uploads the files that Step 2 made and checked:
@@ -230,10 +258,19 @@ Each task uploads the files that Step 2 made and checked:
 
 ```bash
 rake wasm:npm:versions
-gh release view 4.1.0 --json assets --jq '.assets[].name'
+gh release view 4.1.0 --json isImmutable,assets --jq '.isImmutable, .assets[].name'
+gh release verify 4.1.0
 ```
 
-The release must have 5 assets: the tarball and 4 firmware files.
+The release must be immutable, and it must have 5 assets: the tarball and 4 firmware files.
+`gh release verify` shows the attestation of the release with the digest of each asset.
+
+Verify the files that Step 2 made against the attestation:
+
+```bash
+gh release verify-asset 4.1.0 build/rbenv-release/picoruby-4.1.0.tar.gz
+rake r2p2:release_files | xargs -n 1 gh release verify-asset 4.1.0
+```
 
 Check the public URL of the tarball with an installation that uses no cache:
 
@@ -281,6 +318,24 @@ Thus step 4 does not run for it.
 
 `rbenv install` needs CRuby as the current `ruby`, with the `gem` command.
 It also needs access to github.com (Mbed TLS) and rubygems.org.
+
+### How a user verifies a firmware file
+
+A user downloads the file and verifies it with the `gh` command:
+
+```bash
+gh release download 4.1.0 --repo picoruby/picoruby --pattern 'R2P2-PICORUBY-4.1.0-PICO2_W-*.uf2.gz'
+gh release verify-asset 4.1.0 R2P2-PICORUBY-4.1.0-PICO2_W-<date>-<hash>.uf2.gz --repo picoruby/picoruby
+```
+
+The attestation is of the `.uf2.gz` and the `.uf2.zip` files, not of the `.uf2` file in them.
+Verify the file before the extraction.
+
+The attestation tells that the file is an asset of the release of `picoruby/picoruby` and that it did not change.
+It does not tell how the file was built: the maintainer builds the firmware on a local machine.
+
+The tarball for ruby-build is an asset of the same release, so the attestation has its digest too.
+ruby-build does not use the attestation: it compares the tarball with the SHA256 in the definition.
 
 ### Why the tarball is necessary
 
