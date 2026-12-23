@@ -618,25 +618,28 @@ octal_escape(rx_parser *p, uint32_t first)
   return v;
 }
 
-/* Add the complement of the ranges in [from, ncls) of class off to it,
- * dropping those ranges: \W \D \S \H and [:^name:] inside a class. The
- * ranges are sorted and disjoint as the callers add them. */
+/* Replace the ranges in [from, ncls) of class off with their complement:
+ * \W \D \S \H, [:^name:] and [^...] inside a class. The ranges are sorted
+ * and disjoint as the callers add them. The complement of n ranges is at
+ * most n + 1 of them; it is built past the class and moved over it. */
 static void
 class_complement_tail(rx_parser *p, int off, int from)
 {
   if (p->err) return;
   int n = (p->ncls - from) / 2;
-  uint32_t ranges[32];
-  if (n > 16) { perr(p, "class too complex"); return; }
-  for (int i = 0; i < 2 * n; i++) ranges[i] = p->cls[from + i];
-  p->ncls = from;
-  p->cls[off + 1] -= (uint32_t)n;
+  if (!cls_room(p, 2 * (n + 1))) return;
+  const uint32_t *r = p->cls + from;
+  uint32_t *out = p->cls + p->ncls;
+  int m = 0;
   uint32_t lo = 0;
   for (int i = 0; i < n; i++) {
-    if (ranges[2 * i] > lo) class_add(p, off, lo, ranges[2 * i] - 1);
-    lo = ranges[2 * i + 1] + 1;
+    if (r[2 * i] > lo) { out[2 * m] = lo; out[2 * m + 1] = r[2 * i] - 1; m++; }
+    lo = r[2 * i + 1] + 1;
   }
-  if (lo <= 0x10FFFF) class_add(p, off, lo, 0x10FFFF);
+  if (lo <= 0x10FFFF) { out[2 * m] = lo; out[2 * m + 1] = 0x10FFFF; m++; }
+  memmove(p->cls + from, out, sizeof(uint32_t) * 2 * (size_t)m);
+  p->ncls = from + 2 * m;
+  p->cls[off + 1] = p->cls[off + 1] - (uint32_t)n + (uint32_t)m;
 }
 
 /* Add the ASCII ranges of the POSIX class or character property named by
@@ -772,44 +775,156 @@ class_item(rx_parser *p, int off, bool *was_set)
   return 0;
 }
 
+/* Sort the ranges in [from, ncls) of class off and merge those that
+ * overlap or touch, so that they can be intersected or complemented. */
+static void
+class_normalize(rx_parser *p, int off, int from)
+{
+  if (p->err) return;
+  uint32_t *r = p->cls + from;
+  int n = (p->ncls - from) / 2;
+  for (int i = 1; i < n; i++) {         /* insertion sort by the low end */
+    uint32_t lo = r[2 * i], hi = r[2 * i + 1];
+    int j = i - 1;
+    while (j >= 0 && r[2 * j] > lo) {
+      r[2 * j + 2] = r[2 * j];
+      r[2 * j + 3] = r[2 * j + 1];
+      j--;
+    }
+    r[2 * j + 2] = lo;
+    r[2 * j + 3] = hi;
+  }
+  int m = 0;
+  for (int i = 0; i < n; i++) {
+    if (m > 0 && r[2 * i] <= r[2 * m - 1] + 1) {
+      if (r[2 * i + 1] > r[2 * m - 1]) r[2 * m - 1] = r[2 * i + 1];
+    } else {
+      r[2 * m] = r[2 * i];
+      r[2 * m + 1] = r[2 * i + 1];
+      m++;
+    }
+  }
+  p->ncls = from + 2 * m;
+  p->cls[off + 1] -= (uint32_t)(n - m);
+}
+
+/* Replace the normalized ranges [a, b) and [b, ncls) of class off with
+ * their intersection: the left and right sides of an && */
+static void
+class_intersect_tail(rx_parser *p, int off, int a, int b)
+{
+  if (p->err) return;
+  int na = (b - a) / 2, nb = (p->ncls - b) / 2;
+  if (!cls_room(p, 2 * (na + nb))) return;
+  uint32_t *out = p->cls + p->ncls;
+  const uint32_t *x = p->cls + a, *y = p->cls + b;
+  int i = 0, j = 0, m = 0;
+  while (i < na && j < nb) {
+    uint32_t lo = x[2 * i] > y[2 * j] ? x[2 * i] : y[2 * j];
+    uint32_t hi = x[2 * i + 1] < y[2 * j + 1] ? x[2 * i + 1] : y[2 * j + 1];
+    if (lo <= hi) { out[2 * m] = lo; out[2 * m + 1] = hi; m++; }
+    if (x[2 * i + 1] < y[2 * j + 1]) i++; else j++;
+  }
+  memmove(p->cls + a, out, sizeof(uint32_t) * 2 * (size_t)m);
+  p->ncls = a + 2 * m;
+  p->cls[off + 1] -= (uint32_t)(na + nb - m);
+}
+
+#define RX_MAX_CLASS_DEPTH 16
+
+/* The items of a class, after its `[` (and `^`), up to and through its
+ * `]`, added to class off. A `[` that is no POSIX class opens a class
+ * inside it, whose ranges are added (complemented when it starts with
+ * `^`). `&&` intersects what is on each side of it, as in Onigmo. So is
+ * a range whose `-` a class follows: it stays open past the classes and
+ * the next character ends it, and a `&&` or the `]` drops it. */
+static void
+class_body(rx_parser *p, int off, int depth)
+{
+  if (depth > RX_MAX_CLASS_DEPTH) { perr(p, "class nested too deep"); return; }
+  int start = p->ncls;   /* the ranges of this class */
+  int opnd = start;      /* the ranges of the current side of && */
+  bool and_seen = false;
+  bool first = true;
+  bool open = false;     /* a range waiting for its end */
+  uint32_t open_lo = 0;
+  for (;;) {
+    if (at_end(p)) { perr(p, "premature end of char-class"); return; }
+    uint32_t c = peek(p);
+    if (c == ']' && !first) { next(p); break; }
+    first = false;
+    if (c == '&' && p->pos + 1 < p->len && p->src[p->pos + 1] == '&') {
+      p->pos += 2;
+      open = false;
+      class_normalize(p, off, opnd);
+      if (and_seen) class_intersect_tail(p, off, start, opnd);
+      and_seen = true;
+      opnd = p->ncls;
+      if (p->err) return;
+      continue;
+    }
+    if (c == '[') {
+      next(p);
+      if (class_posix(p, off)) {
+        if (p->err) return;
+        if (open) { perr(p, "bad range in class"); return; }
+        continue;
+      }
+      bool neg = false;
+      if (!at_end(p) && peek(p) == '^') { next(p); neg = true; }
+      int from = p->ncls;
+      class_body(p, off, depth + 1);
+      if (p->err) return;
+      if (neg) {
+        class_normalize(p, off, from);
+        class_complement_tail(p, off, from);
+      }
+      continue;
+    }
+    bool set;
+    uint32_t lo = class_item(p, off, &set);
+    if (p->err) return;
+    if (open) {
+      open = false;
+      if (set) { perr(p, "bad range in class"); return; }
+      if (lo < open_lo) { perr(p, "reversed range in class"); return; }
+      class_add(p, off, open_lo, lo);
+      continue;
+    }
+    if (set) continue;
+    /* a range? `-` is literal at either end of the class and before && */
+    if (!at_end(p) && peek(p) == '-' && p->pos + 1 < p->len &&
+        p->src[p->pos + 1] != ']' &&
+        !(p->src[p->pos + 1] == '&' && p->pos + 2 < p->len && p->src[p->pos + 2] == '&')) {
+      next(p);
+      if (!at_end(p) && peek(p) == '[') {
+        open = true;
+        open_lo = lo;
+        continue;
+      }
+      bool set2;
+      uint32_t hi = class_item(p, off, &set2);
+      if (p->err) return;
+      if (set2) { perr(p, "bad range in class"); return; }
+      if (hi < lo) { perr(p, "reversed range in class"); return; }
+      class_add(p, off, lo, hi);
+    } else {
+      class_add(p, off, lo, lo);
+    }
+  }
+  if (and_seen) {
+    class_normalize(p, off, opnd);
+    class_intersect_tail(p, off, start, opnd);
+  }
+}
+
 static int
 parse_class(rx_parser *p)
 {
   bool negated = false;
   if (!at_end(p) && peek(p) == '^') { next(p); negated = true; }
   int off = class_begin(p, negated);
-  bool first = true;
-  for (;;) {
-    if (at_end(p)) { perr(p, "unterminated class"); return off; }
-    uint32_t c = peek(p);
-    if (c == ']' && !first) { next(p); break; }
-    first = false;
-    if (c == '[') {
-      next(p);
-      if (class_posix(p, off)) {
-        if (p->err) return off;
-        continue;
-      }
-      p->pos--;
-    }
-    bool set;
-    uint32_t lo = class_item(p, off, &set);
-    if (p->err) return off;
-    if (set) continue;
-    /* a range? `-` is literal at either end of the class */
-    if (!at_end(p) && peek(p) == '-' && p->pos + 1 < p->len &&
-        p->src[p->pos + 1] != ']') {
-      next(p);
-      bool set2;
-      uint32_t hi = class_item(p, off, &set2);
-      if (p->err) return off;
-      if (set2) { perr(p, "bad range in class"); return off; }
-      if (hi < lo) { perr(p, "reversed range in class"); return off; }
-      class_add(p, off, lo, hi);
-    } else {
-      class_add(p, off, lo, lo);
-    }
-  }
+  class_body(p, off, 0);
   return off;
 }
 

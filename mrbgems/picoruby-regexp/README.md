@@ -111,6 +111,7 @@ the reason and the byte offset in the pattern.
 |--------|---------|
 | `.` | Any character. A newline only with `m` |
 | `[...]`, `[^...]` | Class and negated class. Ranges span code points, so `[あ-ん]` works |
+| `[a-z&&[^aeiou]]`, `[a[0-9]]` | Intersection with `&&`, and a class inside a class, as in Onigmo |
 | `\d` `\w` `\s` `\h` `\D` `\W` `\S` `\H` | ASCII digit, word, space and hex-digit classes and their negations, in a class too |
 | `[[:alpha:]]`, `[[:^alpha:]]` and the other POSIX classes | ASCII, as `\w` is |
 | `\xHH` `\uHHHH` `\u{H...}` `\0` `\177` | A character by its code (octal up to `\177`) |
