@@ -24,6 +24,9 @@ MRuby::Build.new do |conf|
   # Module#refine and using: IRB refines Binding for its completion (see
   # irb.gembox)
   conf.cc.defines << "MRB_USE_REFINEMENTS"
+  # `nil?` as a condition calls the method, for a class that redefines it.
+  # Without this, `if x.nil?` tests for nil itself, which is faster
+  conf.cc.defines << "MRC_CALL_NIL_P"
 
   # the libc allocator instead of estalloc: estalloc's heap is a fixed block
   # of 6,400 KB unless PICORUBY_HEAP_SIZE says otherwise, and a large library
