@@ -62,14 +62,18 @@ As in CRuby:
 - Comments (lines starting with `#`)
 - Nested structures with indentation
 - Anchors (`&name`), aliases (`*name`) and `<<` merge keys (loading only)
+- Block scalars, `|` and `>`, with `-`, `+` and an indentation of `1` to `9`
+  (loading only)
+- `!binary` and `!!binary` values, in Base64 (loading only)
 
 ## Notes
 
 - This is a simple implementation, not complete YAML 1.2 spec
 - Designed to be small and simple, not fast or feature-complete
-- Does not support all YAML features (tags, multi-line scalars, etc.)
-- Tags in a document are not read: the tag tables are there for code that
-  registers its classes in them
+- Does not support all YAML features (tags other than `!binary`, plain and
+  quoted scalars of several lines, etc.)
+- The tag tables are not used to read a document: they are there for code
+  that registers its classes in them
 - A Hash key loads as a String
 - `strict_integer:` is not taken: an integer is plain digits, so `1_000`
   is a String

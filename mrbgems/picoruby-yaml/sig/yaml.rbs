@@ -52,6 +52,11 @@ module YAML
   private def self.finish: (untyped doc, bool symbolize_names, bool freeze) -> untyped
   private def self.parse: (String, ?bool) -> untyped
   private def self.parse_value: (String, ?Hash[String, untyped]?, ?bool) -> untyped
+  private def self.parse_node: (String, Array[String], Integer, Integer, Hash[String, untyped], bool) -> [untyped, Integer]
+  private def self.block_header: (String) -> [String?, String?, String]?
+  private def self.parse_block_scalar: (String, Array[String], Integer, Integer) -> [String, Integer]
+  private def self.binary_tag?: (String?) -> bool
+  private def self.decode_binary: (String) -> String
   private def self.anchor_only: (String?) -> String?
   private def self.replace_anchor: (Hash[String, untyped], untyped, untyped) -> void
   private def self.assign: (Hash[untyped, untyped], untyped, untyped) -> void
