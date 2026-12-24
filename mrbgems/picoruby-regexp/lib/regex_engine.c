@@ -2248,7 +2248,6 @@ run(const rx_shared *sh, int depth, uint32_t pc0, size_t start, size_t end_at,
   vm.stack = sp;
   vm.gen = 0;
 
-  const uint8_t *s = sh->s;
   size_t len = sh->len;
   rx_list *clist = &vm.a, *nlist = &vm.b;
   bool matched = false;
