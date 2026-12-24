@@ -50,7 +50,9 @@ module YAML
   private def self.check_classes: (untyped root, bool dumping, Array[Class] permitted_classes,
                                    Array[Symbol] permitted_symbols, bool aliases, bool stringify_names) -> void
   private def self.finish: (untyped doc, bool symbolize_names, bool freeze) -> untyped
-  private def self.parse: (String, ?bool) -> untyped
+  private def self.parse: (String, ?bool) -> Array[untyped]?
+  private def self.document_marker?: (String, String) -> bool
+  private def self.mapping_line?: (String) -> bool
   private def self.parse_value: (String, ?Hash[String, untyped]?, ?bool) -> untyped
   private def self.parse_node: (String, Array[String], Integer, Integer, Hash[String, untyped], bool) -> [untyped, Integer]
   private def self.block_header: (String) -> [String?, String?, String]?
@@ -58,6 +60,7 @@ module YAML
   private def self.binary_tag?: (String?) -> bool
   private def self.decode_binary: (String) -> String
   private def self.anchor_only: (String?) -> String?
+  private def self.replace_container: (Array[untyped], Hash[String, untyped], untyped) -> void
   private def self.replace_anchor: (Hash[String, untyped], untyped, untyped) -> void
   private def self.assign: (Hash[untyped, untyped], untyped, untyped) -> void
   private def self.quoted?: (String) -> bool

@@ -61,6 +61,10 @@ As in CRuby:
 - Hashes, Arrays, Strings, Integers, Floats, Booleans, nil
 - Comments (lines starting with `#`)
 - Nested structures with indentation
+- A list at the column of its key, or deeper
+- A value on the line of its key, or on the line below
+- `---`, `...` and directives; the first document is loaded
+- A scalar or a flow collection as the whole document
 - Anchors (`&name`), aliases (`*name`) and `<<` merge keys (loading only)
 - Block scalars, `|` and `>`, with `-`, `+` and an indentation of `1` to `9`
   (loading only)
