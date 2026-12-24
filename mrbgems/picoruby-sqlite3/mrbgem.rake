@@ -88,7 +88,6 @@ MRuby::Gem::Specification.new('picoruby-sqlite3') do |spec|
         "-Wno-unused-variable",
         "-Wno-unused-value",
         "-Wno-unused-but-set-variable",
-        "-Wno-undefined-internal",
         qualifier_warning_flag
       ]
     )
