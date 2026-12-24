@@ -19,14 +19,14 @@ A release of PicoRuby 4.1.0 or later has these artifacts:
 
 The maintainer does these tasks:
 
-- Decide the version and the release title.
+- Decide the release title, and the version of the next release.
 - Enable release immutability in the settings of the repository (one time only).
 - Run `rake wasm:npm:login`.
 - Start `openocd` and `gdb` in tmux panes.
 - Connect the board, and change it between the Pico and the Pico 2 W.
 - Approve each step that publishes (see "Approval" below).
 
-Claude Code does the other tasks: the builds, the checks, the tag, the uploads and the definition for ruby-build.
+Claude Code does the other tasks: the builds, the checks, the tag, the uploads, the definition for ruby-build and the commits after the release.
 
 ### Approval
 
@@ -39,6 +39,7 @@ Claude Code asks the maintainer before each of them:
 - `rake r2p2:release` (it uploads the firmware)
 - `rake wasm:npm:publish`
 - A pull request to `rbenv/ruby-build`
+- `git push` of the commit in `mrbgems/picoruby-funicular` and of the commit after the release (Step 7)
 
 A version on npm is permanent.
 npm does not accept the same version again, so run `rake wasm:npm:publish` after the other uploads.
@@ -78,21 +79,29 @@ When a published asset is wrong, release a new version.
 
 ## Step 1: Prepare the release commit
 
-1. Set the version in `include/version.h`.
-2. Commit the change.
-3. Make sure that the working tree is clean:
+`include/version.h` already has the version of this release.
+Step 7 of the release before this one set it.
+Thus this step does not change the version.
+
+1. Make sure that `include/version.h` has the version of this release:
+   ```bash
+   grep PICORUBY_VERSION include/version.h    # shows "4.1.0"
+   ```
+2. Make sure that the working tree is clean:
    ```bash
    git status --short
    git submodule status
    ```
    `git submodule status` must show no line that starts with `+` or `-`.
    The tarball for ruby-build takes the commit that each submodule has checked out.
-4. Run the tests:
+   When a change stays, commit it before the release.
+3. Run the tests:
    ```bash
    rake test
    ```
-5. Push the commit to `master`, and make sure that the CI passes.
+4. Push `master`, and make sure that the CI passes.
 
+The `HEAD` of `master` is now the release commit.
 All the builds of Step 2 must come from this commit.
 Each artifact has the hash of this commit, and the upload tasks of Step 4 compare it with `HEAD`.
 Do not add a commit between Step 2 and Step 4.
@@ -221,11 +230,42 @@ It stops when a file is missing, or when two files match (two builds on differen
 gh api repos/picoruby/picoruby/immutable-releases --jq .enabled    # must show true
 git tag 4.1.0
 git push origin 4.1.0
-gh release create 4.1.0 --title '<title>' --notes '<notes>' --draft
+gh release create 4.1.0 --title '<title>' --notes-file <notes file> --generate-notes --notes-start-tag 4.0.5 --verify-tag --draft
 ```
 
 The tag must be on the release commit of Step 1.
 Stop when the setting is not `true`: a release that is published without it has no attestation.
+
+### Release notes
+
+The release notes have two parts:
+
+- The notes file, which Claude Code writes and the maintainer approves
+- The list of the merged pull requests, which `--generate-notes` adds after the notes file
+
+`--notes-start-tag` is the tag of the release before this one.
+The list has the pull requests after that tag, and it gives the name of each contributor.
+The list does not have the commits that went to `master` without a pull request.
+Thus read those commits too for the notes file:
+
+```bash
+git log --first-parent --merges --format='%s %b' 4.0.5..HEAD       # the pull requests
+git log --first-parent --no-merges --format='%s' 4.0.5..HEAD       # the other commits
+```
+
+The notes file has these sections:
+
+| Section    | Contents |
+|------------|----------|
+| Highlights | The main changes, and the changes that can break a program |
+| Install    | The `rbenv install` command, the npm packages and the names of the firmware files |
+| Verify     | The `gh release verify-asset` commands (see "How a user verifies a firmware file") |
+
+Keep the notes file out of the repository.
+Only the Highlights section changes much between releases.
+
+The title and the notes stay editable after the release is published.
+The immutability locks only the tag and the assets.
 
 ## Step 4: Upload and publish
 
@@ -283,6 +323,55 @@ rbenv install picoruby-4.1.0
 
 Send `build/rbenv-release/picoruby-4.1.0` to `rbenv/ruby-build` as a pull request.
 The file goes to `share/ruby-build/picoruby-4.1.0`.
+
+## Step 7: After the release
+
+This step starts the development of the next version.
+Do it after Step 5 passes.
+
+### 7-1. Give the WASM files to Funicular
+
+The `funicular` gem has a copy of the WASM files in `mrbgems/picoruby-funicular/lib/funicular/vendor/`.
+Each WASM file has the hash of the release commit.
+Thus the release commit cannot have the WASM files of its own build.
+The copy goes into a commit after the release.
+
+Do this part before a change of `include/version.h`.
+`HEAD` must be the release commit.
+
+Build the test runtime, which `rake copy_wasm` also copies:
+
+```bash
+MRUBY_CONFIG=picoruby-wasm-test rake clean
+MRUBY_CONFIG=picoruby-wasm-test rake all
+```
+
+Do not run `rake wasm:build_release_artifacts` here.
+It builds the release binaries again, and the copy must be the files that Step 4 published.
+
+Copy the files:
+
+```bash
+rake wasm:npm:check
+cd mrbgems/picoruby-funicular
+rake copy_wasm
+```
+
+`rake copy_wasm` copies the files that Step 2 made.
+Thus the gem has the same `picoruby.wasm` and `mrbc.wasm` as the npm packages of the release.
+
+Commit the change in `mrbgems/picoruby-funicular`, and push it to `master` of `picoruby/funicular`.
+
+The tarball of the release has the copy of an earlier build.
+The host build does not use the copy, so the tarball is correct.
+
+### 7-2. Set the next version
+
+1. Set the version of the next release in `include/version.h`, for example `4.2.0`.
+2. Commit this change and the new commit of `mrbgems/picoruby-funicular` as one commit.
+3. Push the commit to `master`.
+
+The builds of a commit after this one have the next version.
 
 ## Reference
 
