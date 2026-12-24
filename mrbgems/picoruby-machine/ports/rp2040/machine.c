@@ -12,6 +12,7 @@
 #include "pico/mutex.h"
 #include "hardware/irq.h"
 #include "pico/unique_id.h"
+#include "pico/bootrom.h"
 #include "hardware/clocks.h"
 #include "hardware/sync.h"
 #include "pico/aon_timer.h"
@@ -665,6 +666,14 @@ bool
 Machine_bootsel_pressed_q(void)
 {
   return !get_bootsel_button();
+}
+
+void
+Machine_reboot_to_bootloader(void)
+{
+  /* No activity LED (0), and both the USB drive and PICOBOOT for
+   * picotool (0: disable no interface) */
+  reset_usb_boot(0, 0);
 }
 
 

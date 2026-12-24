@@ -73,6 +73,9 @@ Machine.debug_puts("Debug message")
 
 - `Machine.exit(status)` - Exit program with status code
 - `Machine.debug_puts(string)` - Debug output
+- `Machine.reboot(wait_ms = 0, bootloader: false)` - Restart after `wait_ms`.
+  With `bootloader: true`, restart in the mode that writes the firmware.
+  On RP2040 and RP2350, this is the BOOTSEL mode. Other platforms raise `NotImplementedError`.
 
 ## Low-power sleep
 

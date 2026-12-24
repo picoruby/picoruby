@@ -23,6 +23,10 @@ This picogem (`picoruby-r2p2`) contains the firmware sources, cmake configuratio
    gtkterm --port /dev/ttyACM0
    ```
 
+To update R2P2 without the BOOTSEL button, run `reboot --bootloader` (or `bootsel`) in the shell.
+The device restarts in the BOOTSEL mode, and the drive appears.
+The R2P2 that you use must have this command.
+
 ### About serial port terminal emulators
 
 GTKTerm is strongly recommended for Linux and TeraTerm is the greatest for Windows.
