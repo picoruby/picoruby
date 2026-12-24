@@ -143,8 +143,6 @@ Call `setmode(GPIO::IN)` or `setmode(GPIO::OUT)` to use the pin again.
 `GPIO::HIGH_Z` turns off the pull resistors, so add the pull flag again if you need it.
 Do not combine `GPIO::HIGH_Z` with a pull flag.
 
-The ESP32 port does not support `GPIO::HIGH_Z`.
-
 ## RP2350 A2: Erratum RP2350-E9
 
 On the A2 stepping of RP2350, a pin can stay HIGH after the signal is removed.

@@ -31,7 +31,9 @@ GPIO_set_dir(uint8_t pin, uint8_t dir)
       gpio_set_direction(pin, GPIO_MODE_OUTPUT);
       break;
     case (HIGH_Z):
-      /* HIGH_Z is not supported */
+      // GPIO_MODE_DISABLE turns off the output driver and the input buffer.
+      gpio_set_direction(pin, GPIO_MODE_DISABLE);
+      gpio_set_pull_mode(pin, GPIO_FLOATING);
       break;
   }
 }
