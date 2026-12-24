@@ -32,7 +32,10 @@ static sigset_t sigset_, sigset2_;
 #endif
 
 #if defined(PICORB_VM_MRUBY)
+#ifndef __EMSCRIPTEN__
+/* Only sig_alarm() reads it, and Emscripten has no SIGALRM tick */
 static mrb_state *mrb_;
+#endif
 void picorb_tick(mrb_state *mrb);
 #elif defined(PICORB_VM_MRUBYC)
 typedef void mrb_state;
@@ -73,7 +76,11 @@ sig_alarm(int dummy)
 void
 picorb_hal_init(mrb_state *mrb)
 {
+#ifndef __EMSCRIPTEN__
   mrb_ = mrb;
+#else
+  (void)mrb;
+#endif
 #else
 void
 picorb_hal_init(void)
