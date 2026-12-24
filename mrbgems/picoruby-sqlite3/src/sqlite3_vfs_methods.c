@@ -32,15 +32,6 @@ sqlite3_vfs prb_vfs = {
   0,                            /* xNextSystemCall */
 };
 
-/*
- * SQLITE_OMIT_ANALYZE removes the implementation but not every reference to
- * it, so a stub is still needed at link time.
- */
-void
-sqlite3Analyze(void *pParse, void *pName1, void *pName2)
-{
-}
-
 static sqlite3_io_methods prb_io_methods = {
   3,                            /* iVersion */
   prbIOClose,                   /* xClose */
