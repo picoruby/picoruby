@@ -559,7 +559,7 @@ module YAML
   def self.anchor_only(value)
     return nil unless value && value.getbyte(0) == 38 # &
     value = strip_comment(value)
-    return nil if value.include?(" ")
+    return nil if value.include?(" ") || value.include?("\t")
     value.byteslice(1, value.bytesize - 1).to_s
   end
 
