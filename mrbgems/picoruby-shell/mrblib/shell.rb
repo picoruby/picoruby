@@ -890,7 +890,13 @@ class Shell
     if args.empty?
       Machine.reboot 500
     elsif args.size == 1 && args[0] == "--bootloader"
-      Machine.reboot 500, bootloader: true
+      begin
+        Machine.reboot 500, bootloader: true
+      rescue NotImplementedError => e
+        # Not a StandardError on mruby: the rescue of run_shell does not
+        # catch it, and the shell ends
+        puts e.message
+      end
     else
       puts "usage: reboot [--bootloader]"
     end
