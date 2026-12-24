@@ -139,6 +139,7 @@ It turns off these parts of the pin:
 | `GPIO::HIGH_Z` | off           | off          | not valid            |
 
 On RP2040 and RP2350, `read` returns 0 in this mode, and the pin does not cause an interrupt.
+On ESP32, `read` also returns 0 in this mode.
 Call `setmode(GPIO::IN)` or `setmode(GPIO::OUT)` to use the pin again.
 `GPIO::HIGH_Z` turns off the pull resistors, so add the pull flag again if you need it.
 Do not combine `GPIO::HIGH_Z` with a pull flag.
