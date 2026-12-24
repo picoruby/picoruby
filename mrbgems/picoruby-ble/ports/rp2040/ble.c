@@ -78,11 +78,21 @@ att_write_callback(hci_con_handle_t connection_handle, uint16_t att_handle, uint
   UNUSED(transaction_mode);
   UNUSED(offset);
 
+  /* The BLE class talks to one central at a time (con_handle). On a shared
+   * host another central may write to our service, through another
+   * client's advertising (all advertisers share the address): refuse it
+   * while we have a link, so that notifications stay with the central we
+   * have */
+  if (con_handle != HCI_CON_HANDLE_INVALID && connection_handle != con_handle) {
+    return ATT_ERROR_INSUFFICIENT_RESOURCES;
+  }
   if (0 == BLE_write_data(att_handle, (const uint8_t *)buffer, buffer_size)) {
-    /* The central may have connected through another client's advertising
-     * (all advertisers share the address): take the link, so that its
-     * events (disconnection, can send now) come here too */
-    picoruby_btstack_link_join(&picoruby_ble_client, connection_handle);
+    /* The central may have connected through another client's advertising:
+     * take the link, so that its events (disconnection, can send now) come
+     * here too */
+    if (!picoruby_btstack_link_join(&picoruby_ble_client, connection_handle)) {
+      return ATT_ERROR_INSUFFICIENT_RESOURCES;
+    }
     con_handle = connection_handle;
   }
   return 0;
@@ -92,6 +102,18 @@ static void
 synth_state(uint8_t state)
 {
   uint8_t p[3] = { BTSTACK_EVENT_STATE, 1, state };
+  BLE_push_event(p, sizeof(p));
+}
+
+/* An LE connection complete that failed, for a connection setup the
+ * script is waiting for (the format BTstack emits: subevent, status,
+ * handle, role, peer address type, peer address, interval, latency,
+ * timeout, clock accuracy) */
+static void
+synth_le_connection_failed(uint8_t status)
+{
+  uint8_t p[21] = { HCI_EVENT_LE_META, 19, HCI_SUBEVENT_LE_CONNECTION_COMPLETE, status,
+                    (uint8_t)HCI_CON_HANDLE_INVALID, (uint8_t)(HCI_CON_HANDLE_INVALID >> 8) };
   BLE_push_event(p, sizeof(p));
 }
 
@@ -231,6 +253,11 @@ client_reset(int reason)
   con_handle = HCI_CON_HANDLE_INVALID;
   if (h != HCI_CON_HANDLE_INVALID && (role == BLE_ROLE_PERIPHERAL || role == BLE_ROLE_CENTRAL)) {
     synth_disconnection_complete(h, ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST);
+  }
+  /* a connection setup under way is gone with the HCI: the script waits
+   * for its result, so tell it the setup failed */
+  if (role == BLE_ROLE_CENTRAL && picoruby_ble_central_connect_lost()) {
+    synth_le_connection_failed(ERROR_CODE_CONNECTION_TERMINATED_BY_LOCAL_HOST);
   }
 }
 
@@ -375,9 +402,18 @@ BLE_read_value_pushed(uint16_t att_handle)
   UNUSED(att_handle);
 }
 
+/* The GATT client operations go only to links the BLE class is a member
+ * of: on a shared host another client's link is not the script's */
+static bool
+own_link(uint16_t conn_handle)
+{
+  return picoruby_ble_client.held && picoruby_btstack_link_member(&picoruby_ble_client, conn_handle);
+}
+
 uint8_t
 BLE_discover_primary_services(uint16_t conn_handle)
 {
+  if (!own_link(conn_handle)) return ERROR_CODE_UNKNOWN_CONNECTION_IDENTIFIER;
   return gatt_client_discover_primary_services(&gatt_handler, conn_handle);
 }
 
@@ -390,12 +426,14 @@ BLE_discover_characteristics_for_service(uint16_t conn_handle, uint16_t start_ha
     .uuid16 = 0,
     .uuid128 = { 0 }
   };
+  if (!own_link(conn_handle)) return ERROR_CODE_UNKNOWN_CONNECTION_IDENTIFIER;
   return gatt_client_discover_characteristics_for_service(&gatt_handler, conn_handle, &service);
 }
 
 uint8_t
 BLE_read_value_of_characteristic_using_value_handle(uint16_t conn_handle, uint16_t value_handle)
 {
+  if (!own_link(conn_handle)) return ERROR_CODE_UNKNOWN_CONNECTION_IDENTIFIER;
   return gatt_client_read_value_of_characteristic_using_value_handle(&gatt_handler, conn_handle, value_handle);
 }
 
@@ -410,17 +448,20 @@ BLE_discover_characteristic_descriptors(uint16_t conn_handle, uint16_t value_han
     .uuid16 = 0,
     .uuid128 = { 0 }
   };
+  if (!own_link(conn_handle)) return ERROR_CODE_UNKNOWN_CONNECTION_IDENTIFIER;
   return gatt_client_discover_characteristic_descriptors(&gatt_handler, conn_handle, &characteristic);
 }
 
 uint8_t
 BLE_write_value_of_characteristic_without_response(uint16_t conn_handle, uint16_t value_handle, const uint8_t *data, uint16_t size)
 {
+  if (!own_link(conn_handle)) return ERROR_CODE_UNKNOWN_CONNECTION_IDENTIFIER;
   return gatt_client_write_value_of_characteristic_without_response(conn_handle, value_handle, size, (uint8_t *)data);
 }
 
 uint8_t
 BLE_write_characteristic_descriptor_using_descriptor_handle(uint16_t conn_handle, uint16_t descriptor_handle, const uint8_t *data, uint16_t size)
 {
+  if (!own_link(conn_handle)) return ERROR_CODE_UNKNOWN_CONNECTION_IDENTIFIER;
   return gatt_client_write_characteristic_descriptor_using_descriptor_handle(&gatt_handler, conn_handle, descriptor_handle, size, (uint8_t *)data);
 }

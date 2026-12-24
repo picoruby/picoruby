@@ -343,27 +343,38 @@ join_order(picoruby_btstack_client_t **out, int max)
   return n;
 }
 
-/* Join the clients' databases. Returns the new database (malloc), NULL
- * when there is none or no memory. */
-static uint8_t *
-join_databases(void)
+static void
+clear_att_ranges(void)
 {
-  picoruby_btstack_client_t *order[8];
-  int n = join_order(order, 8);
-  size_t total = 3;
-  for (int i = 0; i < n; i++) total += db_size(order[i]->att_db);
   for (picoruby_btstack_client_t *c = clients; c; c = c->next) {
     c->att_base = 0;
     c->att_first = 0;
     c->att_last = 0;
   }
-  if (n == 0) return NULL;
+}
+
+/* Join the clients' databases into *joined (malloc; NULL when no client has
+ * one). false when there is no memory for it: then nothing has changed,
+ * the clients' handle ranges included, and the database in use stays. */
+static bool
+join_databases(uint8_t **joined)
+{
+  picoruby_btstack_client_t *order[8];
+  int n = join_order(order, 8);
+  size_t total = 3;
+  for (int i = 0; i < n; i++) total += db_size(order[i]->att_db);
+  if (n == 0) {
+    clear_att_ranges();
+    *joined = NULL;
+    return true;
+  }
 
   uint8_t *out = (uint8_t *)malloc(total);
   if (out == NULL) {
-    printf("BLE: no memory for the ATT database (%u bytes)\n", (unsigned)total);
-    return NULL;
+    printf("BLE: no memory for the ATT database (%u bytes); the previous one stays\n", (unsigned)total);
+    return false;
   }
+  clear_att_ranges();
   size_t pos = 0;
   out[pos++] = 0x01;              /* ATT_DB_VERSION */
   uint16_t base = 0;
@@ -425,7 +436,8 @@ join_databases(void)
   }
   out[pos++] = 0;
   out[pos++] = 0;
-  return out;
+  *joined = out;
+  return true;
 }
 
 static picoruby_btstack_client_t *
@@ -465,10 +477,21 @@ att_write(hci_con_handle_t conn, uint16_t handle, uint16_t mode, uint16_t offset
   return rc;
 }
 
+/* A database change could not be put in (no memory): tried again on the
+ * next change and when the HCI comes up */
+static bool db_pending;
+
 static void
 install_database(void)
 {
-  uint8_t *db = join_databases();
+  uint8_t *db;
+  if (!join_databases(&db)) {
+    /* the previous database and its handle ranges stay: a client that let
+     * go is no longer called (att_client_for takes holders only) */
+    db_pending = true;
+    return;
+  }
+  db_pending = false;
   att_set_db(db ? db : empty_db);
   free(joined_db);                /* the ATT server reads it only when asked */
   joined_db = db;
@@ -698,6 +721,7 @@ state_event(uint8_t state)
 {
   if (state == HCI_STATE_WORKING) {
     if (ready) return;
+    if (db_pending) install_database();   /* no link is up yet */
     ready = true;
     for (picoruby_btstack_client_t *c = clients; c; c = c->next) {
       if (c->held && c->on_ready) c->on_ready();

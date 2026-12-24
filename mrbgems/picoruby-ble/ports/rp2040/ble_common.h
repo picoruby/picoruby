@@ -33,6 +33,9 @@ void picoruby_ble_central_teardown(void);
 void picoruby_ble_central_yield(void);
 /* The connection setup ended (connected or not) */
 void picoruby_ble_central_proc_ended(void);
+/* The HCI went down: true when a connection setup was under way (and is
+ * forgotten now) */
+bool picoruby_ble_central_connect_lost(void);
 
 #ifdef __cplusplus
 }

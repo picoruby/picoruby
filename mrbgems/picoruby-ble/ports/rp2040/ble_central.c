@@ -19,6 +19,9 @@ static uint16_t scan_interval_ = 0x60;
 static uint16_t scan_window_ = 0x30;
 static uint8_t scanning_filter_policy_ = 0;
 static bool scan_wanted = false;
+/* A connection setup of ours is under way: its connection complete event
+ * has not come yet */
+static bool connect_pending = false;
 
 /**
  * @brief Set parameters for LE Scan
@@ -65,6 +68,7 @@ BLE_central_stop_scan(void){
 void
 picoruby_ble_central_proc_ended(void)
 {
+  connect_pending = false;
   if (scan_wanted) {
     scan_start();                 /* the setup turned the scan off */
   } else {
@@ -86,10 +90,21 @@ picoruby_ble_central_yield(void)
 {
 }
 
+/* The HCI went down (picoruby_ble_client's on_reset): a connection setup
+ * under way is gone without its event. true when there was one. */
+bool
+picoruby_ble_central_connect_lost(void)
+{
+  bool was = connect_pending;
+  connect_pending = false;
+  return was;
+}
+
 void
 picoruby_ble_central_teardown(void)
 {
   scan_wanted = false;
+  connect_pending = false;
   picoruby_btstack_unclaim(&picoruby_ble_client, PICORUBY_BTSTACK_PROC_CENTRAL);
 }
 
@@ -113,7 +128,13 @@ BLE_central_gap_connect(const uint8_t *addr, uint8_t addr_type)
   bd_addr_t peer;
   memcpy(peer, addr, 6);
   uint8_t rc = picoruby_btstack_connect(&picoruby_ble_client, peer, (bd_addr_type_t)addr_type);
-  if (rc != ERROR_CODE_SUCCESS && !scan_wanted) {
+  if (rc == ERROR_CODE_SUCCESS) {
+    connect_pending = true;
+  } else if (scan_wanted) {
+    /* picoruby_btstack_connect turned a scan of ours off before BTstack
+     * refused the connection: no setup will end to bring it back */
+    scan_start();
+  } else {
     picoruby_btstack_unclaim(&picoruby_ble_client, PICORUBY_BTSTACK_PROC_CENTRAL);
   }
   return rc;
