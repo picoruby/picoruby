@@ -122,5 +122,7 @@ class YAMLDocumentTest < Picotest::Test
   def test_anchor_before_a_value_on_the_line_below
     assert_equal({"a" => {"b" => 1}, "c" => {"b" => 1}}, YAML.load("a:\n  &x {b: 1}\nc: *x\n", aliases: true))
     assert_equal({"a" => "b: 1"}, YAML.load("a:\n  &x \"b: 1\"\n"))
+    assert_equal("text", YAML.load("&x\ttext\n"))
+    assert_equal({"a" => "text"}, YAML.load("a:\n  &x\ttext\n"))
   end
 end
