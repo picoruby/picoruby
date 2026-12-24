@@ -817,6 +817,8 @@ class Shell
         _echo(*args)
       when "_reboot"
         _reboot(*args)
+      when "_bootsel"
+        _bootsel(*args)
       when "_pwd"
         _pwd(*args)
       when "_cd"
@@ -882,8 +884,27 @@ class Shell
     puts
   end
 
+  # reboot [--bootloader]
+  #   --bootloader: restart in the BOOTSEL mode (RP2040 and RP2350)
   def _reboot(*args)
-    Machine.reboot 500
+    if args.empty?
+      Machine.reboot 500
+    elsif args.size == 1 && args[0] == "--bootloader"
+      begin
+        Machine.reboot 500, bootloader: true
+      rescue NotImplementedError => e
+        # Not a StandardError on mruby: the rescue of run_shell does not
+        # catch it, and the shell ends
+        puts e.message
+      end
+    else
+      puts "usage: reboot [--bootloader]"
+    end
+  end
+
+  # The same as reboot --bootloader
+  def _bootsel(*args)
+    _reboot("--bootloader")
   end
 
   def _pwd(*args)

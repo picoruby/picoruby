@@ -505,6 +505,17 @@ mrb_s__reboot(mrb_state *mrb, mrb_value self)
   return mrb_nil_value();
 }
 
+static mrb_value
+mrb_s__reboot_to_bootloader(mrb_state *mrb, mrb_value self)
+{
+#if defined(PICORB_PLATFORM_RP2)
+  Machine_reboot_to_bootloader();
+#else
+  mrb_raise(mrb, E_NOTIMP_ERROR, "Machine.reboot(bootloader: true) is not supported on this platform");
+#endif
+  return mrb_nil_value();
+}
+
 #if defined(PICORB_PLATFORM_POSIX)
 /* SIGINT for Ruby, on a POSIX process with no handler of its own (the
  * picoruby command; r2p2 has its shell's). The OS handler only notes the
@@ -706,6 +717,7 @@ mrb_picoruby_machine_gem_init(mrb_state* mrb)
 
   mrb_define_class_method_id(mrb, module_Machine, MRB_SYM(exit), mrb_s_exit, MRB_ARGS_OPT(1));
   mrb_define_class_method_id(mrb, module_Machine, MRB_SYM(_reboot), mrb_s__reboot, MRB_ARGS_NONE());
+  mrb_define_class_method_id(mrb, module_Machine, MRB_SYM(_reboot_to_bootloader), mrb_s__reboot_to_bootloader, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, module_Machine, MRB_SYM(check_signal), mrb_machine_check_signal, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, module_Machine, MRB_SYM(poll_signal), mrb_machine_poll_signal, MRB_ARGS_NONE());
 

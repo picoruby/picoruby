@@ -123,4 +123,9 @@ class MachineTest < Picotest::Test
       Machine.sleep(deep: false, source: MachineTestFakePin.new(5), level: GPIO::EDGE_FALL)
     end
   end
+
+  def test_bootloader_is_not_available_on_posix
+    skip "The bootloader exists on real hardware" unless Machine.posix?
+    assert_raise(NotImplementedError) { Machine.reboot(0, bootloader: true) }
+  end
 end

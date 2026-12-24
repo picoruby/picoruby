@@ -314,6 +314,17 @@ c_Machine__reboot(mrbc_vm *vm, mrbc_value *v, int argc)
 }
 
 static void
+c_Machine__reboot_to_bootloader(mrbc_vm *vm, mrbc_value *v, int argc)
+{
+#if defined(PICORB_PLATFORM_RP2)
+  Machine_reboot_to_bootloader();
+#else
+  mrbc_raise(vm, MRBC_CLASS(NotImplementedError), "Machine.reboot(bootloader: true) is not supported on this platform");
+#endif
+  SET_NIL_RETURN();
+}
+
+static void
 raise_interrupt(mrbc_vm *vm)
 {
   mrbc_class *interrupt = mrbc_get_class_by_name("Interrupt");
@@ -543,6 +554,7 @@ mrbc_machine_init(mrbc_vm *vm)
 
   mrbc_define_method(vm, module_Machine, "exit", c_Machine_exit);
   mrbc_define_method(vm, module_Machine, "_reboot", c_Machine__reboot);
+  mrbc_define_method(vm, module_Machine, "_reboot_to_bootloader", c_Machine__reboot_to_bootloader);
   mrbc_define_method(vm, module_Machine, "debug_puts", c_Machine_debug_puts);
   mrbc_define_method(vm, module_Machine, "check_signal", c_machine_check_signal);
   mrbc_define_method(vm, module_Machine, "poll_signal", c_machine_poll_signal);
