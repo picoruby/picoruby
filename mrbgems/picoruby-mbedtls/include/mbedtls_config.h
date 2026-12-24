@@ -108,6 +108,8 @@
 #define MBEDTLS_NO_PLATFORM_ENTROPY
 #define MBEDTLS_ENTROPY_HARDWARE_ALT
 #define MBEDTLS_HAVE_TIME
+/* X.509 verification checks the validity period against time() */
+#define MBEDTLS_HAVE_TIME_DATE
 #define MBEDTLS_PLATFORM_MS_TIME_ALT
 #define MBEDTLS_AES_FEWER_TABLES
 #define MBEDTLS_SSL_TLS_C

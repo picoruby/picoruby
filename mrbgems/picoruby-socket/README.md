@@ -139,6 +139,8 @@ ssl.close
 
 **Security Warning**: On RP2040 and RP2350, always set a CA certificate. Without a CA certificate, `VERIFY_PEER` does not verify the server certificate, and the connection continues.
 
+**Clock**: On RP2040 and RP2350, the verification compares the validity period of each certificate with the clock. Set the clock before the first connection. The `wifi_connect` command sets it from NTP. A script that connects by another method must use an RTC, the `ntpdate` command, or `Machine.set_hwclock`. Before that, the clock is in 1970, and the connection fails with `certificate verify failed: not yet valid (is the clock set?)`. An expired certificate fails with `certificate verify failed: expired`.
+
 #### Disable Certificate Verification (Not Recommended)
 
 ```ruby
