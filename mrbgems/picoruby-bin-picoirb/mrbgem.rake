@@ -61,12 +61,12 @@ MRuby::Gem::Specification.new 'picoruby-bin-picoirb' do |spec|
   # gemspec; nothing is compiled, since picoirb reads Ruby files only.
   gem_dir_default = "#{build.build_dir}/lib/picoruby/gems"
   unless Rake::Task.task_defined?("picoirb:gems")
-    desc "install the gems picoirb runs (GEM_DIR=dir, default build/host/lib/picoruby/gems)"
-    task "picoirb:gems" do
+    # Installs the gems that are not in gem_dir yet, and returns how many
+    install_gems = lambda do |gem_dir|
       require "bundler"
       require "digest"
       require "rubygems/package"
-      gem_dir = File.expand_path(ENV["GEM_DIR"] || gem_dir_default)
+      installed = 0
       text = File.read(lockfile)
       lock = Bundler::LockfileParser.new(text)
       cache_dir = File.join(gem_dir, "cache")
@@ -92,8 +92,32 @@ MRuby::Gem::Specification.new 'picoruby-bin-picoirb' do |spec|
         package.extract_files(target)
         File.write(spec_file, package.spec.to_ruby)
         puts "installed #{full_name}"
+        installed += 1
       end
+      installed
+    end
+
+    desc "install the gems picoirb runs (GEM_DIR=dir, default build/host/lib/picoruby/gems)"
+    task "picoirb:gems" do
+      gem_dir = File.expand_path(ENV["GEM_DIR"] || gem_dir_default)
+      install_gems.call(gem_dir)
       puts "picoirb gems are in #{gem_dir}"
     end
+
+    # A build installs them too, after it links picoirb: build/host, and
+    # the gems in it, go away with every clean. The build does not fail
+    # when it cannot (no network, no `gem` command): picoirb then names
+    # the missing gems at start, and `rake picoirb:gems` shows the error.
+    task "picoirb:gems:build" => exec do
+      begin
+        if 0 < install_gems.call(gem_dir_default)
+          puts "picoirb gems are in #{gem_dir_default}"
+        end
+      rescue StandardError, LoadError => e
+        warn "picoirb: the gems of IRB are not installed: #{e.message}"
+        warn "picoirb: the build goes on; run `rake picoirb:gems` to install them"
+      end
+    end
+    task :build => "picoirb:gems:build"
   end
 end
