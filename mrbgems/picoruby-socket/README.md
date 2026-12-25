@@ -158,8 +158,8 @@ ctx.verify_mode = SSLContext::VERIFY_NONE  # Disable verification
 
 #### Class Methods
 
-- `TCPSocket.new(host, port)` - Create new TCP connection
-- `TCPSocket.open(host, port)` - Alias for `new`
+- `TCPSocket.new(host, port, local_host = nil, local_port = nil)` - Create new TCP connection. The local address and port are for POSIX builds of the mruby VM
+- `TCPSocket.open(host, port, ...)` - As `new`. With a block, POSIX builds of the mruby VM yield the socket and close it afterwards
 - `TCPSocket.gethostbyname(host)` - Resolve hostname (simplified)
 
 #### Instance Methods
@@ -183,6 +183,8 @@ ctx.verify_mode = SSLContext::VERIFY_NONE  # Disable verification
 - `read_nonblock(maxlen, buf = nil, exception: true)` - What is there without waiting; nil when nothing is pending, `:wait_readable` with `exception: false`
 - `ready?` - Bytes are waiting to be read
 - `shutdown(how = Socket::SHUT_RDWR)` - End one or both directions (POSIX)
+- `setsockopt(level, optname, optval)`, `setsockopt(option)` - Set a socket option (POSIX builds of the mruby VM). `level` and `optname` are an Integer or a name, such as `:TCP, :NODELAY` or `Socket::IPPROTO_TCP, Socket::TCP_NODELAY`. `optval` is an Integer, `true`, `false`, or a String of the bytes of the value
+- `getsockopt(level, optname)` - The option as a `Socket::Option`, with `int`, `bool`, `data` and `unpack` (the same builds)
 - `do_not_reverse_lookup=` - Taken and kept; `peeraddr` never looks a name up
 - `fileno`, `to_io`, `wait_readable(timeout = nil)`, `wait_writable(timeout = nil)`, `sync=`, `autoclose=` - IO's, on POSIX
 
@@ -251,6 +253,7 @@ Subclass of BasicSocket that holds the constants, as in CRuby. Each is also in `
 - `Socket::SOCK_STREAM`, `Socket::SOCK_DGRAM`, `Socket::SOCK_RAW` - Socket types
 - `Socket::IPPROTO_IP`, `Socket::IPPROTO_TCP`, `Socket::IPPROTO_UDP` - Protocols
 - `Socket::SHUT_RD`, `Socket::SHUT_WR`, `Socket::SHUT_RDWR` - `shutdown` directions
+- `Socket::SOL_SOCKET`, `Socket::SO_*`, `Socket::TCP_NODELAY`, `Socket::TCP_KEEP*`, `Socket::IP_*` - Levels and options of `setsockopt`, as far as the platform has them (POSIX builds of the mruby VM)
 
 The values are the platform's on POSIX and lwIP's elsewhere.
 
