@@ -714,7 +714,13 @@ mrbc_time_comparison_failed(struct VM *vm)
 static void
 c_compare(struct VM *vm, mrbc_value v[], int argc)
 {
-  SET_INT_RETURN(mrbc_time_compare(v, &v[1]));
+  int order = mrbc_time_compare(v, &v[1]);
+  if (order == -2) {   /* no Time */
+    SET_NIL_RETURN();
+  }
+  else {
+    SET_INT_RETURN(order);
+  }
 }
 
 static void
