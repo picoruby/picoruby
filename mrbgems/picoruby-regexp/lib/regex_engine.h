@@ -100,4 +100,16 @@ typedef size_t (*regex_grapheme_end_fn)(const uint8_t *s, size_t len,
  * counts as a step against the step limit of the backtracker. */
 void regex_set_grapheme_end(regex_grapheme_end_fn fn);
 
+/* The codepoints of the character property that the n bytes at name
+ * spell: calls add with ctx and each range, from low to high and apart
+ * from each other. False, without a call, for a name it does not know. */
+typedef void (*regex_range_fn)(void *ctx, uint32_t lo, uint32_t hi);
+typedef bool (*regex_property_fn)(const char *name, size_t n,
+                                  regex_range_fn add, void *ctx);
+
+/* Sets the function that \p{...} asks for a name the engine does not
+ * have. Until it is set, only the names of the POSIX classes compile.
+ * Set it before any pattern compiles, at startup. */
+void regex_set_property(regex_property_fn fn);
+
 #endif /* REGEX_ENGINE_H */
