@@ -18,6 +18,7 @@ module YAML
   ALIASES_NOT_ENABLED: String
   LOAD_TAGS: Hash[String, String]
   DUMP_TAGS: Hash[untyped, String]
+  DOMAIN_TYPES: Hash[String, [String, Proc?]]
 
   interface _Reader
     def read: () -> String
@@ -43,7 +44,10 @@ module YAML
   def self.load_tags: () -> Hash[String, String]
   def self.dump_tags: () -> Hash[untyped, String]
   def self.add_tag: (String tag, Class klass) -> String
-  def self.remove_type: (String type_tag) -> nil
+  def self.domain_types: () -> Hash[String, [String, Proc?]]
+  def self.add_domain_type: (String domain, String type_tag) ?{ (*untyped) -> untyped } -> [String, Proc?]
+  def self.add_builtin_type: (String type_tag) ?{ (*untyped) -> untyped } -> [String, Proc?]
+  def self.remove_type: (String type_tag) -> [String, Proc?]?
 
   private def self.read_text: (String | _Reader) -> String
   private def self.read_file: (String) -> String
@@ -84,4 +88,9 @@ module YAML
   private def self.is_float?: (String) -> bool
   private def self.is_boolean?: (String) -> bool
   private def self.is_null?: (String) -> bool
+end
+
+class Object
+  def self.yaml_tag: (String url) -> String
+  def to_yaml: (?Hash[Symbol, untyped]? options) -> String
 end

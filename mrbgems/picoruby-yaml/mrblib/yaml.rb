@@ -96,9 +96,11 @@ module YAML
 
   # The tag tables of CRuby's YAML, for code that registers its classes in
   # them. No tag in a document is looked up here, and none but !binary is
-  # read. Constants, as a module of mruby/c holds no instance variable.
+  # read, so the block of a domain type is never called. Constants, as a
+  # module of mruby/c holds no instance variable.
   LOAD_TAGS = {} #: Hash[String, String]
   DUMP_TAGS = {} #: Hash[untyped, String]
+  DOMAIN_TYPES = {} #: Hash[String, [String, Proc?]]
 
   def self.load_tags
     LOAD_TAGS
@@ -113,10 +115,24 @@ module YAML
     dump_tags[klass] = tag
   end
 
-  # CRuby's remove_type removes a domain type (add_domain_type), not a tag
-  # of load_tags. YAML has no domain types, so there is nothing to remove.
+  def self.domain_types
+    DOMAIN_TYPES
+  end
+
+  def self.add_domain_type(domain, type_tag, &block)
+    key = "tag:#{domain}:#{type_tag}"
+    domain_types[key] = [key, block]
+    domain_types["tag:#{type_tag}"] = [key, block]
+  end
+
+  def self.add_builtin_type(type_tag, &block)
+    key = "tag:yaml.org,2002:#{type_tag}"
+    domain_types[key] = [key, block]
+  end
+
+  # Removes a domain type, not a tag of load_tags
   def self.remove_type(type_tag)
-    nil
+    domain_types.delete(type_tag)
   end
 
   # The text of a String, or of what an IO-like object reads
@@ -1035,5 +1051,16 @@ module YAML
 
   def self.is_null?(string)
     string.downcase == 'null'
+  end
+end
+
+class Object
+  def self.yaml_tag(url)
+    YAML.add_tag(url, self)
+  end
+
+  # YAML.dump(self); the options are taken and not used, as dump's
+  def to_yaml(options = nil)
+    YAML.dump(self)
   end
 end
