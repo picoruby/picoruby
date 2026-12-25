@@ -467,6 +467,11 @@ att_read(hci_con_handle_t conn, uint16_t handle, uint16_t offset, uint8_t *buffe
 static int
 att_write(hci_con_handle_t conn, uint16_t handle, uint16_t mode, uint16_t offset, uint8_t *buffer, uint16_t buffer_size)
 {
+  /* Handle 0 is BTstack's transaction control for a prepared write, not an
+   * attribute: ATT_TRANSACTION_MODE_VALIDATE (its result is the Execute
+   * Write's), EXECUTE and CANCEL. No client acts on it (each takes the
+   * prepared parts as they come), as before the host was shared. */
+  if (handle == 0) return 0;
   picoruby_btstack_client_t *c = att_client_for(handle);
   /* BTstack calls this for dynamic attributes only: no client means nobody
    * would receive the data (a client let go, or its database changed and
