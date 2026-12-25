@@ -39,7 +39,7 @@ with CRuby's grammar and errors. A Time
 converts with `utc`/`gmtime` (in place), `getutc`/`getgm`, `localtime` and
 `getlocal`. `utc?`, `utc_offset`, `zone`, `yday`, `dst?` and `to_a` report
 the fields; `zone` is `"UTC"`, the platform's abbreviation for a local
-time, or nil for a fixed offset. `Time.at` takes a Float or a second
+time, or nil for a fixed offset. `Time.at` takes a Time, a Float or a second
 argument in `:millisecond`, `:usec` or `:nsec`. `strftime` is written in
 Ruby with CRuby's conversions and flags, so every target formats alike;
 it is the `Time::Strftime` mixin, which a Date or DateTime with the same

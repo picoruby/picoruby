@@ -422,6 +422,36 @@ class TimeTest < Picotest::Test
     assert_equal(1, Time.at(1.25).to_i)
   end
 
+  def test_at_with_a_time
+    utc = Time.at(1741064767, 123456).utc
+    t = Time.at(utc)
+    assert_equal(utc, t)
+    assert_equal(123456, t.usec)
+    assert_true(t.utc?)
+
+    fixed = Time.new(2025, 3, 4, 5, 6, 7, "+09:00")
+    t = Time.at(fixed)
+    assert_equal(fixed, t)
+    assert_equal(5, t.hour)
+    assert_equal(32400, t.utc_offset)
+
+    # before 1970, with a fraction
+    assert_equal(Time.at(-0.5), Time.at(Time.at(-0.5)))
+
+    # a Time of its own
+    local = Time.at(0)
+    t = Time.at(local)
+    t.utc
+    assert_true(t.utc?)
+    assert_false(local.utc?)
+  end
+
+  def test_at_with_a_time_and_a_fraction
+    t = Time.at(0)
+    assert_raise(TypeError) { Time.at(t, 1) }
+    assert_raise(TypeError) { Time.at(t, 1, :usec) }
+  end
+
   def test_eql_and_hash
     a = Time.at(1741064767)
     b = Time.at(1741064767)
