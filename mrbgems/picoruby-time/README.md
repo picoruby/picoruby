@@ -44,5 +44,6 @@ argument in `:millisecond`, `:usec` or `:nsec`. `strftime` is written in
 Ruby with CRuby's conversions and flags, so every target formats alike;
 it is the `Time::Strftime` mixin, which a Date or DateTime with the same
 field readers (`year` … `to_i`) can include. `iso8601`/`xmlschema`,
-`round`, `floor`, `ceil`, `eql?`, `hash`, `day`, `month`, `nsec` and
-`subsec` come with it.
+`round`, `floor`, `ceil`, `eql?`, `hash`, `day`, `month`, `nsec`,
+`subsec`, `tv_sec`, `tv_usec`, `tv_nsec` and `ctime`/`asctime` come with it,
+and `to_r` where the build has Rational.
