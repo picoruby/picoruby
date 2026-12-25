@@ -59,6 +59,22 @@ class Time
     usec * 1000
   end
 
+  alias tv_sec to_i
+  alias tv_usec usec
+  alias tv_nsec nsec
+
+  # the exact time in seconds, which to_f rounds
+  def to_r
+    raise NotImplementedError, "Time#to_r needs Rational" unless Object.const_defined?(:Rational)
+    Rational(to_i, 1) + Rational(usec, 1000000)
+  end
+
+  # "Tue Mar  4 05:06:07 2025"
+  def ctime
+    strftime("%a %b %e %H:%M:%S %Y")
+  end
+  alias asctime ctime
+
   def subsec
     u = usec
     return 0 if u == 0
