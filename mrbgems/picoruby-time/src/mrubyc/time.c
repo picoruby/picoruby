@@ -16,6 +16,7 @@ typedef struct
   void (*time_now)(mrbc_vm *vm, mrbc_value *v, int argc);
 } prb_time_methods;
 
+static mrbc_class *class_Time;
 static mrbc_class *class_TimeMethods;
 
 static mrbc_int_t
@@ -326,7 +327,7 @@ time_from_string(struct VM *vm, mrbc_value v[], const mrbc_value *str, const mrb
   SET_RETURN(time);
 }
 
-/* Time.at(seconds), Time.at(seconds, usec), Time.at(seconds, sub, unit)
+/* Time.at(time), Time.at(seconds), Time.at(seconds, usec), Time.at(seconds, sub, unit)
  * with unit :millisecond, :usec/:microsecond or :nsec/:nanosecond */
 static void
 c_at(struct VM *vm, mrbc_value v[], int argc)
@@ -340,6 +341,10 @@ c_at(struct VM *vm, mrbc_value v[], int argc)
     us = (mrbc_int_t)(v[1].d * USEC + (v[1].d < 0 ? -0.5 : 0.5));
   } else if (v[1].tt == MRBC_TT_INTEGER) {
     us = (mrbc_int_t)v[1].i * USEC;
+  } else if (argc == 1 && v[1].tt == MRBC_TT_OBJECT && mrbc_obj_is_kind_of(&v[1], class_Time)) {
+    const PICORB_TIME *from = (const PICORB_TIME *)v[1].instance->data;
+    SET_RETURN(new_from_unixtime_us_like(vm, v, from->unixtime_us - unixtime_offset * USEC, from));
+    return;
   } else {
     mrbc_raise(vm, MRBC_CLASS(TypeError), "can't convert into an exact number");
     return;
@@ -854,7 +859,7 @@ c_time_methods(mrbc_vm *vm, mrbc_value v[], int argc)
 void
 mrbc_time_init(mrbc_vm *vm)
 {
-  mrbc_class *class_Time = mrbc_define_class(vm, "Time", mrbc_class_object);
+  class_Time = mrbc_define_class(vm, "Time", mrbc_class_object);
   class_TimeMethods = mrbc_define_class_under(vm, class_Time, "TimeMethods", mrbc_class_object);
   /* an internal table of C functions */
   picorb_define_nocopy(vm, class_TimeMethods);
