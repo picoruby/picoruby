@@ -782,35 +782,70 @@ mrb_time_hash(mrb_state *mrb, mrb_value self)
   return mrb_int_value(mrb, (mrb_int)(us ^ (us >> 32)));
 }
 
+#define NOT_COMPARABLE (-2)
+
+/* -1, 0 or 1 for another Time, NOT_COMPARABLE for anything else */
 static int
 mrb_time_compare(mrb_state *mrb, mrb_value self, mrb_value other)
 {
-  if (!mrb_obj_is_instance_of(mrb, other, mrb_obj_class(mrb, self))) {
-    return -2;
-  }
-  int64_t other_unixtime_us = ((PICORB_TIME *)DATA_PTR(other))->unixtime_us;
+  const PICORB_TIME *data = (const PICORB_TIME *)mrb_data_check_get_ptr(mrb, other, &mrb_time_type);
+  if (!data) return NOT_COMPARABLE;
+  int64_t other_unixtime_us = data->unixtime_us;
   int64_t self_unixtime_us = ((PICORB_TIME *)DATA_PTR(self))->unixtime_us;
-  if (self_unixtime_us < other_unixtime_us) {
-    return -1;
-  } else if (other_unixtime_us < self_unixtime_us) {
-    return 1;
-  } else {
-    return 0;
-  }
+  if (self_unixtime_us < other_unixtime_us) return -1;
+  if (other_unixtime_us < self_unixtime_us) return 1;
+  return 0;
 }
 
-static void
-mrb_time_comparison_failed(mrb_state *mrb)
+/* The sign of what a <=> returned */
+static int
+answer_sign(mrb_state *mrb, mrb_value answer)
 {
-  mrb_raise(mrb, E_ARGUMENT_ERROR, "comparison of Time failed");
+  if (mrb_integer_p(answer)) {
+    mrb_int n = mrb_integer(answer);
+    return (0 < n) - (n < 0);
+  }
+  mrb_value zero = mrb_int_value(mrb, 0);
+  if (mrb_test(mrb_funcall_id(mrb, answer, MRB_OPSYM(gt), 1, zero))) return 1;
+  if (mrb_test(mrb_funcall_id(mrb, answer, MRB_OPSYM(lt), 1, zero))) return -1;
+  return 0;
 }
 
+/* An object that is no Time is asked for its own <=>, as in CRuby. nil when
+ * it has no answer, or when it asks this Time back. */
 static mrb_value
 mrb_compare(mrb_state *mrb, mrb_value self)
 {
   mrb_value other;
   mrb_get_args(mrb, "o", &other);
-  return mrb_int_value(mrb, mrb_time_compare(mrb, self, other));
+  int order = mrb_time_compare(mrb, self, other);
+  if (order != NOT_COMPARABLE) return mrb_int_value(mrb, order);
+  if (MRB_RECURSIVE_BINARY_P(mrb, MRB_OPSYM(cmp), self, other)) return mrb_nil_value();
+  mrb_value answer = mrb_funcall_id(mrb, other, MRB_OPSYM(cmp), 1, self);
+  if (mrb_nil_p(answer)) return answer;
+  return mrb_int_value(mrb, -answer_sign(mrb, answer));
+}
+
+/* As mrb_time_compare, and through <=> for what is no Time */
+static int
+time_order(mrb_state *mrb, mrb_value self, mrb_value other)
+{
+  int order = mrb_time_compare(mrb, self, other);
+  if (order != NOT_COMPARABLE) return order;
+  mrb_value answer = mrb_funcall_id(mrb, self, MRB_OPSYM(cmp), 1, other);
+  return mrb_nil_p(answer) ? NOT_COMPARABLE : answer_sign(mrb, answer);
+}
+
+static int
+time_order_or_raise(mrb_state *mrb, mrb_value self)
+{
+  mrb_value other;
+  mrb_get_args(mrb, "o", &other);
+  int order = time_order(mrb, self, other);
+  if (order == NOT_COMPARABLE) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "comparison of Time with %Y failed", other);
+  }
+  return order;
 }
 
 static mrb_value
@@ -818,80 +853,31 @@ mrb_eq(mrb_state *mrb, mrb_value self)
 {
   mrb_value other;
   mrb_get_args(mrb, "o", &other);
-  switch (mrb_time_compare(mrb, self, other)) {
-    case 0:
-      return mrb_true_value();
-    default:
-      return mrb_false_value();
-  }
+  return mrb_bool_value(time_order(mrb, self, other) == 0);
 }
 
 static mrb_value
 mrb_lt(mrb_state *mrb, mrb_value self)
 {
-  mrb_value other;
-  mrb_get_args(mrb, "o", &other);
-  switch (mrb_time_compare(mrb, self, other)) {
-    case -1:
-      return mrb_true_value();
-    case 0:
-    case 1:
-      return mrb_false_value();
-    default:
-      mrb_time_comparison_failed(mrb);
-      return mrb_nil_value();
-  }
+  return mrb_bool_value(time_order_or_raise(mrb, self) < 0);
 }
 
 static mrb_value
 mrb_lte(mrb_state *mrb, mrb_value self)
 {
-  mrb_value other;
-  mrb_get_args(mrb, "o", &other);
-  switch (mrb_time_compare(mrb, self, other)) {
-    case -1:
-    case 0:
-      return mrb_true_value();
-    case 1:
-      return mrb_false_value();
-    default:
-      mrb_time_comparison_failed(mrb);
-      return mrb_nil_value();
-  }
+  return mrb_bool_value(time_order_or_raise(mrb, self) <= 0);
 }
 
 static mrb_value
 mrb_gt(mrb_state *mrb, mrb_value self)
 {
-  mrb_value other;
-  mrb_get_args(mrb, "o", &other);
-  switch (mrb_time_compare(mrb, self, other)) {
-    case -1:
-    case 0:
-      return mrb_false_value();
-    case 1:
-      return mrb_true_value();
-    default:
-      mrb_time_comparison_failed(mrb);
-      return mrb_nil_value();
-  }
+  return mrb_bool_value(0 < time_order_or_raise(mrb, self));
 }
 
 static mrb_value
 mrb_gte(mrb_state *mrb, mrb_value self)
 {
-  mrb_value other;
-  mrb_get_args(mrb, "o", &other);
-  switch (mrb_time_compare(mrb, self, other)) {
-    case -1:
-      return mrb_false_value();
-    case 0:
-    case 1:
-      return mrb_true_value();
-    default:
-      mrb_time_comparison_failed(mrb);
-      return mrb_nil_value();
-  }
+  return mrb_bool_value(0 <= time_order_or_raise(mrb, self));
 }
 
 static mrb_value
