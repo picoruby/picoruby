@@ -312,4 +312,212 @@ class MarshalTest < Picotest::Test
     assert_raise(RangeError) { Marshal.load("\x04\x08l+\x09\x00\x00\x00\x00\x00\x00\x00\x80") }
     assert_raise(RangeError) { Marshal.load("\x04\x08l-\x09\x01\x00\x00\x00\x00\x00\x00\x80") }
   end
+
+  def encodings?
+    "".respond_to?(:force_encoding)
+  end
+
+  # The bytes are those of CRuby's Marshal.dump
+  def test_marshal_string_keeps_its_encoding
+    return unless encodings?
+    utf8 = "\xC3\xA9"
+    binary = "\xC3\xA9".b
+    assert_equal "\x04\x08I\"\x07\xC3\xA9\x06:\x06ET".b, Marshal.dump(utf8)
+    assert_equal "\x04\x08\"\x07\xC3\xA9".b, Marshal.dump(binary)
+    loaded = Marshal.load(Marshal.dump([utf8, binary, "a"]))
+    assert_equal [utf8, binary, "a"], loaded
+    assert_equal ["UTF-8", "ASCII-8BIT", "UTF-8"], loaded.map { |str| str.encoding.to_s }
+  end
+
+  def test_marshal_dump_is_binary
+    return unless encodings?
+    [1, "\xC3\xA9", [:a, nil]].each do |obj|
+      assert_equal "ASCII-8BIT", Marshal.dump(obj).encoding.to_s
+    end
+  end
+
+  # The encoding of what is loaded is not that of the data
+  def test_marshal_load_of_data_in_utf8
+    return unless encodings?
+    data = "\x04\x08[\x08I\"\x07\xC3\xA9\x06:\x06ETf\x081.5\"\x07\xC3\xA9"
+    assert_equal ["\xC3\xA9", 1.5, "\xC3\xA9".b], Marshal.load(data)
+  end
+
+  class Word
+    attr_reader :text
+    def initialize(text)
+      @text = text
+    end
+
+    def _dump(_level)
+      @text
+    end
+
+    def self._load(str)
+      new(str)
+    end
+  end
+
+  def test_marshal_userdef_keeps_the_encoding
+    return unless objects? && encodings?
+    data = Marshal.dump(Word.new("\xC3\xA9"))
+    assert_equal "\x04\x08Iu:\x16MarshalTest::Word\x07\xC3\xA9\x06:\x06ET".b, data
+    assert_equal "\xC3\xA9", Marshal.load(data).text
+    assert_equal "\xC3\xA9".b, Marshal.load(Marshal.dump(Word.new("\xC3\xA9".b))).text
+  end
+
+  def test_marshal_time_bytes_as_cruby
+    return unless objects?
+    assert_equal "\x04\x08Iu:\x09Time\x0D \x80\x11\xC0\x00\x00\x00\x00\x06:\x09zoneI\"\x08UTC\x06:\x06EF".b,
+                 Marshal.dump(Time.at(0).utc)
+    assert_equal "\x04\x08Iu:\x09Time\x0D\xD6\xE9\x1E\x80\x05\x00@5\x07:\x0Boffseti\x02\x90~:\x09zone0".b,
+                 Marshal.dump(Time.at(1700000000, 5).getlocal(32400))
+  end
+
+  def test_marshal_time_round_trip
+    return unless objects?
+    [Time.at(0).utc, Time.at(1700000000, 123456).utc, Time.at(-5).utc, Time.at(1700000000, 5),
+     Time.at(1700000000).getlocal(32400), Time.at(1700000000).getlocal(-12600)].each do |time|
+      loaded = Marshal.load(Marshal.dump(time))
+      assert_equal time, loaded
+      assert_equal time.usec, loaded.usec
+      assert_equal time.utc?, loaded.utc?
+      assert_equal time.utc_offset, loaded.utc_offset
+    end
+    time = Time.at(0).utc
+    assert_equal [time, "a", { "at" => time }], Marshal.load(Marshal.dump([time, "a", { "at" => time }]))
+  end
+
+  # with nanoseconds, which Time here does not keep
+  def test_marshal_load_time_dumped_by_cruby
+    return unless objects?
+    data = "\x04\x08Iu:\x09Time\x0D\xD6\xE9\x1E\xC0@\xE2A5\x09:\x0Dnano_numi\x02\x15\x03:\x0Dnano_deni\x06" \
+           ":\x0Dsubmicro\"\x07x\x90:\x09zoneI\"\x08UTC\x06:\x06EF"
+    time = Marshal.load(data)
+    assert_equal 1700000000, time.to_i
+    assert_equal 123456, time.usec
+    assert_equal true, time.utc?
+  end
+
+  class NoLoad
+    def _dump(_level)
+      ""
+    end
+  end
+
+  def test_marshal_load_without__load_raises_type_error
+    return unless objects?
+    data = Marshal.dump(NoLoad.new)
+    assert_raise(TypeError) { Marshal.load(data) }
+  end
+
+  # CRuby writes an object once and as '@' and its number after that. An
+  # object has its number before what is in it.
+  def test_marshal_load_links
+    a = Marshal.load("\x04\x08[\x08I\"\x06x\x06:\x06ET@\x06[\x06@\x06")
+    assert_equal ["x", "x", ["x"]], a
+    assert_equal a[0].object_id, a[1].object_id
+    assert_equal a[0].object_id, a[2][0].object_id
+    assert_equal [{ "x" => "x" }, "x", { "x" => "x" }],
+                 Marshal.load("\x04\x08[\x08{\x06I\"\x06x\x06:\x06ETI\"\x06x\x06;\x00T@\x08@\x06")
+    assert_equal [1.5, "x", 1.5, "x"], Marshal.load("\x04\x08[\x09f\x081.5I\"\x06x\x06:\x06ET@\x06@\x07")
+    a = Marshal.load("\x04\x08[\x06@\x00")
+    assert_equal a.object_id, a[0].object_id
+    assert_raise(ArgumentError) { Marshal.load("\x04\x08[\x06@\x06") }
+    assert_raise(ArgumentError) { Marshal.load("\x04\x08[\x06@\xFA") }
+  end
+
+  def test_marshal_load_link_after_a_wide_integer
+    return unless wide_ints?
+    n = 1 << 40
+    assert_equal [n, "x", n, "x"],
+                 Marshal.load("\x04\x08[\x09l+\x08\x00\x00\x00\x00\x00\x01I\"\x06x\x06:\x06ET@\x06@\x07")
+  end
+
+  def load_hex(hex)
+    Marshal.load([hex].pack("H*"))
+  end
+
+  # What each kind of object counts for, as CRuby dumped them
+  def test_marshal_load_links_to_objects
+    return unless objects?
+    a = load_hex("04085b076f3a174d61727368616c546573743a3a506f696e74073a07407849220678063a0645543a07407940064007")
+    assert_equal "x", a[0].x
+    assert_true a[0].y.equal?(a[0])
+    assert_true a[1].equal?(a[0].x)
+    a = load_hex("04085b09553a164d61727368616c546573743a3a506169725b0749220671063a0645543a0a657874726149220678063b065440094006")
+    assert_equal ["q", "x", "x"], [a[0].a, a[1], a[2]]
+    assert_true a[3].equal?(a[0])
+    a = load_hex("04085b0949753a164d61727368616c546573743a3a576f72640677063a06455449220678063b065440074006")
+    assert_equal ["w", "x", "x"], [a[0].text, a[1], a[2]]
+    assert_true a[3].equal?(a[0])
+    a = load_hex("04085b096f3a1d4d61727368616c546573743a3a5461676765644572726f72083a096d6573674922066d063a0645543a076274303a09407461673a067449220678063b075440064008")
+    assert_equal ["m", "x", "x"], [a[0].message, a[1], a[3]]
+    assert_true a[2].equal?(a[0])
+    assert_equal [String, "x", String, Kernel, "x", Kernel], load_hex("04085b0b630b537472696e6749220678063a06455440066d0b4b65726e656c40074008")
+    assert_equal [Time.at(0).utc, "x", Time.at(0).utc, "x"], load_hex("04085b0949753a0954696d650d208011c000000000063a097a6f6e65492208555443063a06454649220678063b075440074008")
+    assert_equal [Time.at(0).utc, Time.at(1).utc], load_hex("04085b0749753a0954696d650d208011c000000000063a097a6f6e65492208555443063a06454649753b000d208011c000001000063b064006")
+  end
+
+  # Years the 8 bytes cannot hold: before 1900 and after 67435
+  def test_marshal_time_far_years
+    return unless objects?
+    [[1800, "040849753a0954696d650f600400c0000000000664063a097a6f6e65492208555443063a064546"],
+     [70000, "040849753a0954696d651060c4ffff0000000007050a063a097a6f6e65492208555443063a064546"]].each do |year, hex|
+      time = Time.utc(year, 2, 3)
+      assert_equal time, load_hex(hex)
+      assert_equal [hex], Marshal.dump(time).unpack("H*")
+    end
+    [1899, 1900, 67435, 67436].each do |year|
+      assert_equal year, Marshal.load(Marshal.dump(Time.utc(year, 2, 3))).year
+    end
+  end
+
+  # utc alone does not make a class a Time
+  class NotTime
+    def self.utc(*_args)
+      :not_a_time
+    end
+
+    def _dump(_level)
+      " \x80\x11\xC0\x00\x00\x00\x00"
+    end
+  end
+
+  def test_marshal_load_time_classes_only
+    return unless objects?
+    data = Marshal.dump(NotTime.new)
+    assert_raise(TypeError) { Marshal.load(data) }
+    MarshalTest.const_set(:SubTime, Class.new(Time))     # no Time on mruby/c
+    loaded = Marshal.load(Marshal.dump(SubTime.at(5)))
+    assert_equal SubTime, loaded.class
+    assert_equal 5, loaded.to_i
+  end
+
+  def test_marshal_time_keeps_its_instance_variables
+    return unless objects?
+    time = Time.at(0).utc
+    time.instance_variable_set(:@a, 1)
+    time.instance_variable_set(:@b, "s")
+    data = Marshal.dump(time)
+    head = "\x04\x08Iu:\x09Time\x0D \x80\x11\xC0\x00\x00\x00\x00\x08:\x07@ai\x06:\x07@bI\"\x06s\x06:\x06ET".b
+    assert_equal head, data.byteslice(0, head.bytesize)
+    loaded = Marshal.load(data)
+    assert_equal time, loaded
+    assert_equal [:@a, :@b], loaded.instance_variables
+    assert_equal "s", loaded.instance_variable_get(:@b)
+    time = Time.at(0).getlocal(32400)
+    time.instance_variable_set(:@a, 1)
+    loaded = Marshal.load(Marshal.dump(time))
+    assert_equal 32400, loaded.utc_offset
+    assert_equal 1, loaded.instance_variable_get(:@a)
+    time.instance_variable_set(:@a, [time])
+    assert_raise(ArgumentError) { Marshal.dump(time) }
+  end
+
+  def test_marshal_load_negative_length
+    ["f\xFA", "\"\xFA", ":\xFA", "[\xFA", "{\xFA", "l+\xFA"].each do |record|
+      assert_raise(ArgumentError) { Marshal.load("\x04\x08" + record) }
+    end
+  end
 end

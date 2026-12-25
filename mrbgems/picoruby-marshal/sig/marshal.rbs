@@ -13,6 +13,7 @@ module Marshal
   TYPE_HASH: String
   TYPE_IVAR: String
   TYPE_SYMLINK: String
+  TYPE_LINK: String
   TYPE_OBJECT: String
   TYPE_USERDEF: String
   TYPE_USRMARSHAL: String
@@ -36,26 +37,36 @@ module Marshal
   private def self.dump_symbol: (Symbol sym) -> String
   private def self.dump_array: (untyped ary) -> String
   private def self.dump_hash: (untyped hash) -> String
-  private def self.load_object: (String data, Integer pos, Array[Symbol] symbols) -> [marshalable, Integer]
+  private def self.load_object: (String data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [marshalable, Integer]
   private def self.load_integer: (String data, Integer pos) -> [Integer, Integer]
   private def self.decode_fixnum: (String data, Integer pos) -> [Integer, Integer]
+  private def self.decode_length: (String data, Integer pos) -> [Integer, Integer]
   private def self.load_bignum: (String data, Integer pos) -> [Integer, Integer]
   private def self.load_float: (String data, Integer pos) -> [Float, Integer]
   private def self.load_string: (String data, Integer pos) -> [String, Integer]
   private def self.load_symbol: (String data, Integer pos, Array[Symbol] symbols) -> [Symbol, Integer]
   private def self.load_symlink: (String data, Integer pos, Array[Symbol] symbols) -> [Symbol, Integer]
-  private def self.load_array: (String data, Integer pos, Array[Symbol] symbols) -> [Array[marshalable], Integer]
-  private def self.load_hash: (String data, Integer pos, Array[Symbol] symbols) -> [Hash[marshalable, marshalable], Integer]
-  private def self.load_ivar: (String data, Integer pos, Array[Symbol] symbols) -> [marshalable, Integer]
+  private def self.load_link: (String data, Integer pos, Array[untyped] objects) -> [untyped, Integer]
+  private def self.load_array: (String data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [Array[marshalable], Integer]
+  private def self.load_hash: (String data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [Hash[marshalable, marshalable], Integer]
+  private def self.load_ivar: (String data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [marshalable, Integer]
   private def self.dump_other: (untyped obj) -> String
   private def self.class_path: (Module mod) -> String
   private def self.dump_bytes: (String str) -> String
+  private def self.tag_encoding: (String str, String name) -> String
+  private def self.with_encoding: (String str, String record) -> String
+  private def self.dump_time: (Time time) -> String
+  private def self.dump_year_beyond: (Integer n) -> String
+  private def self.load_year_beyond: (String bytes) -> Integer
+  private def self.time_class?: (untyped klass) -> bool
+  private def self.load_time: (untyped klass, String bytes, Integer? offset) -> Time
+  private def self.load_userdef: (untyped klass, String str, Hash[Symbol, untyped] ivars) -> untyped
   private def self.no_ivar_state?: (untyped obj) -> bool
   private def self.dump_nested: (untyped obj) { () -> String } -> String
   private def self.dump_plain_object: (untyped obj) -> String
-  private def self.load_typed_symbol: (String data, Integer pos, Array[Symbol] symbols) -> [String, Integer]
+  private def self.load_typed_symbol: (String data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [String, Integer]
   private def self.load_class_or_module: (String data, Integer pos, String type) -> [Module, Integer]
   private def self.path_to_class: (String name) -> untyped
   private def self.allocate: (untyped klass) -> untyped
-  private def self.load_plain_object: (String data, Integer pos, Array[Symbol] symbols) -> [untyped, Integer]
+  private def self.load_plain_object: (String data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [untyped, Integer]
 end
