@@ -1,0 +1,199 @@
+module OpenSSL
+  module Buffering
+    include Enumerable[String]
+
+    BLOCK_SIZE: Integer
+
+    @eof: bool
+    @rbuffer: String
+    @writing: bool
+
+    def sync: () -> true
+    def sync=: (untyped v) -> untyped
+    def read: (?Integer? size, ?String? buf) -> String?
+    def readpartial: (Integer maxlen, ?String? buf) -> String
+    def read_nonblock: (Integer maxlen, ?String? buf, ?exception: bool) -> (String | Symbol | nil)
+    def gets: (?String? eol, ?Integer? limit, ?chomp: bool) -> String?
+    def readline: (?String? eol, ?chomp: bool) -> String
+    def readlines: (?String? eol) -> Array[String]
+    def each: (?String? eol) { (String) -> void } -> nil
+    def each_line: (?String? eol) { (String) -> void } -> nil
+    def getc: () -> String?
+    def readchar: () -> String
+    def getbyte: () -> Integer?
+    def readbyte: () -> Integer
+    def each_byte: () { (Integer) -> void } -> nil
+    def ungetc: (String | Integer c) -> nil
+    def eof?: () -> bool
+    def eof: () -> bool
+    def write: (*untyped strs) -> Integer
+    def write_nonblock: (untyped str, ?exception: bool) -> (Integer | Symbol)
+    def <<: (untyped str) -> self
+    def puts: (*untyped args) -> nil
+    def print: (*untyped args) -> nil
+    def printf: (String format, *untyped args) -> nil
+    def flush: () -> self
+    def close: () -> nil
+
+    # of the class that includes this
+    def sysread: (Integer length, ?String? buf) -> String
+    def sysclose: () -> nil
+    private def __try_read: (Integer length) -> (String | Symbol | nil)
+    private def __try_write: (String str, Integer from) -> (Integer | Symbol)
+    private def __wait: (Symbol what) -> untyped
+    private def __would_block: (Symbol what, bool exception) -> Symbol
+    private def __fill: (String? buf, String str) -> String
+
+    private def __buffering_init: () -> void
+    private def __check_length: (Integer n) -> void
+    private def __fill_rbuffer: () -> void
+    private def __begin_write: () -> void
+    private def __take: (Integer size) -> String
+    private def __write_all: (String str) -> Integer
+    private def __puts_into: (String s, Array[untyped] args) -> void
+  end
+
+  module SSL
+    VERIFY_NONE: Integer
+    VERIFY_PEER: Integer
+    VERIFY_FAIL_IF_NO_PEER_CERT: Integer
+    VERIFY_CLIENT_ONCE: Integer
+    SSL2_VERSION: Integer
+    SSL3_VERSION: Integer
+    TLS1_VERSION: Integer
+    TLS1_1_VERSION: Integer
+    TLS1_2_VERSION: Integer
+    TLS1_3_VERSION: Integer
+    OP_ALL: Integer
+    OP_DONT_INSERT_EMPTY_FRAGMENTS: Integer
+    OP_NO_COMPRESSION: Integer
+    OP_NO_TICKET: Integer
+    OP_NO_RENEGOTIATION: Integer
+    OP_CIPHER_SERVER_PREFERENCE: Integer
+    OP_LEGACY_SERVER_CONNECT: Integer
+    OP_IGNORE_UNEXPECTED_EOF: Integer
+    OP_NO_SSLv2: Integer
+    OP_NO_SSLv3: Integer
+    OP_NO_TLSv1: Integer
+    OP_NO_TLSv1_1: Integer
+    OP_NO_TLSv1_2: Integer
+    OP_NO_TLSv1_3: Integer
+
+    class SSLError < OpenSSLError
+    end
+
+    class SSLErrorWaitReadable < SSLError
+      include IO::WaitReadable
+    end
+
+    class SSLErrorWaitWritable < SSLError
+      include IO::WaitWritable
+    end
+
+    class SSLContext
+      type version = Integer | String | Symbol | nil
+
+      DEFAULT_PARAMS: Hash[Symbol, untyped]
+      VERSIONS: Hash[String, Integer]
+      SESSION_CACHE_OFF: Integer
+      SESSION_CACHE_CLIENT: Integer
+      SESSION_CACHE_SERVER: Integer
+      SESSION_CACHE_BOTH: Integer
+      SESSION_CACHE_NO_INTERNAL_STORE: Integer
+
+      @default_ca: bool?
+
+      attr_accessor verify_hostname: bool
+      attr_accessor ca_file: String?
+      attr_accessor ca_path: String?
+      attr_reader verify_depth: Integer?
+      attr_reader alpn_protocols: Array[String]?
+      attr_reader timeout: Integer?
+      attr_accessor ssl_timeout: Integer?
+      attr_accessor verify_mode: Integer
+      attr_accessor options: Integer
+      attr_accessor session_cache_mode: Integer
+
+      def initialize: (?(String | Symbol)? version) -> void
+      def set_params: (?Hash[Symbol, untyped] params) -> Hash[Symbol, untyped]
+      def setup: () -> true?
+      private def __freeze: () -> self
+      def verify_depth=: (Integer? depth) -> Integer?
+      def min_version=: (version version) -> version
+      def max_version=: (version version) -> version
+      def ssl_version=: (String | Symbol name) -> (String | Symbol)
+      def ciphers=: (untyped list) -> untyped
+      def ciphersuites=: (untyped list) -> untyped
+      def alpn_protocols=: (Array[String]? names) -> Array[String]?
+      def timeout=: (Integer? v) -> Integer?
+      def cert: () -> nil
+      def cert=: (untyped v) -> untyped
+      def key: () -> nil
+      def key=: (untyped v) -> untyped
+      def cert_store: () -> nil
+      def cert_store=: (untyped v) -> untyped
+      def extra_chain_cert=: (untyped v) -> untyped
+      def verify_callback=: (untyped v) -> untyped
+
+      private def __init: () -> self
+      private def __verify_depth: (Integer depth) -> Integer
+      private def __min_version: (Integer version) -> nil
+      private def __max_version: (Integer version) -> nil
+      private def __ciphers: (String list) -> nil
+      private def __ciphersuites: (String list) -> nil
+      private def __alpn: (String wire) -> nil
+      private def __load_ca: (String? file, String? path) -> nil
+      private def __load_default_ca: () -> nil
+      private def __refuse: (String name, untyped v) -> void
+      private def __version: (version v) -> Integer
+      private def __cipher_list: (untyped list) -> String
+    end
+
+    class SSLSocket
+      include Buffering
+
+      # a socket, or what has one as its to_io
+      attr_reader io: untyped
+      attr_reader to_io: untyped
+      attr_reader context: SSLContext
+      attr_reader hostname: String?
+      attr_accessor sync_close: bool
+
+      def self.open: (String host, Integer port, ?String? local_host, ?Integer? local_port, ?context: SSLContext?) -> SSLSocket
+      def initialize: (untyped io, ?SSLContext context) -> void
+      def hostname=: (String? name) -> String?
+      def connect: () -> self
+      def connect_nonblock: (?exception: bool) -> (self | Symbol)
+      def syswrite: (untyped str) -> Integer
+      def post_connection_check: (String hostname) -> true
+      def close_read: () -> nil
+      def close_write: () -> nil
+      def closed?: () -> bool
+      def fileno: () -> Integer
+      def addr: () -> untyped
+      def peeraddr: () -> untyped
+      def local_address: () -> untyped
+      def remote_address: () -> untyped
+      def setsockopt: (untyped level, untyped name, untyped value) -> untyped
+      def getsockopt: (untyped level, untyped name) -> untyped
+      def do_not_reverse_lookup=: (bool v) -> bool
+      def pending: () -> Integer
+      def ssl_version: () -> String
+      def state: () -> String
+      def cipher: () -> [String, String, Integer, Integer]?
+      def verify_result: () -> Integer
+      def session_reused?: () -> bool
+      def alpn_protocol: () -> String?
+
+      private def __init: (Integer fd, SSLContext context) -> self
+      private def __hostname: (String? name, bool verify) -> nil
+      private def __handshake: () -> (true | Symbol)
+      private def __read: (Integer length) -> (String | Symbol | nil)
+      private def __write: (String str, Integer from) -> (Integer | Symbol)
+      private def __stop: () -> nil
+      private def __peer_is: (String name) -> bool?
+      private def __check_open: () -> Integer
+      private def __try_handshake: () -> (true | Symbol)
+    end
+  end
+end
