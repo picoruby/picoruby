@@ -371,13 +371,18 @@ mrb_s_utc(mrb_state *mrb, mrb_value klass)
   return time_from_fields(mrb, klass, argv, argc, true, false);
 }
 
-/* Time.at(seconds), Time.at(seconds, usec), Time.at(seconds, sub, unit)
+/* Time.at(time), Time.at(seconds), Time.at(seconds, usec), Time.at(seconds, sub, unit)
  * with unit :millisecond, :usec/:microsecond or :nsec/:nanosecond */
 static mrb_value
 mrb_s_at(mrb_state *mrb, mrb_value klass)
 {
   mrb_value arg, sub = mrb_nil_value(), unit = mrb_nil_value();
-  mrb_get_args(mrb, "o|oo", &arg, &sub, &unit);
+  mrb_int argc = mrb_get_args(mrb, "o|oo", &arg, &sub, &unit);
+  const PICORB_TIME *from = (const PICORB_TIME *)mrb_data_check_get_ptr(mrb, arg, &mrb_time_type);
+  if (from) {
+    if (1 < argc) mrb_raise(mrb, E_TYPE_ERROR, "can't convert Time into an exact number");
+    return new_from_unixtime_us_like(mrb, klass, from->unixtime_us - (int64_t)unixtime_offset * USEC, from);
+  }
   int64_t us;
   if (mrb_float_p(arg)) {
     us = (int64_t)(mrb_float(arg) * USEC + (mrb_float(arg) < 0 ? -0.5 : 0.5));
