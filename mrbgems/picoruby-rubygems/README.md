@@ -49,6 +49,7 @@ A lock that lists one of the Ruby's default gems (`optparse`, `fileutils`, ...) 
 - `Gem::PathSupport`: `home`, `path`.
 - `Gem::Lockfile`: `parse(text, path = nil)`, `load(path)`; `sources` (`type` `:gem`/`:path`/`:git`, `remote`, `revision`, `branch`, `specs`), `specs` (by name: `version`, `platform`, `dependencies`, `source`, `full_name`), `spec_names` (lock order), `dependencies`, `pinned`, `platforms`, `bundled_with`, `ruby_version`, `sections`.
 - `Gem.setup(lockfile = Gem.find_lockfile, gem_path = Gem.path, strict: true)`, `Gem.find_lockfile(dir = Dir.pwd)`, `Gem.skipped_specs`, `Gem.loaded_specs`, `Gem.try_activate(path)` (always `false`: `Gem.setup` leaves no gem to activate), `Gem.paths` (a `PathSupport`), `Gem.paths = env`, `Gem.path`, `Gem.dir`, `Gem.clear_paths`, `Gem.ruby`, `Gem.ruby_version`, `Gem.win_platform?`, `Gem.platforms`.
+- `Gem::Deprecate`: `deprecate(name, repl, year, month)`, `skip_during`, `skip`, `skip=`. RubyGems' own `rubygems_deprecate` and `rubygems_deprecate_command` are not there.
 - `Kernel#gem(name, *requirements)`, private as in CRuby.
 - Errors: `Gem::Exception`, `Gem::GemNotFoundException`, `Gem::LoadError` (`name`, `requirement`), `Gem::MissingSpecError`, `Gem::MissingSpecVersionError`, `Gem::ConflictError`.
 
