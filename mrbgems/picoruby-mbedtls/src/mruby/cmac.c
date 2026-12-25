@@ -5,6 +5,7 @@
 #include "mruby/string.h"
 #include "picoruby/nocopy.h"
 #include "cmac.h"
+#include "binary_str.h"
 
 static void
 mrb_cipher_context_free(mrb_state *mrb, void *ptr)
@@ -69,7 +70,7 @@ mrb_digest(mrb_state *mrb, mrb_value self)
   if (ret != CMAC_SUCCESS) {
     mrb_raise(mrb, E_RUNTIME_ERROR, "CMAC finish failed");
   }
-  mrb_value digest = mrb_str_new(mrb, (const char *)output, sizeof(output));
+  mrb_value digest = mbedtls_binary_str(mrb, output, sizeof(output));
   //mrb_incref(&v[0]);
   return digest;
 }
