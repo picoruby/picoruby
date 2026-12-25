@@ -162,8 +162,9 @@ the reason and the byte offset in the pattern.
   byte, and a build without `Encoding` raises `ArgumentError` where
   `Encoding::CompatibilityError` is meant.
 - `i` folds ASCII letters only. `/é/i` does not match `É`.
-- POSIX classes, and `\p{...}`, which takes their names only, are ASCII:
-  `[[:alpha:]]` and `\p{Alpha}` do not match `é`.
+- POSIX classes, and `\p{...}` with their names, are ASCII: `[[:alpha:]]`
+  and `\p{Alpha}` do not match `é`. The Unicode general categories, as
+  `\p{L}` and `\p{Mn}`, need picoruby-regexp-ext in the build.
 - Matching takes time linear in the subject, but for a pattern with a
   backreference: that one runs on a backtracker, which can take far longer.
   It raises `RegexpError` after `REGEX_BT_MAX_STEPS` steps (10,000,000 unless

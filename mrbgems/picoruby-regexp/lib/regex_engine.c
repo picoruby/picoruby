@@ -94,6 +94,16 @@ regex_set_grapheme_end(regex_grapheme_end_fn fn)
   grapheme_end_fn = fn;
 }
 
+/* \p{...} asks this function for the names the engine does not have;
+ * NULL until a host sets it (regex_set_property) */
+static regex_property_fn property_fn = NULL;
+
+void
+regex_set_property(regex_property_fn fn)
+{
+  property_fn = fn;
+}
+
 /* ---- limits ----
  * Ceilings on what one pattern may compile to. The work buffers start
  * at RX_INIT items and double on demand up to these; nothing is
@@ -149,7 +159,11 @@ regex_flag_bits(const char *flags, size_t len)
 
 /* ---- program layout ----
  * uint32 words. Header, then instructions (3 words each), then the
- * class table. A class entry is [negated, nranges, lo0, hi0, ...]. */
+ * class table. A class entry is [negated, nranges, lo0, hi0, ...]. The
+ * ranges of a class with more than RX_CLASS_SCAN of them are sorted and
+ * apart from each other, for a binary search. */
+
+#define RX_CLASS_SCAN 8
 
 enum {
   H_NINST = 0,
@@ -716,24 +730,43 @@ class_posix(rx_parser *p, int off)
   return true;
 }
 
-/* {name} or {^name} after \p or \P (neg): a character property, of the
- * names the POSIX classes have and as ASCII as they are. */
+typedef struct {
+  rx_parser *p;
+  int off;
+} rx_class_ref;
+
 static void
+class_add_range(void *ctx, uint32_t lo, uint32_t hi)
+{
+  rx_class_ref *ref = (rx_class_ref *)ctx;
+  class_add(ref->p, ref->off, lo, hi);
+}
+
+/* {name} or {^name} after \p or \P (neg): a character property, of the
+ * names the POSIX classes have and as ASCII as they are, or one the host
+ * knows. A byte has no property, so a pattern read by byte takes only
+ * the ASCII ones. True when the property is negated, which is the
+ * caller's to apply. */
+static bool
 class_property(rx_parser *p, int off, bool neg)
 {
-  if (at_end(p) || p->src[p->pos] != '{') { perr(p, "invalid character property name {}"); return; }
+  if (at_end(p) || p->src[p->pos] != '{') { perr(p, "invalid character property name {}"); return false; }
   size_t i = p->pos + 1;
   if (i < p->len && p->src[i] == '^') { neg = !neg; i++; }
   size_t name = i;
   while (i < p->len && p->src[i] != '}') i++;
-  if (i >= p->len) { perr(p, "invalid character property name {}"); return; }
-  int from = p->ncls;
+  if (i >= p->len) { perr(p, "invalid character property name {}"); return false; }
   if (!class_add_named(p, off, (const char *)p->src + name, i - name)) {
-    perr(p, "invalid character property name");
-    return;
+    rx_class_ref ref = { p, off };
+    if (p->bytes || !property_fn ||
+        !property_fn((const char *)p->src + name, i - name, class_add_range, &ref)) {
+      perr(p, "invalid character property name");
+      return false;
+    }
+    p->has_high = true;                 /* every category is of more than ASCII */
   }
-  if (neg) class_complement_tail(p, off, from);
   p->pos = i + 1;
+  return neg;
 }
 
 /* one item inside [...]: a codepoint, or an escape naming a set */
@@ -764,7 +797,8 @@ class_item(rx_parser *p, int off, bool *was_set)
     return 0;
   }
   if (e == 'p' || e == 'P') {
-    class_property(p, off, e == 'P');
+    int from = p->ncls;
+    if (class_property(p, off, e == 'P')) class_complement_tail(p, off, from);
     *was_set = true;
     return 0;
   }
@@ -775,6 +809,38 @@ class_item(rx_parser *p, int off, bool *was_set)
   return 0;
 }
 
+/* Heap sort of n ranges by the low end, in place. A property comes sorted
+ * already, and is left at the first loop. */
+static void
+ranges_sort(uint32_t *r, int n)
+{
+  int i = 1;
+  while (i < n && r[2 * i - 2] <= r[2 * i]) i++;
+  if (i >= n) return;
+  int root = n / 2, end = n;
+  while (end > 1) {
+    uint32_t lo, hi;
+    if (root > 0) {                     /* build the heap */
+      root--;
+      lo = r[2 * root]; hi = r[2 * root + 1];
+    } else {                            /* the largest goes to the end */
+      end--;
+      lo = r[2 * end]; hi = r[2 * end + 1];
+      r[2 * end] = r[0]; r[2 * end + 1] = r[1];
+    }
+    int at = root;
+    for (;;) {
+      int kid = 2 * at + 1;
+      if (kid >= end) break;
+      if (kid + 1 < end && r[2 * kid] < r[2 * kid + 2]) kid++;
+      if (r[2 * kid] <= lo) break;
+      r[2 * at] = r[2 * kid]; r[2 * at + 1] = r[2 * kid + 1];
+      at = kid;
+    }
+    r[2 * at] = lo; r[2 * at + 1] = hi;
+  }
+}
+
 /* Sort the ranges in [from, ncls) of class off and merge those that
  * overlap or touch, so that they can be intersected or complemented. */
 static void
@@ -783,17 +849,7 @@ class_normalize(rx_parser *p, int off, int from)
   if (p->err) return;
   uint32_t *r = p->cls + from;
   int n = (p->ncls - from) / 2;
-  for (int i = 1; i < n; i++) {         /* insertion sort by the low end */
-    uint32_t lo = r[2 * i], hi = r[2 * i + 1];
-    int j = i - 1;
-    while (j >= 0 && r[2 * j] > lo) {
-      r[2 * j + 2] = r[2 * j];
-      r[2 * j + 3] = r[2 * j + 1];
-      j--;
-    }
-    r[2 * j + 2] = lo;
-    r[2 * j + 3] = hi;
-  }
+  ranges_sort(r, n);
   int m = 0;
   for (int i = 0; i < n; i++) {
     if (m > 0 && r[2 * i] <= r[2 * m - 1] + 1) {
@@ -925,6 +981,7 @@ parse_class(rx_parser *p)
   if (!at_end(p) && peek(p) == '^') { next(p); negated = true; }
   int off = class_begin(p, negated);
   class_body(p, off, 0);
+  if (!p->err && p->cls[off + 1] > RX_CLASS_SCAN) class_normalize(p, off, off + 2);
   return off;
 }
 
@@ -1387,8 +1444,10 @@ parse_atom(rx_parser *p, int depth)
       return node_new(p, N_CLASS, 0, 0, negated_escape_class(p, e + 32), p->flags);
     case 'p': case 'P': {
       int off = class_begin(p, false);
-      class_property(p, off, e == 'P');
+      /* negated as [^...] is, after the case is folded */
+      bool neg = class_property(p, off, e == 'P');
       if (p->err) return 0;
+      if (neg) p->cls[off] = 1u;
       return node_new(p, N_CLASS, 0, 0, off, p->flags);
     }
     case 'x': case 'u':
@@ -2035,6 +2094,15 @@ class_has(const uint32_t *c, uint32_t ch)
 {
   uint32_t n = c[1];
   const uint32_t *r = c + 2;
+  if (n > RX_CLASS_SCAN) {
+    uint32_t lo = 0, hi = n;
+    while (lo < hi) {
+      uint32_t mid = lo + (hi - lo) / 2;
+      if (ch > r[2 * mid + 1]) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo < n && ch >= r[2 * lo];
+  }
   for (uint32_t i = 0; i < n; i++) {
     if (ch >= r[2 * i] && ch <= r[2 * i + 1]) return true;
   }
