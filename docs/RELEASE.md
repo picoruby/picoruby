@@ -22,6 +22,8 @@ The maintainer does these tasks:
 - Decide the release title, and the version of the next release.
 - Enable release immutability in the settings of the repository (one time only).
 - Run `rake wasm:npm:login`.
+- Run `rake wasm:npm:publish` in a terminal, because npm asks for a one-time password.
+- Open the tutorial page in a browser (Step 2-2).
 - Start `openocd` and `gdb` in tmux panes.
 - Connect the board, and change it between the Pico and the Pico 2 W.
 - Approve each step that publishes (see "Approval" below).
@@ -46,6 +48,19 @@ npm does not accept the same version again, so run `rake wasm:npm:publish` after
 
 A published release on GitHub is permanent too (see "Immutable release" below).
 
+### Pushes
+
+Claude Code pushes over HTTPS with the credentials of `gh`.
+Its shell cannot give the passphrase of an SSH key, so a push to an SSH remote fails there.
+
+```bash
+git -c credential.helper= -c credential.helper='!gh auth git-credential' push https://github.com/picoruby/picoruby.git <ref>
+```
+
+The command changes no configuration file.
+Each `git push` of this document is a push in this form.
+For another repository, change the URL.
+
 ## Prerequisites
 
 - `gh` CLI with push access to `picoruby/picoruby`
@@ -54,7 +69,6 @@ A published release on GitHub is permanent too (see "Immutable release" below).
 - Node.js
 - The toolchain for the Pico boards (`arm-none-eabi-gcc`, CMake)
 - CRuby with Bundler, and the `rbenv` command with the `ruby-build` plugin
-- A `ruby-build` whose `build_package_picoruby` installs the gems of `picoirb`
 - A debug probe, a Pico and a Pico 2 W
 - All submodules initialized (`git submodule update --init --recursive`, then `rake r2p2:setup`)
 - Release immutability enabled for `picoruby/picoruby`
@@ -128,6 +142,19 @@ Copy the definition to the ruby-build plugin:
 cp build/rbenv-release/picoruby-4.1.0 ~/.rbenv/plugins/ruby-build/share/ruby-build/
 ```
 
+Make sure that the plugin is on the branch that the check must use.
+The `master` branch of `rbenv/ruby-build` is the correct one:
+
+```bash
+git -C ~/.rbenv/plugins/ruby-build branch --show-current
+```
+
+When an installation of this version exists, remove it first:
+
+```bash
+rbenv uninstall -f picoruby-4.1.0
+```
+
 Install from the tarball.
 `RUBY_BUILD_CACHE_PATH` gives the tarball to ruby-build, so ruby-build does not download it:
 
@@ -165,12 +192,14 @@ RBENV_VERSION=picoruby-4.1.0 ruby /tmp/smoke.mrb     # shows 2
 Check `picoruby.wasm`:
 
 ```bash
-rake wasm:server
+WASM_BUILD=dist rake wasm:server
 ```
 
-The server gives the files of `mrbgems/picoruby-wasm/npm/picoruby/dist` on port 8080.
-Open `http://localhost:8080/` in a browser.
+The server gives the production files of `mrbgems/picoruby-wasm/npm/picoruby/dist` on port 8080.
+Without `WASM_BUILD`, the server gives the debug files.
+Claude Code starts the server, and the maintainer opens `http://localhost:8080/` in a browser.
 Make sure that the tutorial page runs a Ruby script and that the console of the browser shows no error.
+Claude Code stops the server after the check.
 
 ### 2-3. R2P2 on FemtoRuby for Pico
 
@@ -229,7 +258,7 @@ It stops when a file is missing, or when two files match (two builds on differen
 ```bash
 gh api repos/picoruby/picoruby/immutable-releases --jq .enabled    # must show true
 git tag 4.1.0
-git push origin 4.1.0
+git push origin 4.1.0                                              # in the form of "Pushes"
 gh release create 4.1.0 --title '<title>' --notes-file <notes file> --generate-notes --notes-start-tag 4.0.5 --verify-tag --draft
 ```
 
@@ -276,12 +305,30 @@ rake rbenv:release
 rake r2p2:release
 gh release view 4.1.0 --json assets --jq '.assets[].name'    # 5 assets
 rake wasm:npm:whoami
-rake wasm:npm:publish
+rake wasm:npm:publish                                         # the maintainer, in a terminal
+rake wasm:npm:versions                                        # about 2 minutes later
 gh release edit 4.1.0 --draft=false
 ```
 
 `gh release edit 4.1.0 --draft=false` locks the release.
 Run it only when the draft has the 5 assets: the tarball and 4 firmware files.
+
+`rake rbenv:release` reads the tag from the `origin` remote.
+When `origin` is an SSH remote, the task stops in the shell of Claude Code (see "Pushes").
+Then give the HTTPS form of the URL to git for this command only:
+
+```bash
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf GIT_CONFIG_VALUE_0=git@github.com: rake rbenv:release
+```
+
+`rake wasm:npm:publish` needs a one-time password, so the maintainer runs it in a terminal.
+The task has no step that skips a package that is already on npm.
+When it stops after the first package, do not run it again: publish the other packages one by one.
+
+The registry of npm needs time.
+For about 1 minute after a publish, `npm view` answers 404 for the new version.
+The 3 packages take about 2 minutes in all.
+Wait and check again before a conclusion.
 
 No task of this step builds.
 Each task uploads the files that Step 2 made and checked:
@@ -323,6 +370,29 @@ rbenv install picoruby-4.1.0
 
 Send `build/rbenv-release/picoruby-4.1.0` to `rbenv/ruby-build` as a pull request.
 The file goes to `share/ruby-build/picoruby-4.1.0`.
+The pull request has this file only, as one commit.
+
+Make the commit in a worktree, so the checkout of the plugin does not change.
+The `upstream` remote of the plugin is `rbenv/ruby-build`:
+
+```bash
+git -C ~/.rbenv/plugins/ruby-build fetch upstream
+git -C ~/.rbenv/plugins/ruby-build worktree add --no-track -b add-picoruby-4.1.0 <directory> upstream/master
+cp build/rbenv-release/picoruby-4.1.0 <directory>/share/ruby-build/
+```
+
+Commit the file in `<directory>`.
+Then install with the `bin/ruby-build` of the worktree, and do the checks of Step 2-1 with the commands in `<prefix>/bin`:
+
+```bash
+<directory>/bin/ruby-build picoruby-4.1.0 <prefix>
+```
+
+Push the branch to the fork of the maintainer, and make the pull request:
+
+```bash
+gh pr create --repo rbenv/ruby-build --base master --head <user>:add-picoruby-4.1.0 --title 'Add PicoRuby 4.1.0' --body-file <file>
+```
 
 ## Step 7: After the release
 
@@ -367,7 +437,7 @@ The host build does not use the copy, so the tarball is correct.
 
 ### 7-2. Set the next version
 
-1. Set the version of the next release in `include/version.h`, for example `4.2.0`.
+1. Set the version of the next release in `include/version.h`, for example `4.1.1`.
 2. Commit this change and the new commit of `mrbgems/picoruby-funicular` as one commit.
 3. Push the commit to `master`.
 
@@ -399,11 +469,11 @@ The step is `build_package_picoruby` in `bin/ruby-build`:
 1. It builds the host build and copies `build/host` to the prefix.
 2. It links `ruby` to `picoruby`.
 3. When the build has `picoirb`, it links `irb` to `picoirb`.
-4. When the source has `mrbgems/picoruby-bin-picoirb/Gemfile.lock`, it runs `rake picoirb:gems`.
-   `GEM_DIR` is `lib/picoruby/gems` of the prefix.
 
-PicoRuby 3.0.0 has a different `picoirb` that needs no gem, and its source does not have the lock.
-Thus step 4 does not run for it.
+ruby-build does not install the gems of `picoirb`.
+The host build installs them into `build/host/lib/picoruby/gems`, and step 1 copies them to the prefix.
+When the build cannot install the gems, it shows a warning and goes on.
+`picoirb` then names the missing gems at start.
 
 `rbenv install` needs CRuby as the current `ruby`, with the `gem` command.
 It also needs access to github.com (Mbed TLS) and rubygems.org.
