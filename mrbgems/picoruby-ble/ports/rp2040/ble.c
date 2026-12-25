@@ -89,9 +89,17 @@ att_write_callback(hci_con_handle_t connection_handle, uint16_t att_handle, uint
   if (0 == BLE_write_data(att_handle, (const uint8_t *)buffer, buffer_size)) {
     /* The central may have connected through another client's advertising:
      * take the link, so that its events (disconnection, can send now) come
-     * here too */
+     * here too. The join fails only when the link has 3 members already
+     * (four clients with a GATT service on one link); the write above has
+     * reached the script by then. */
     if (!picoruby_btstack_link_join(&picoruby_ble_client, connection_handle)) {
       return ATT_ERROR_INSUFFICIENT_RESOURCES;
+    }
+    if (con_handle == HCI_CON_HANDLE_INVALID) {
+      /* one central at a time: stop our advertising (it may be on again
+       * after a previous link went), and start it again when this link
+       * goes (adv_wanted stays) */
+      picoruby_btstack_unclaim(&picoruby_ble_client, PICORUBY_BTSTACK_PROC_ADV);
     }
     con_handle = connection_handle;
   }

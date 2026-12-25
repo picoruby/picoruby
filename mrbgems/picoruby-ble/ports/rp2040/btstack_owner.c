@@ -468,7 +468,11 @@ static int
 att_write(hci_con_handle_t conn, uint16_t handle, uint16_t mode, uint16_t offset, uint8_t *buffer, uint16_t buffer_size)
 {
   picoruby_btstack_client_t *c = att_client_for(handle);
-  if (c == NULL || c->att_write == NULL) return 0;
+  /* BTstack calls this for dynamic attributes only: no client means nobody
+   * would receive the data (a client let go, or its database changed and
+   * the new one is not in yet) */
+  if (c == NULL) return ATT_ERROR_WRITE_NOT_PERMITTED;
+  if (c->att_write == NULL) return 0;
   int rc = c->att_write(conn, (uint16_t)(handle - c->att_base), mode, offset, buffer, buffer_size);
   /* (after the callback: it may have joined the link there) */
   link_t *l = link_find(conn);
@@ -519,6 +523,16 @@ picoruby_btstack_set_att_db(picoruby_btstack_client_t *client, const uint8_t *db
 {
   if (client == NULL) return;
   bool changed = client->att_db != db;
+  if (changed) {
+    /* Until the new joined database is in, the client's handles in the one
+     * in use are not its handles any more: no client answers for them
+     * (reads return nothing, writes an error, picoruby_btstack_att_handle
+     * 0). The others keep theirs. A successful join sets the range again;
+     * after a failed one (no memory) it stays empty until the next. */
+    client->att_base = 0;
+    client->att_first = 0;
+    client->att_last = 0;
+  }
   client->att_db = db;
   client->att_read = read_cb;
   client->att_write = write_cb;
