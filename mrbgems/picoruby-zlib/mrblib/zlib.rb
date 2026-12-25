@@ -183,10 +183,14 @@ module Zlib
   # one block at a time (deflate) or one shot (inflate), so the input waits
   # here between calls.
   class ZStream
+    PIECE_SIZE = 16384 # as in CRuby
+
     attr_reader :total_in, :total_out
 
     def initialize
       @in = "".b
+      @rest = "".b
+      @handing = false
       @total_in = 0
       @total_out = 0
       @finished = false
@@ -230,9 +234,42 @@ module Zlib
       "".b
     end
 
+    # The output of a call, after what a block before it left. A block gets
+    # it in pieces of PIECE_SIZE bytes at most, none when there is no
+    # output, and the answer is nil. With a buffer, the output or the piece
+    # replaces what is in it.
+    def __hand_out(out, buffer = nil)
+      rest = @rest
+      unless rest.empty?
+        out = rest + out
+        @rest = "".b
+      end
+      return buffer ? buffer.replace(out) : out unless block_given?
+      buffer.replace("") if buffer
+      size = out.bytesize
+      i = 0
+      @handing = true
+      begin
+        while i < size && @handing
+          piece = out.byteslice(i, PIECE_SIZE).to_s
+          piece = buffer.replace(piece) if buffer
+          i += PIECE_SIZE
+          yield piece
+        end
+      ensure
+        # a block that breaks or raises leaves the rest to the next call,
+        # unless it reset the stream
+        @rest = out.byteslice(i, size - i).to_s if i < size && @handing
+        @handing = false
+      end
+      nil
+    end
+
     # Back to the state after new; the level and the window bits stay
     def reset
       @in = "".b
+      @rest = "".b
+      @handing = false
       @total_in = 0
       @total_out = 0
       @finished = false
@@ -306,12 +343,17 @@ module Zlib
       @check
     end
 
-    def deflate(str, flush = Zlib::NO_FLUSH)
+    # With a block, the output goes to it and the answer is nil
+    def deflate(str, flush = Zlib::NO_FLUSH, &block)
+      __hand_out(__deflate(str, flush), &block)
+    end
+
+    def __deflate(str, flush)
       __check_ready
       raise Zlib::BufError, "buffer error" if @finished
       __feed(str)
       if flush == Zlib::FINISH
-        finish
+        __finish
       elsif flush == Zlib::NO_FLUSH || flush == Zlib::PARTIAL_FLUSH
         "".b
       else
@@ -320,16 +362,20 @@ module Zlib
     end
 
     def <<(str)
-      deflate(str)
+      __deflate(str, Zlib::NO_FLUSH)
       self
     end
 
-    def flush(flush = Zlib::SYNC_FLUSH)
-      deflate("", flush)
+    def flush(flush = Zlib::SYNC_FLUSH, &block)
+      __hand_out(__deflate("", flush), &block)
     end
 
     # The final block and the trailer; "" once finished
-    def finish
+    def finish(&block)
+      __hand_out(__finish, &block)
+    end
+
+    def __finish
       __check_ready
       return "".b if @finished
       out = __emit(true)
@@ -427,10 +473,21 @@ module Zlib
       @adler
     end
 
-    # nil is finish: the rest, or BufError on a stream that has not ended
-    def inflate(str = nil)
+    # nil is finish: the rest, or BufError on a stream that has not ended.
+    # With a block, the output goes to it and the answer is nil. The output,
+    # or each piece of it, replaces what is in buffer, when there is one.
+    def inflate(str = nil, buffer: nil, &block)
+      unless buffer.nil?
+        # before any input is taken: the output would be lost
+        raise TypeError, "buffer must be a String" unless buffer.is_a?(String)
+        buffer << ""      # FrozenError when it is frozen
+      end
+      __hand_out(__inflate(str), buffer, &block)
+    end
+
+    def __inflate(str)
       __check_ready
-      return finish if str.nil?
+      return __finish if str.nil?
       s = str.to_s
       if @finished
         # bytes after the end of the stream are kept, as CRuby leaves them
@@ -453,7 +510,11 @@ module Zlib
       self
     end
 
-    def finish
+    def finish(&block)
+      __hand_out(__finish, &block)
+    end
+
+    def __finish
       __check_ready
       return "".b if @finished
       __run(true)
