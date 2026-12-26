@@ -12,6 +12,7 @@
 
 #include "pkey.h"
 #include "md_context.h" // for mrb_md_context_type
+#include "binary_str.h"
 
 static void
 mrb_pkey_free(mrb_state *mrb, void *ptr)
@@ -235,7 +236,7 @@ mrb_mbedtls_pkey_pkeybase_sign(mrb_state *mrb, mrb_value self)
     raise_pkey_error(mrb, ret);
   }
 
-  return mrb_str_new(mrb, (const char *)sig, sig_len);
+  return mbedtls_binary_str(mrb, sig, sig_len);
 }
 
 

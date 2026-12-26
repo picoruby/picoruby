@@ -6,6 +6,7 @@
 #include "mruby/class.h"
 #include "picoruby/debug.h"
 #include "picoruby/nocopy.h"
+#include "binary_str.h"
 
 static void
 mrb_cipher_free(mrb_state *mrb, void *ptr)
@@ -167,7 +168,7 @@ mrb_mbedtls_cipher_update(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_RUNTIME_ERROR, "mbedtls_cipher_update failed");
   }
 
-  mrb_value ret_value = mrb_str_new(mrb, (const char *)output, (mrb_int)out_len);
+  mrb_value ret_value = mbedtls_binary_str(mrb, output, out_len);
   mrb_free(mrb, output);
   return ret_value;
 }
@@ -187,7 +188,7 @@ mrb_mbedtls_cipher_finish(mrb_state *mrb, mrb_value self)
     snprintf(error_buf + strlen(error_buf), 100, " (error code: %d)", mbedtls_err);
     mrb_raise(mrb, E_RUNTIME_ERROR, error_buf);
   }
-  mrb_value ret_value = mrb_str_new(mrb, (const char *)output, (mrb_int)out_len);
+  mrb_value ret_value = mbedtls_binary_str(mrb, output, out_len);
   return ret_value;
 }
 
@@ -202,14 +203,14 @@ mrb_mbedtls_cipher_write_tag(mrb_state *mrb, mrb_value self)
 
   if (ret == CIPHER_NOT_AEAD) {
     mrb_free(mrb, tag);
-    return mrb_str_new_cstr(mrb, "");
+    return mbedtls_binary_str(mrb, NULL, 0);
   }
   if (ret != CIPHER_SUCCESS) {
     mrb_free(mrb, tag);
     mrb_raise(mrb, E_RUNTIME_ERROR, "mbedtls_cipher_write_tag failed");
   }
 
-  mrb_value ret_value = mrb_str_new(mrb, (const char *)tag, (mrb_int)tag_len);
+  mrb_value ret_value = mbedtls_binary_str(mrb, tag, tag_len);
   mrb_free(mrb, tag);
   return ret_value;
 }

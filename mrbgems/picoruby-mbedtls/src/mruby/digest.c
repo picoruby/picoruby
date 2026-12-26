@@ -7,6 +7,7 @@
 #include "digest.h"
 #include "md.h"
 #include "md_context.h"
+#include "binary_str.h"
 
 struct mrb_data_type mrb_md_context_type = {
   "MdContext", mrb_md_context_free,
@@ -68,7 +69,7 @@ mrb_mbedtls_digest_finish(mrb_state *mrb, mrb_value self)
     mrb_free(mrb, output);
     mrb_raise(mrb, E_RUNTIME_ERROR, "mbedtls_digest_finish failed");
   }
-  mrb_value ret_value = mrb_str_new(mrb, (const char *)output, (mrb_int)out_len);
+  mrb_value ret_value = mbedtls_binary_str(mrb, output, out_len);
   mrb_free(mrb, output);
   return ret_value;
 }
