@@ -27,6 +27,7 @@ puts result  # => "Alice"
 
 - `JSON.parse(string)` - Parse JSON string and return Ruby object
 - `JSON.generate(object)` - Generate JSON string from Ruby object
+- `JSON(object)` - Parse a String, generate from anything else
 
 ### JSON::Digger
 
