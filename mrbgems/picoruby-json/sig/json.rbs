@@ -155,3 +155,7 @@ end
 class Object
   def to_json: (?untyped state, *untyped) -> String
 end
+
+module Kernel
+  def JSON: (untyped object, ?untyped opts) -> untyped
+end
