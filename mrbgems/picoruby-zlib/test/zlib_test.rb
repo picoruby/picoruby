@@ -468,6 +468,142 @@ class ZlibTest < Picotest::Test
     assert_raise(Zlib::GzipFile::CRCError) { Zlib::Inflate.new(31).inflate(bad) }
   end
 
+  # with a block a stream hands out its output in pieces and answers nil
+  def test_inflate_with_a_block
+    data = "0123456789abcdef" * 5000
+    z = Zlib.deflate(data)
+    got = []
+    assert_nil(Zlib::Inflate.new.inflate(z) { |s| got << s })
+    assert_equal data, got.join
+    assert_equal 16384, got[0].bytesize
+    inflate = Zlib::Inflate.new
+    called = false
+    assert_nil(inflate.inflate(z.byteslice(0, 2)) { called = true })
+    assert_false called
+    got = []
+    assert_nil(inflate.inflate(z.byteslice(2, z.bytesize - 2)) { |s| got << s })
+    assert_equal data, got.join
+    assert_true inflate.finished?
+    inflate = Zlib::Inflate.new
+    inflate << z
+    got = []
+    assert_nil(inflate.finish { |s| got << s })
+    assert_equal data, got.join
+    assert_raise(Zlib::BufError) { Zlib::Inflate.new.inflate(nil) { } }
+    assert_equal 5, Zlib::Inflate.new.inflate(z) { break 5 }
+  end
+
+  def test_inflate_with_a_buffer
+    buffer = "old"
+    r = Zlib::Inflate.new.inflate(Zlib.deflate("hello"), buffer: buffer)
+    assert_true r.equal?(buffer)
+    assert_equal "hello", buffer
+  end
+
+  # what a block did not get, because it left early, comes out next
+  def test_inflate_block_left_early
+    data = (0...10_000).map { |n| (10_000_000 + n).to_s }.join      # 80,000 bytes
+    rest = data.byteslice(16384, 80_000 - 16384)
+    z = Zlib.deflate(data)
+    i = Zlib::Inflate.new
+    first = nil
+    i.inflate(z) { |piece| first = piece; break }
+    assert_equal data.byteslice(0, 16384), first
+    assert_true i.inflate("") == rest
+    assert_equal "", i.inflate("")
+
+    i = Zlib::Inflate.new
+    begin
+      i.inflate(z) { |_| raise "stop" }
+    rescue RuntimeError
+    end
+    assert_true i.finish == rest
+
+    i = Zlib::Inflate.new
+    i.inflate(z) { |_| break }
+    pieces = []
+    assert_equal nil, i.inflate("") { |piece| pieces << piece }
+    assert_equal [16384, 16384, 16384, 14464], pieces.map { |piece| piece.bytesize }
+    assert_true pieces.join == rest
+  end
+
+  # reset drops it, also from inside the block
+  def test_reset_after_a_block_left_early
+    z = Zlib.deflate("a" * 80_000)
+    hello = Zlib.deflate("hello")
+    i = Zlib::Inflate.new
+    i.inflate(z) { |_| break }
+    i.reset
+    assert_equal "hello", i.inflate(hello)
+    i.reset
+    i.inflate(z) { |_| i.reset; break }
+    assert_equal "hello", i.inflate(hello)
+  end
+
+  # a piece that the buffer could not take is still there
+  def test_inflate_buffer_frozen_by_the_block
+    return if RUBY_ENGINE == "mruby/c"     # no frozen objects
+    i = Zlib::Inflate.new
+    buffer = "".dup
+    assert_raise(FrozenError) do
+      i.inflate(Zlib.deflate("a" * 20_000), buffer: buffer) { |_| buffer.freeze }
+    end
+    assert_equal 3616, i.inflate("").bytesize
+  end
+
+  def test_deflate_block_left_early
+    data = "a" * 40_000
+    d = Zlib::Deflate.new(0)     # level 0: the output is as long as the input
+    got = "".b
+    d.deflate(data, Zlib::SYNC_FLUSH) { |piece| got << piece; break }
+    assert_equal 16384, got.bytesize
+    d << "b"
+    got << d.finish
+    assert_equal data + "b", Zlib.inflate(got)
+  end
+
+  def test_inflate_block_with_a_buffer
+    buffer = "old".dup
+    same = []
+    sizes = []
+    r = Zlib::Inflate.new.inflate(Zlib.deflate("a" * 20_000), buffer: buffer) do |piece|
+      same << piece.equal?(buffer)
+      sizes << piece.bytesize
+    end
+    assert_equal nil, r
+    assert_equal [true, true], same
+    assert_equal [16384, 3616], sizes
+    assert_equal 3616, buffer.bytesize
+    Zlib::Inflate.new.inflate("", buffer: buffer) { |_| }
+    assert_equal "", buffer
+  end
+
+  # a buffer that cannot be used is refused before the input is taken
+  def test_inflate_bad_buffer
+    i = Zlib::Inflate.new
+    assert_raise(TypeError) { i.inflate(Zlib.deflate("hello"), buffer: 1) }
+    assert_raise(TypeError) { i.inflate(Zlib.deflate("hello"), buffer: 1) { |_| } }
+    assert_equal 0, i.total_in
+    assert_equal "hello", i.inflate(Zlib.deflate("hello"))
+    return if RUBY_ENGINE == "mruby/c"     # no frozen objects
+    i = Zlib::Inflate.new
+    assert_raise(FrozenError) { i.inflate(Zlib.deflate("hello"), buffer: "x".freeze) }
+    assert_equal "hello", i.inflate(Zlib.deflate("hello"))
+  end
+
+  def test_deflate_with_a_block
+    data = "0123456789abcdef" * 5000
+    got = "".b
+    assert_nil(Zlib::Deflate.new.deflate(data, Zlib::FINISH) { |s| got << s })
+    assert_equal data, Zlib.inflate(got)
+    deflate = Zlib::Deflate.new
+    got = "".b
+    assert_nil(deflate.deflate("abc") { |s| got << s })
+    assert_nil(deflate.flush { |s| got << s })
+    assert_nil(deflate.finish { |s| got << s })
+    assert_equal "abc", Zlib.inflate(got)
+  end
+
   def test_gzip_writer
     io = MemIO.new
     gz = Zlib::GzipWriter.new(io)

@@ -82,6 +82,10 @@ module Zlib
 
   class ZStream
     @in: String
+    @rest: String
+    @handing: bool
+    PIECE_SIZE: Integer
+
     @total_in: Integer
     @total_out: Integer
     @finished: bool
@@ -104,6 +108,7 @@ module Zlib
     def flush_next_out: () -> String
     def reset: () -> nil
     def __check_ready: () -> void
+    def __hand_out: (String out, ?String? buffer) ?{ (String piece) -> void } -> untyped
   end
 
   class Deflate < ZStream
@@ -120,9 +125,14 @@ module Zlib
     def __initial_check: () -> Integer
     def adler: () -> Integer
     def deflate: (String str, ?Integer flush) -> String
+               | (String str, ?Integer flush) { (String piece) -> void } -> nil
+    def __deflate: (String str, Integer flush) -> String
     def <<: (String str) -> self
     def flush: (?Integer flush) -> String
+             | (?Integer flush) { (String piece) -> void } -> nil
     def finish: () -> String
+              | () { (String piece) -> void } -> nil
+    def __finish: () -> String
     def params: (Integer? level, Integer strategy) -> nil
     def set_dictionary: (String dict) -> void
     def __feed: (String str) -> nil
@@ -145,9 +155,13 @@ module Zlib
     def self.inflate: (String str) -> String
     def initialize: (?Integer? window_bits) -> void
     def adler: () -> Integer
-    def inflate: (?String? str) -> String
+    def inflate: (?String? str, ?buffer: String?) -> String
+               | (?String? str, ?buffer: String?) { (String piece) -> void } -> nil
+    def __inflate: (String? str) -> String
     def <<: (String str) -> self
     def finish: () -> String
+              | () { (String piece) -> void } -> nil
+    def __finish: () -> String
     def sync: (String str) -> bool
     def sync_point?: () -> bool
     def set_dictionary: (String dict) -> void
