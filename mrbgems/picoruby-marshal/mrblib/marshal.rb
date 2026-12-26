@@ -14,6 +14,7 @@ module Marshal
   TYPE_STRING    = '"'
   TYPE_SYMBOL    = ':'
   TYPE_SYMLINK   = ';'
+  TYPE_LINK      = '@'
   TYPE_ARRAY     = '['
   TYPE_HASH      = '{'
   TYPE_IVAR      = 'I'
@@ -25,7 +26,7 @@ module Marshal
 
   # Built-in classes that keep their state outside instance variables: as
   # an 'o' record they would load back empty, so dump raises instead
-  NO_IVAR_STATE = %w[Range Time Struct Data Method UnboundMethod Rational Complex Random]
+  NO_IVAR_STATE = %w[Range Struct Data Method UnboundMethod Rational Complex Random]
 
   # An Integer within 30 bits is an 'i' record, as in CRuby; one beyond
   # them an 'l' record (CRuby's Bignum), whatever width this VM's are
@@ -41,7 +42,8 @@ module Marshal
 
   class << self
     def dump(obj) # steep:ignore MethodArityMismatch
-      result = VERSION_STRING.dup
+      # bytes, whatever the strings in it are
+      result = tag_encoding(VERSION_STRING.dup, "ASCII-8BIT")
       result << dump_object(obj)
       result
     end
@@ -63,7 +65,10 @@ module Marshal
       pos = 2
       # the symbols read so far, for ';' to refer to
       symbols = [] #: Array[Symbol]
-      obj, pos = load_object(data, pos, symbols)
+      # the objects, for '@': all but nil, true, false, symbols and the
+      # Integers of an 'i' record
+      objects = [] #: Array[untyped]
+      obj, pos = load_object(data, pos, symbols, objects)
       obj
     end
 
@@ -113,8 +118,10 @@ module Marshal
           TYPE_USRMARSHAL + dump_symbol(class_path(obj.class).to_sym) +
             dump_nested(obj) { dump_object(obj.marshal_dump) }
         elsif obj.respond_to?(:_dump)
-          TYPE_USERDEF + dump_symbol(class_path(obj.class).to_sym) +
-            dump_bytes(obj._dump(-1))
+          str = obj._dump(-1)
+          with_encoding(str, TYPE_USERDEF + dump_symbol(class_path(obj.class).to_sym) + dump_bytes(str))
+        elsif Object.const_defined?(:Time) && obj.is_a?(Time)
+          dump_nested(obj) { dump_time(obj) }
         elsif no_ivar_state?(obj)
           raise TypeError, "can't dump #{obj.class}"
         else
@@ -134,6 +141,105 @@ module Marshal
 
     def dump_bytes(str)
       encode_fixnum(str.bytesize) + str
+    end
+
+    # str with its encoding set, on a VM that has encodings: mruby/c has none
+    def tag_encoding(str, name)
+      str.force_encoding(name) if str.respond_to?(:force_encoding)
+      str
+    end
+
+    # The record of str, marked as UTF-8 unless str is binary. Without the
+    # mark a String is binary, as CRuby has it.
+    def with_encoding(str, record)
+      return record unless str.respond_to?(:force_encoding)
+      return record if str.encoding.to_s == "ASCII-8BIT"
+      TYPE_IVAR + record + encode_fixnum(1) + dump_symbol(:E) + TYPE_TRUE
+    end
+
+    # CRuby's Time#_dump: 8 bytes with the fields in UTC, then the offset
+    # and the name of the zone as instance variables
+    def dump_time(time)
+      utc = time.getutc
+      year = utc.year - 1900
+      # how far the year is outside of the 16 bits it has
+      beyond = 0
+      if year < 0
+        beyond = -year
+        year = 0
+      elsif 0xFFFF < year
+        beyond = year - 0xFFFF
+        year = 0xFFFF
+      end
+      usec = utc.usec
+      is_utc = time.utc?
+      # two 32-bit words in halves, which fit an Integer of 32 bits
+      bytes = [
+        (year & 3) << 14 | (utc.mon - 1) << 10 | utc.mday << 5 | utc.hour,
+        1 << 15 | (is_utc ? 1 << 14 : 0) | year >> 2,
+        usec & 0xFFFF,
+        utc.min << 10 | utc.sec << 4 | usec >> 16
+      ].pack('v*')
+      bytes << dump_year_beyond(beyond) if 0 < beyond
+      result = TYPE_IVAR + TYPE_USERDEF + dump_symbol(class_path(time.class).to_sym) + dump_bytes(bytes)
+      # its own instance variables come first
+      ivars = time.instance_variables
+      count = ivars.size
+      result << encode_fixnum(count + (is_utc ? 1 : 2))
+      i = 0
+      while i < count
+        name = ivars[i]
+        result << dump_symbol(name) << dump_object(time.instance_variable_get(name))
+        i += 1
+      end
+      result << dump_symbol(:offset) << dump_object(time.utc_offset) unless is_utc
+      result << dump_symbol(:zone)
+      zone = time.zone
+      return result << TYPE_NIL unless zone
+      # a zone name is US-ASCII in CRuby: E is false
+      result << TYPE_IVAR << TYPE_STRING << dump_bytes(zone) << encode_fixnum(1) << dump_symbol(:E) << TYPE_FALSE
+    end
+
+    # A count of bytes and the bytes, least significant first
+    def dump_year_beyond(n)
+      bytes = [] #: Array[Integer]
+      while 0 < n
+        bytes << (n & 0xFF)
+        n >>= 8
+      end
+      encode_fixnum(bytes.size) + bytes.pack('C*')
+    end
+
+    def load_year_beyond(bytes)
+      size, pos = decode_fixnum(bytes, 8)
+      raise ArgumentError, "marshal data too short" if size < 0 || bytes.bytesize < pos + size
+      n = 0
+      i = size - 1
+      while 0 <= i
+        n = n << 8 | (bytes.getbyte(pos + i) || 0)
+        i -= 1
+      end
+      n
+    end
+
+    # klass is Time or a subclass of it; offset is nil in UTC
+    def load_time(klass, bytes, offset)
+      raise TypeError, "marshaled time format differ" if bytes.bytesize < 8
+      w0 = (bytes.getbyte(0) || 0) | (bytes.getbyte(1) || 0) << 8
+      w1 = (bytes.getbyte(2) || 0) | (bytes.getbyte(3) || 0) << 8
+      w2 = (bytes.getbyte(4) || 0) | (bytes.getbyte(5) || 0) << 8
+      w3 = (bytes.getbyte(6) || 0) | (bytes.getbyte(7) || 0) << 8
+      # without this bit, the format of Ruby 1.6 and before
+      raise TypeError, "marshaled time format differ" if w1 & 0x8000 == 0
+      year = ((w1 & 0x3FFF) << 2 | w0 >> 14) + 1900
+      if 8 < bytes.bytesize
+        beyond = load_year_beyond(bytes)
+        year = year == 1900 ? year - beyond : year + beyond
+      end
+      time = klass.utc(year, (w0 >> 10 & 15) + 1, w0 >> 5 & 31, w0 & 31,
+                       w3 >> 10 & 63, w3 >> 4 & 63, (w3 & 15) << 16 | w2)
+      return time if w1 & 0x4000 != 0
+      offset ? time.getlocal(offset) : time.getlocal
     end
 
     def no_ivar_state?(obj)
@@ -251,7 +357,7 @@ module Marshal
     end
 
     def dump_string(s)
-      TYPE_STRING + encode_fixnum(s.bytesize) + s
+      with_encoding(s, TYPE_STRING + encode_fixnum(s.bytesize) + s)
     end
 
     def dump_symbol(sym)
@@ -282,7 +388,7 @@ module Marshal
       result
     end
 
-    def load_object(data, pos, symbols)
+    def load_object(data, pos, symbols, objects)
       raise ArgumentError, "marshal data too short" if pos >= data.bytesize
 
       type = [(data.getbyte(pos) || 0)].pack("C")
@@ -298,35 +404,48 @@ module Marshal
       when TYPE_FIXNUM
         load_integer(data, pos)
       when TYPE_BIGNUM
-        load_bignum(data, pos)
+        obj, pos = load_bignum(data, pos)
+        objects << obj
+        [obj, pos]
       when TYPE_FLOAT
-        load_float(data, pos)
+        obj, pos = load_float(data, pos)
+        objects << obj
+        [obj, pos]
       when TYPE_STRING
-        load_string(data, pos)
+        obj, pos = load_string(data, pos)
+        objects << obj
+        [obj, pos]
       when TYPE_SYMBOL
         load_symbol(data, pos, symbols)
       when TYPE_SYMLINK
         load_symlink(data, pos, symbols)
+      when TYPE_LINK
+        load_link(data, pos, objects)
       when TYPE_ARRAY
-        load_array(data, pos, symbols)
+        load_array(data, pos, symbols, objects)
       when TYPE_HASH
-        load_hash(data, pos, symbols)
+        load_hash(data, pos, symbols, objects)
       when TYPE_IVAR
-        load_ivar(data, pos, symbols)
+        load_ivar(data, pos, symbols, objects)
       when TYPE_OBJECT
-        load_plain_object(data, pos, symbols)
+        load_plain_object(data, pos, symbols, objects)
       when TYPE_USRMARSHAL
-        name, pos = load_typed_symbol(data, pos, symbols)
+        name, pos = load_typed_symbol(data, pos, symbols, objects)
         obj = allocate(path_to_class(name))
-        value, pos = load_object(data, pos, symbols)
+        objects << obj
+        value, pos = load_object(data, pos, symbols, objects)
         obj.marshal_load(value)
         [obj, pos]
       when TYPE_USERDEF
-        name, pos = load_typed_symbol(data, pos, symbols)
+        name, pos = load_typed_symbol(data, pos, symbols, objects)
         str, pos = load_string(data, pos)
-        [path_to_class(name)._load(str), pos]
+        obj = load_userdef(path_to_class(name), str, {})
+        objects << obj
+        [obj, pos]
       when TYPE_CLASS, TYPE_MODULE
-        load_class_or_module(data, pos, type)
+        obj, pos = load_class_or_module(data, pos, type)
+        objects << obj
+        [obj, pos]
       else
         raise ArgumentError, "unsupported type: #{(type.getbyte(0) || 0).to_s(16)}"
       end
@@ -335,6 +454,12 @@ module Marshal
     def load_integer(data, pos)
       n, pos = decode_fixnum(data, pos)
       [n, pos]
+    end
+
+    def decode_length(data, pos)
+      len, pos = decode_fixnum(data, pos)
+      raise ArgumentError, "negative length" if len < 0
+      [len, pos]
     end
 
     # CRuby's r_long
@@ -376,7 +501,7 @@ module Marshal
 
       neg = (data.getbyte(pos) || 0) == 45   # '-'
       pos += 1
-      len, pos = decode_fixnum(data, pos)
+      len, pos = decode_length(data, pos)
       nbytes = len * 2
       raise ArgumentError, "marshal data too short" if data.bytesize < pos + nbytes
       top = nbytes - 1
@@ -408,23 +533,23 @@ module Marshal
     end
 
     def load_float(data, pos)
-      len, pos = decode_fixnum(data, pos)
-      raise ArgumentError, "marshal data too short" if pos + len > data.size
-      str = data[pos, len]
-      raise ArgumentError, "marshal data too short" if str.nil?
+      len, pos = decode_length(data, pos)
+      raise ArgumentError, "marshal data too short" if pos + len > data.bytesize
+      str = data.byteslice(pos, len) || ""
       [str.to_f, pos + len]
     end
 
+    # The bytes of a String. It is binary unless load_ivar finds its encoding.
     def load_string(data, pos)
-      len, pos = decode_fixnum(data, pos)
+      len, pos = decode_length(data, pos)
       raise ArgumentError, "marshal data too short" if pos + len > data.bytesize
-      [data.byteslice(pos, len) || "", pos + len]
+      [tag_encoding(data.byteslice(pos, len) || "", "ASCII-8BIT"), pos + len]
     end
 
     def load_symbol(data, pos, symbols)
-      len, pos = decode_fixnum(data, pos)
+      len, pos = decode_length(data, pos)
       raise ArgumentError, "marshal data too short" if pos + len > data.bytesize
-      sym = (data.byteslice(pos, len) || "").to_sym
+      sym = tag_encoding(data.byteslice(pos, len) || "", "UTF-8").to_sym
       symbols << sym
       [sym, pos + len]
     end
@@ -437,39 +562,51 @@ module Marshal
       [symbols[index], pos]
     end
 
-    def load_array(data, pos, symbols)
-      len, pos = decode_fixnum(data, pos)
+    # '@' and the number of an object read before, in the order CRuby counts
+    # them: an object comes before what is in it, but one that _load makes
+    # after its instance variables
+    def load_link(data, pos, objects)
+      index, pos = decode_fixnum(data, pos)
+      raise ArgumentError, "dump format error (unlinked)" if index < 0 || objects.size <= index
+      [objects[index], pos]
+    end
+
+    def load_array(data, pos, symbols, objects)
+      len, pos = decode_length(data, pos)
       ary = [] #: Array[untyped]
+      objects << ary
       i = 0
       while i < len
-        elem, pos = load_object(data, pos, symbols)
+        elem, pos = load_object(data, pos, symbols, objects)
         ary << elem
         i += 1
       end
       [ary, pos]
     end
 
-    def load_hash(data, pos, symbols)
-      len, pos = decode_fixnum(data, pos)
+    def load_hash(data, pos, symbols, objects)
+      len, pos = decode_length(data, pos)
       hash = {} #: Hash[untyped, untyped]
+      objects << hash
       i = 0
       while i < len
-        key, pos = load_object(data, pos, symbols)
-        value, pos = load_object(data, pos, symbols)
+        key, pos = load_object(data, pos, symbols, objects)
+        value, pos = load_object(data, pos, symbols, objects)
         hash[key] = value
         i += 1
       end
       [hash, pos]
     end
 
-    def load_typed_symbol(data, pos, symbols)
-      sym, pos = load_object(data, pos, symbols)
+    def load_typed_symbol(data, pos, symbols, objects)
+      sym, pos = load_object(data, pos, symbols, objects)
       raise ArgumentError, "dump format error (symbol expected)" unless sym.is_a?(Symbol)
       [sym.to_s, pos]
     end
 
     def load_class_or_module(data, pos, type)
       name, pos = load_string(data, pos)
+      tag_encoding(name, "UTF-8")
       unless Object.const_defined?(:Module)
         raise ArgumentError, "can't load #{name}: no Module on this VM"
       end
@@ -504,16 +641,21 @@ module Marshal
       klass.allocate
     end
 
-    def load_plain_object(data, pos, symbols)
-      name, pos = load_typed_symbol(data, pos, symbols)
+    def load_plain_object(data, pos, symbols, objects)
+      name, pos = load_typed_symbol(data, pos, symbols, objects)
       obj = allocate(path_to_class(name))
+      number = objects.size
+      objects << obj
       count, pos = decode_fixnum(data, pos)
       i = 0
       while i < count
-        ivar, pos = load_object(data, pos, symbols)
-        value, pos = load_object(data, pos, symbols)
+        ivar, pos = load_object(data, pos, symbols, objects)
+        value, pos = load_object(data, pos, symbols, objects)
         if obj.is_a?(Exception) && ivar == :mesg
-          obj = obj.exception(value) if value
+          if value
+            obj = obj.exception(value)     # another object
+            objects[number] = obj
+          end
         elsif obj.is_a?(Exception) && ivar == :bt
           obj.set_backtrace(value) if value # steep:ignore UnresolvedOverloading
         elsif ivar.to_s.start_with?("@")
@@ -524,23 +666,62 @@ module Marshal
       [obj, pos]
     end
 
-    def load_ivar(data, pos, symbols)
-      # Load the object with instance variables
-      obj, pos = load_object(data, pos, symbols)
-
-      # Load number of instance variables
-      num_ivars, pos = decode_fixnum(data, pos)
-
-      # Skip instance variables (we just return the base object)
+    # What _dump gave, or a Time, whose _dump and _load are CRuby's own
+    def load_userdef(klass, str, ivars)
+      return klass._load(str) if klass.respond_to?(:_load)
+      raise TypeError, "class #{klass} needs to have method '_load'" unless time_class?(klass)
+      time = load_time(klass, str, ivars[:offset])
+      names = ivars.keys
       i = 0
-      while i < num_ivars
-        # Skip ivar name (symbol)
-        _, pos = load_object(data, pos, symbols)
-        # Skip ivar value
-        _, pos = load_object(data, pos, symbols)
+      while i < names.size
+        name = names[i]
+        time.instance_variable_set(name, ivars[name]) if name.to_s.start_with?("@")
+        i += 1
+      end
+      time
+    end
+
+    # Time or a class under it. mruby/c has neither Time nor superclass.
+    def time_class?(klass)
+      return false unless Object.const_defined?(:Time) && klass.is_a?(Class)
+      while klass
+        return true if klass == Time
+        klass = klass.superclass
+      end
+      false
+    end
+
+    # An object and its instance variables. The encoding of a String is one:
+    # E, true for UTF-8 and false for US-ASCII, which is UTF-8 here. Those of
+    # a Time are its zone and its own. Others are read and dropped.
+    def load_ivar(data, pos, symbols, objects)
+      klass = nil
+      str = ""
+      obj = nil #: untyped
+      if data.getbyte(pos) == 117   # 'u': _load wants the variables first
+        name, pos = load_typed_symbol(data, pos + 1, symbols, objects)
+        klass = path_to_class(name)
+        str, pos = load_string(data, pos)
+        obj = str
+      else
+        obj, pos = load_object(data, pos, symbols, objects)
+      end
+
+      count, pos = decode_fixnum(data, pos)
+      ivars = {} #: Hash[Symbol, untyped]
+      i = 0
+      while i < count
+        ivar, pos = load_typed_symbol(data, pos, symbols, objects)
+        value, pos = load_object(data, pos, symbols, objects)
+        ivars[ivar.to_sym] = value
         i += 1
       end
 
+      tag_encoding(obj, "UTF-8") if obj.is_a?(String) && ivars.has_key?(:E)
+      if klass
+        obj = load_userdef(klass, str, ivars)
+        objects << obj
+      end
       [obj, pos]
     end
   end
