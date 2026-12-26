@@ -242,6 +242,58 @@ class JsonTest < Picotest::Test
   end
 end
 
+# What is not JSON raises ParserError
+class JsonMalformedTest < Picotest::Test
+  def assert_malformed(sources)
+    i = 0
+    while i < sources.size
+      source = sources[i]
+      error = begin
+        JSON.parse(source)
+        nil
+      rescue JSON::ParserError => e
+        e
+      end
+      assert_equal([source, false], [source, error.nil?])
+      i += 1
+    end
+  end
+
+  def test_cut_short
+    assert_malformed(['', ' ', '[', '[1', '[1,', '{', '{"a"', '{"a":', '{"a":1', '{"a":1,', '"abc', 'tru', 'nul', 'fals'])
+  end
+
+  def test_punctuation
+    assert_malformed(['[1 2]', '[1,]', '{"a" 1}', '{"a":1,}', '{a:1}', '{1:2}'])
+  end
+
+  def test_text_after_the_value
+    assert_malformed(['[1]x', '[1]]', '1 2', '{} {}', 'nullx'])
+    assert_equal([1], JSON.parse(" [1] \n"))
+  end
+
+  def test_numbers
+    assert_malformed(['-', '-a', '01', '-01', '1.', '[1.]', '1.e5', '1e', '1e+', '+1', '.5'])
+    assert_equal([0, -10, 100], JSON.parse('[0, -10, 100]'))
+  end
+
+  def test_strings
+    assert_malformed(["\"a\nb\"", "\"a\tb\"", "\"\0\"", '"\ud800"', '"\ud800\u0041"', '"\ud800x"', '"\udc00"'])
+    # FemtoRuby has no Array#pack without a gem for it
+    assert_equal("\u{1F600}", JSON.parse('"\ud83d\ude00"')) unless femtoruby?
+  end
+end
+
+# A Float is the one its text names, to the last bit
+class JsonParseFloatTest < Picotest::Test
+  def test_parse_float
+    assert_equal(0.123, JSON.parse('0.123'))
+    assert_equal(3.14159, JSON.parse('3.14159'))
+    assert_equal(-2.5, JSON.parse('-2.5'))
+    assert_equal([100.0, 0.015, 1.0e23], JSON.parse('[1E+2, 1.5e-2, 1e23]'))
+  end
+end
+
 # Generating a Float works on both VMs
 class JsonFloatTest < Picotest::Test
   def test_generate_float

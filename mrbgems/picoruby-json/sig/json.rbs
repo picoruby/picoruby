@@ -131,6 +131,7 @@ module JSON
 
     def initialize: (String, ?bool symbolize_names) -> void
     def parse: () -> untyped
+    private def parse_value: () -> untyped
     private def parse_object: () -> Hash[String | Symbol, untyped]
     private def parse_array: () -> Array[untyped]
     private def parse_string: () -> String

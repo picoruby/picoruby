@@ -24,7 +24,7 @@ module JSON
   module Common
     def expect(byte)
       if @json.getbyte(@index) != byte
-        raise JSON::JSONError.new("Expected '#{byte.chr}' at index #{@index}, but got '#{@json.byteslice(@index, 1)}'")
+        raise JSON::ParserError.new("Expected '#{byte.chr}' at index #{@index}, but got '#{@json.byteslice(@index, 1)}'")
       end
       @index += 1
     end
@@ -59,7 +59,7 @@ module JSON
     def expect_sequence(sequence)
       len = sequence.bytesize
       if @json.byteslice(@index, len) != sequence
-        raise JSON::JSONError.new("Expected '#{sequence}' at index #{@index}")
+        raise JSON::ParserError.new("Expected '#{sequence}' at index #{@index}")
       end
       @index += len
     end
@@ -448,17 +448,18 @@ module JSON
       while byte = @json.getbyte(@index)
         case byte
         when 93 # ']'
-          @index += 1
+          # The element dug up ends before it
+          @index += 1 unless array_pos
           pop_stack
           break
         when 44 # ','
+          if array_pos && current_array_pos == array_pos && @stack[-1] == :array
+            pop_stack
+            break
+          end
           @index += 1
           if @stack[-1] == :array
             if array_pos
-              if current_array_pos == array_pos
-                pop_stack
-                break
-              end
               @start_index = @index
               current_array_pos += 1
             end
@@ -666,7 +667,19 @@ module JSON
       @symbolize_names = symbolize_names
     end
 
+    # The whole source, with nothing but white space after the value
     def parse
+      result = parse_value
+      skip_whitespace
+      if @json.getbyte(@index)
+        raise JSON::ParserError.new("Unexpected character at index #{@index}")
+      end
+      result
+    end
+
+    # private
+
+    def parse_value
       skip_whitespace
       byte = @json.getbyte(@index)
       case byte
@@ -689,8 +702,6 @@ module JSON
       end
     end
 
-    # private
-
     def parse_object
       result = {} #: Hash[String | Symbol, untyped]
       @index += 1  # Skip '{'
@@ -706,7 +717,7 @@ module JSON
           skip_whitespace
           expect(58) # ':'
           skip_whitespace
-          value = parse
+          value = parse_value
           result[key] = value
           skip_whitespace
           break if @json.getbyte(@index) == 125 # '}'
@@ -726,7 +737,7 @@ module JSON
 
       unless @json.getbyte(@index) == 93 # ']'
         while true
-          value = parse
+          value = parse_value
           result << value
           skip_whitespace
           break if @json.getbyte(@index) == 93 # ']'
@@ -757,6 +768,9 @@ module JSON
         elsif byte
           # A plain byte. The truth test costs no method search; nil? on
           # an Integer searched Kernel#nil? for every byte of a string.
+          if byte < 32
+            raise JSON::ParserError.new("Control character in string at index #{index}")
+          end
           index += 1
         else
           raise JSON::ParserError.new("Unterminated string")
@@ -798,14 +812,18 @@ module JSON
       when 117 # 'u'
         code = parse_hex4(index + 1)
         index += 4
-        # A high surrogate followed by \uDC00-\uDFFF spells one character
-        if 0xD800 <= code && code <= 0xDBFF &&
-            @json.getbyte(index + 1) == 92 && @json.getbyte(index + 2) == 117
-          low = parse_hex4(index + 3)
-          if 0xDC00 <= low && low <= 0xDFFF
-            code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
-            index += 6
+        # A high surrogate followed by \uDC00-\uDFFF spells one character;
+        # either alone spells none
+        if 0xD800 <= code && code <= 0xDFFF
+          low = 0
+          if code <= 0xDBFF && @json.getbyte(index + 1) == 92 && @json.getbyte(index + 2) == 117
+            low = parse_hex4(index + 3)
           end
+          unless 0xDC00 <= low && low <= 0xDFFF
+            raise JSON::ParserError.new("Incomplete surrogate pair at index #{index - 5}")
+          end
+          code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+          index += 6
         end
         result << utf8_encode(code)
       when nil
@@ -863,8 +881,12 @@ module JSON
       is_float = false
       index += 1 if json.getbyte(index) == 45 # '-'
 
-      # Integer part
+      # Integer part: 0, or digits that do not start with it
+      int_start = index
       index = skip_digits(index)
+      if json.getbyte(int_start) == 48 && int_start + 1 < index
+        raise JSON::ParserError.new("Leading zero at index #{int_start}")
+      end
 
       # Fractional part
       if json.getbyte(index) == 46 # '.'
@@ -890,13 +912,16 @@ module JSON
       end
     end
 
+    # One digit at least
     def skip_digits(index)
       json = @json
+      start = index
       while true
         byte = json.getbyte(index)
         break unless byte && 48 <= byte && byte <= 57 # '0'..'9'
         index += 1
       end
+      raise JSON::ParserError.new("Expected a digit at index #{index}") if start == index
       index
     end
 
@@ -918,39 +943,7 @@ module JSON
 
     # start/end_index are byte offsets
     def parse_float(start, end_index)
-      json = @json
-      result = 0.0
-      decimal_divider = 1.0
-      exponent = 0
-      is_negative = json.getbyte(start) == 45 # '-'
-      exponent_negative = false
-      parsing_exponent = false
-      start += 1 if is_negative
-
-      i = start
-      while i < end_index
-        byte = json.getbyte(i).to_i
-        if 48 <= byte && byte <= 57 # '0'..'9'
-          if parsing_exponent
-            exponent = exponent * 10 + (byte - 48)
-          elsif decimal_divider == 1.0
-            result = result * 10 + (byte - 48)
-          else
-            result += (byte - 48) / decimal_divider
-            decimal_divider *= 10
-          end
-        elsif byte == 46 # '.'
-          decimal_divider = 10.0
-        elsif byte == 101 || byte == 69 # 'e', 'E'
-          parsing_exponent = true
-        elsif byte == 45 # '-'
-          exponent_negative = true if parsing_exponent
-        end
-        i += 1
-      end
-
-      result *= (10.0 ** (exponent_negative ? -exponent : exponent))
-      is_negative ? -result : result
+      @json.byteslice(start, end_index - start).to_s.to_f
     end
 
   end
