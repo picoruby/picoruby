@@ -13,12 +13,14 @@ class WifiConnectTestDriver
   @taken_by_wait = false
   @app_started = false
   @connects = false
+  @linked = false
+  @ntpdate_started = false
   @polls = 0
   @late_poll = nil
 
   class << self
     attr_accessor :attempts, :signal, :taken_by_wait, :app_started, :connects
-    attr_accessor :polls, :late_poll
+    attr_accessor :linked, :ntpdate_started, :polls, :late_poll
 
     # Machine.poll_signal while the test runs: the pending signal, once
     def take_signal
@@ -45,9 +47,13 @@ class WifiConnectTestDriver
       @connects
     end
 
-    # No IP address comes
+    # false: no IP address comes
     def link_connected?
-      false
+      @linked
+    end
+
+    def tcpip_link_status_name
+      "UP"
     end
   end
 end
@@ -72,10 +78,11 @@ end
 # call itself.
 unless RUBY_ENGINE == "ruby"
   module Kernel
-    # r2p2.rb loads the script by its path on the device
+    # The scripts load each other by their paths on the device
     alias_method :__wifi_connect_test_load, :load
     def load(path)
       path = WifiConnectTest::SCRIPT if path == "/bin/wifi_connect"
+      path = WifiConnectTest::NTPDATE_PATH if path == "/bin/ntpdate"
       __wifi_connect_test_load(path)
     end
   end
@@ -85,6 +92,7 @@ class WifiConnectTest < Picotest::Test
   HOME = "/tmp/picoruby_wifi_connect_test"
   CONFIG_PATH = "#{HOME}/wifi.yml"
   APP_PATH = "#{HOME}/app.rb"
+  NTPDATE_PATH = "#{HOME}/ntpdate.rb"
   # The test runner puts the gem's directory on the load path
   SCRIPT = "#{$LOAD_PATH[0]}/shell_executables/wifi_connect.rb"
   BOOT_SCRIPT = "#{$LOAD_PATH[0]}/shell_executables/r2p2.rb"
@@ -100,8 +108,9 @@ class WifiConnectTest < Picotest::Test
     # a mounted volume, and the scripts under test are on the host's.
     skip "the scripts are out of reach of picoruby-vfs" if Object.const_defined?(:VFS)
     Dir.mkdir(HOME) unless Dir.exist?(HOME)
-    write_config(true)
-    File.open(APP_PATH, "w") { |f| f.write("WifiConnectTestDriver.app_started = true\n") }
+    write_config
+    write_file(APP_PATH, "WifiConnectTestDriver.app_started = true\n")
+    write_file(NTPDATE_PATH, "WifiConnectTestDriver.ntpdate_started = true\n")
     @saved_path = ENV["WIFI_CONFIG_PATH"]
     @saved_home = ENV["HOME"]
     ENV["WIFI_CONFIG_PATH"] = CONFIG_PATH
@@ -112,6 +121,8 @@ class WifiConnectTest < Picotest::Test
     WifiConnectTestDriver.taken_by_wait = false
     WifiConnectTestDriver.app_started = false
     WifiConnectTestDriver.connects = false
+    WifiConnectTestDriver.linked = false
+    WifiConnectTestDriver.ntpdate_started = false
     WifiConnectTestDriver.polls = 0
     WifiConnectTestDriver.late_poll = nil
     class << Machine
@@ -131,11 +142,14 @@ class WifiConnectTest < Picotest::Test
     @prepared = true
   end
 
-  def write_config(retry_if_failed)
-    File.open(CONFIG_PATH, "w") do |f|
-      f.write("country_code: \"JP\"\nwifi:\n  ssid: \"nowhere\"\n  encoded_password: \"\"\n" \
-              "  auto_connect: true\n  retry_if_failed: #{retry_if_failed}\n  watchdog: false\n")
-    end
+  def write_file(path, content)
+    File.open(path, "w") { |f| f.write(content) }
+  end
+
+  def write_config(retry_if_failed: true, auto_connect: true)
+    write_file(CONFIG_PATH,
+               "country_code: \"JP\"\nwifi:\n  ssid: \"nowhere\"\n  encoded_password: \"\"\n" \
+               "  auto_connect: #{auto_connect}\n  retry_if_failed: #{retry_if_failed}\n  watchdog: false\n")
   end
 
   def teardown
@@ -149,8 +163,10 @@ class WifiConnectTest < Picotest::Test
     end
     ENV["WIFI_CONFIG_PATH"] = @saved_path
     ENV["HOME"] = @saved_home
-    File.unlink(CONFIG_PATH)
+    ARGV.clear
+    File.unlink(CONFIG_PATH) if File.exist?(CONFIG_PATH)
     File.unlink(APP_PATH)
+    File.unlink(NTPDATE_PATH)
     Dir.rmdir(HOME)
   end
 
@@ -185,9 +201,85 @@ class WifiConnectTest < Picotest::Test
   end
 
   def test_ctrl_c_during_the_only_attempt_is_not_left_pending
-    write_config(false)
+    write_config(retry_if_failed: false)
     load SCRIPT
     assert_wifi_connect_took_ctrl_c
+  end
+
+  # ntpdate that ends at once: the wait for it does not see Ctrl-C
+  def test_ctrl_c_during_the_attempt_that_connects_is_not_left_pending
+    WifiConnectTestDriver.connects = true
+    WifiConnectTestDriver.linked = true
+    load SCRIPT
+    assert_true(WifiConnectTestDriver.ntpdate_started)
+    assert_wifi_connect_took_ctrl_c
+  end
+
+  # Ctrl-C before wifi_connect gets to its first poll, and no attempt
+  def assert_no_ctrl_c_left_without_an_attempt
+    WifiConnectTestDriver.signal = :INT
+    load SCRIPT
+    assert_equal(0, WifiConnectTestDriver.attempts)
+    assert_nil(WifiConnectTestDriver.signal)
+    assert_false(WifiConnectTestDriver.taken_by_wait)
+  end
+
+  def test_ctrl_c_is_not_left_pending_by_an_invalid_argument
+    ARGV[0] = "--unknown"
+    assert_no_ctrl_c_left_without_an_attempt
+  end
+
+  def test_ctrl_c_is_not_left_pending_without_a_configuration
+    File.unlink(CONFIG_PATH)
+    assert_no_ctrl_c_left_without_an_attempt
+  end
+
+  def test_ctrl_c_is_not_left_pending_by_an_invalid_configuration
+    write_file(CONFIG_PATH, "country_code: \"JP\"\n")
+    assert_no_ctrl_c_left_without_an_attempt
+  end
+
+  def test_ctrl_c_is_not_left_pending_without_a_country_code
+    write_file(CONFIG_PATH, "wifi:\n  ssid: \"nowhere\"\n")
+    assert_no_ctrl_c_left_without_an_attempt
+  end
+
+  def test_ctrl_c_is_not_left_pending_by_an_exception
+    # It would fail the run, though every assertion passes
+    skip "femtoruby exits with 1 after an exception in a loaded file, rescued or not" if RUBY_ENGINE == "mruby/c"
+    # The driver raises after 3 attempts
+    WifiConnectTestDriver.attempts = 3
+    WifiConnectTestDriver.late_poll = 1
+    message = nil
+    begin
+      load SCRIPT
+    rescue => e
+      message = e.message
+    end
+    assert_equal("still retrying after 4 attempts", message)
+    assert_equal(2, WifiConnectTestDriver.polls)
+    assert_nil(WifiConnectTestDriver.signal)
+  end
+
+  def test_boot_goes_on_to_app_rb_when_auto_connect_is_disabled
+    write_config(auto_connect: false)
+    Shell::DeviceInstances["GPIO_TRIGGER_NMBLE"] = NotPressed.new
+    WifiConnectTestDriver.signal = :INT
+    load BOOT_SCRIPT
+    assert_equal(0, WifiConnectTestDriver.attempts)
+    assert_nil(WifiConnectTestDriver.signal)
+    assert_false(WifiConnectTestDriver.taken_by_wait)
+    assert_true(WifiConnectTestDriver.app_started)
+  end
+
+  # app.rb that ends at once: the wait for it does not see Ctrl-C
+  def test_boot_does_not_leave_ctrl_c_to_the_shell
+    File.unlink(CONFIG_PATH)
+    write_file(APP_PATH, "WifiConnectTestDriver.signal = :INT\n")
+    Shell::DeviceInstances["GPIO_TRIGGER_NMBLE"] = NotPressed.new
+    load BOOT_SCRIPT
+    assert_nil(WifiConnectTestDriver.signal)
+    assert_false(WifiConnectTestDriver.taken_by_wait)
   end
 
   def test_boot_goes_on_to_app_rb_after_ctrl_c

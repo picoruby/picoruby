@@ -75,153 +75,156 @@ decrypt_proc = Proc.new do |decoded_password|
   cipher.update(ciphertext) + cipher.finish
 end
 
-check_auto_connect = false
-
-ARGV.each do |arg|
-  if arg == "--check-auto-connect"
-    check_auto_connect = true
-  else
-    puts "Invalid argument: #{arg}"
-    return
-  end
-end
-
-wifi_config_path = ENV['WIFI_CONFIG_PATH'] || ENV_DEFAULT_WIFI_CONFIG_PATH
-
-unless File.file?(wifi_config_path)
-  puts "File #{wifi_config_path} does not exist"
-  return
-end
-
-# Load the file
-
-# The YAML file is expected to have the following shape:
-#   { "wifi" => { "ssid" => String, "encoded_password" => String,
-#                 "auto_connect" => bool, "retry_if_failed" => bool,
-#                 "watchdog" => bool },
-#     "country_code" => String }
-# @type var config: Hash[String, untyped]
-config = File.open(wifi_config_path, "r") do |f|
-  YAML.load(f.read.to_s)
-end
-
+# Every way out of here goes through the ensure clause at the end
 begin
-  ssid = config['wifi']['ssid']
-  encoded_password = config['wifi']['encoded_password']
-rescue
-  puts "Invalid configuration file"
-  return
-end
+  check_auto_connect = false
 
-country_code = config['country_code']
-unless country_code
-  puts "Country code not found in configuration file"
-  return
-end
-if Network::WiFi.initialized?
-  puts "Network::WiFi already initialized. Skipping country code setting."
-else
-  puts "Setting country code to #{country_code}"
-  unless Network::WiFi.init country_code
-    puts "Failed to initialize Network::WiFi"
-    return # raising an exception here may cause a crash
-  end
-end
-
-if check_auto_connect && !config["wifi"]["auto_connect"]
-  puts "Auto connect is disabled"
-  return
-end
-
-puts "Setting up WiFi as a station"
-Network::WiFi.enable_sta_mode
-
-if encoded_password.nil? || encoded_password.empty?
-  auth = Network::WiFi::Auth::OPEN
-  password = nil
-else
-  auth = Network::WiFi::Auth::WPA2_MIXED_PSK
-  decoded_password = Base64.decode64(encoded_password)
-  password = decrypt_proc.call(decoded_password)
-end
-
-watchdog = config["wifi"]["watchdog"]
-# connect_timeout blocks in C without feeding the watchdog,
-# so its timeout must be shorter than the watchdog period.
-# See "Watchdog" at the top of this file.
-timeout = 10 # seconds
-if RUBY_PLATFORM == "ESP32"
-  watchdog_ms = 15000
-else
-  watchdog_ms = Watchdog::RP2040_MAX_ENABLE_MS # 8388 ms
-  timeout = 7 if watchdog
-end
-
-if watchdog
-  Watchdog.enable watchdog_ms
-  puts "Watchdog enabled (#{watchdog_ms}ms)"
-end
-
-retry_if_failed = config["wifi"]["retry_if_failed"]
-# Do not use `retry` here: mruby/c runs the ensure clause on every retry
-begin
-  puts "Connecting to WiFi network: #{ssid}. Timeout in #{timeout} seconds..."
-
-  while true
-    # Ctrl-C on the console gives up, so that a device out of reach of the
-    # access point still starts app.rb (which then runs without the network).
-    # It is seen between attempts: an attempt blocks for up to `timeout`.
-    if Machine.poll_signal == :INT
-      puts "Interrupted. Continuing without WiFi."
-      return
-    end
-    Watchdog.feed if watchdog
-    begin
-      connected = Network::WiFi.connect_timeout(ssid, password, auth, timeout)
-      reason = "Failed to connect."
-    rescue Network::ConnectTimeout
-      connected = false
-      reason = "Connection timed out."
-    end
-    break if connected
-
-    if retry_if_failed
-      puts "#{reason} Retrying..."
-      sleep 1
+  ARGV.each do |arg|
+    if arg == "--check-auto-connect"
+      check_auto_connect = true
     else
-      puts "#{reason} Abort."
-      # Drop a Ctrl-C of the attempt: left pending, it would stop the next
-      # program
-      Machine.poll_signal
+      puts "Invalid argument: #{arg}"
       return
     end
   end
-  puts "Connected."
-ensure
+
+  wifi_config_path = ENV['WIFI_CONFIG_PATH'] || ENV_DEFAULT_WIFI_CONFIG_PATH
+
+  unless File.file?(wifi_config_path)
+    puts "File #{wifi_config_path} does not exist"
+    return
+  end
+
+  # Load the file
+
+  # The YAML file is expected to have the following shape:
+  #   { "wifi" => { "ssid" => String, "encoded_password" => String,
+  #                 "auto_connect" => bool, "retry_if_failed" => bool,
+  #                 "watchdog" => bool },
+  #     "country_code" => String }
+  # @type var config: Hash[String, untyped]
+  config = File.open(wifi_config_path, "r") do |f|
+    YAML.load(f.read.to_s)
+  end
+
+  begin
+    ssid = config['wifi']['ssid']
+    encoded_password = config['wifi']['encoded_password']
+  rescue
+    puts "Invalid configuration file"
+    return
+  end
+
+  country_code = config['country_code']
+  unless country_code
+    puts "Country code not found in configuration file"
+    return
+  end
+  if Network::WiFi.initialized?
+    puts "Network::WiFi already initialized. Skipping country code setting."
+  else
+    puts "Setting country code to #{country_code}"
+    unless Network::WiFi.init country_code
+      puts "Failed to initialize Network::WiFi"
+      return # raising an exception here may cause a crash
+    end
+  end
+
+  if check_auto_connect && !config["wifi"]["auto_connect"]
+    puts "Auto connect is disabled"
+    return
+  end
+
+  puts "Setting up WiFi as a station"
+  Network::WiFi.enable_sta_mode
+
+  if encoded_password.nil? || encoded_password.empty?
+    auth = Network::WiFi::Auth::OPEN
+    password = nil
+  else
+    auth = Network::WiFi::Auth::WPA2_MIXED_PSK
+    decoded_password = Base64.decode64(encoded_password)
+    password = decrypt_proc.call(decoded_password)
+  end
+
+  watchdog = config["wifi"]["watchdog"]
+  # connect_timeout blocks in C without feeding the watchdog,
+  # so its timeout must be shorter than the watchdog period.
+  # See "Watchdog" at the top of this file.
+  timeout = 10 # seconds
+  if RUBY_PLATFORM == "ESP32"
+    watchdog_ms = 15000
+  else
+    watchdog_ms = Watchdog::RP2040_MAX_ENABLE_MS # 8388 ms
+    timeout = 7 if watchdog
+  end
+
   if watchdog
-    Watchdog.disable
-    puts "Watchdog disabled"
+    Watchdog.enable watchdog_ms
+    puts "Watchdog enabled (#{watchdog_ms}ms)"
   end
-end
 
-puts "Waiting for IP address..."
-retry_count = 0
-max_retries = 20
-until Network::WiFi.link_connected?
-  # Take Ctrl-C here too: left pending, it would stop the next program
-  if Machine.poll_signal == :INT
-    puts "Interrupted. No IP address yet."
-    return
-  end
-  sleep_ms 100
-  retry_count += 1
-  if retry_count >= max_retries
-    puts "Failed to get IP address after #{max_retries * 100}ms"
-    Machine.poll_signal # drop a Ctrl-C of the last sleep
-    return
-  end
-end
-puts "IP address obtained (#{Network::WiFi.tcpip_link_status_name})"
+  retry_if_failed = config["wifi"]["retry_if_failed"]
+  # Do not use `retry` here: mruby/c runs the ensure clause on every retry
+  begin
+    puts "Connecting to WiFi network: #{ssid}. Timeout in #{timeout} seconds..."
 
-ARGV.clear
-load "/bin/ntpdate"
+    while true
+      # Ctrl-C on the console gives up, so that a device out of reach of the
+      # access point still starts app.rb (which then runs without the network).
+      # It is seen between attempts: an attempt blocks for up to `timeout`.
+      if Machine.poll_signal == :INT
+        puts "Interrupted. Continuing without WiFi."
+        return
+      end
+      Watchdog.feed if watchdog
+      begin
+        connected = Network::WiFi.connect_timeout(ssid, password, auth, timeout)
+        reason = "Failed to connect."
+      rescue Network::ConnectTimeout
+        connected = false
+        reason = "Connection timed out."
+      end
+      break if connected
+
+      if retry_if_failed
+        puts "#{reason} Retrying..."
+        sleep 1
+      else
+        puts "#{reason} Abort."
+        return
+      end
+    end
+    puts "Connected."
+  ensure
+    if watchdog
+      Watchdog.disable
+      puts "Watchdog disabled"
+    end
+  end
+
+  puts "Waiting for IP address..."
+  retry_count = 0
+  max_retries = 20
+  until Network::WiFi.link_connected?
+    # Ctrl-C gives up here too
+    if Machine.poll_signal == :INT
+      puts "Interrupted. No IP address yet."
+      return
+    end
+    sleep_ms 100
+    retry_count += 1
+    if retry_count >= max_retries
+      puts "Failed to get IP address after #{max_retries * 100}ms"
+      return
+    end
+  end
+  puts "IP address obtained (#{Network::WiFi.tcpip_link_status_name})"
+
+  ARGV.clear
+  load "/bin/ntpdate"
+ensure
+  # Ctrl-C is this script's to take, and one that no poll above saw ends with
+  # it: left pending, it would stop the next program instead (app.rb at boot)
+  Machine.poll_signal
+end

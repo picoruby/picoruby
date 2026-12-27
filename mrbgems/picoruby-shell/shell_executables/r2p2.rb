@@ -40,4 +40,7 @@ begin
   end
 rescue => e
   puts "Error loading app: #{e}"
+ensure
+  # As in wifi_connect: do not leave a Ctrl-C to the shell's first command
+  Machine.poll_signal
 end
