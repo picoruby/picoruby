@@ -78,10 +78,16 @@ end
 # Every way out of here goes through the ensure clause at the end
 begin
   check_auto_connect = false
+  # Whether Ctrl-C is this script's to take. On mruby/c it is, see above. On
+  # mruby it is at boot, where nothing else looks for it (the boot scripts
+  # pass --check-auto-connect). From the shell on mruby, the wait of the job
+  # takes Ctrl-C and Ctrl-Z, and a poll here would take them away from it.
+  takes_signals = RUBY_ENGINE == "mruby/c"
 
   ARGV.each do |arg|
     if arg == "--check-auto-connect"
       check_auto_connect = true
+      takes_signals = true
     else
       puts "Invalid argument: #{arg}"
       return
@@ -169,13 +175,19 @@ begin
   begin
     puts "Connecting to WiFi network: #{ssid}. Timeout in #{timeout} seconds..."
 
+    pause_ms = 0 # before the next attempt
     while true
       # Ctrl-C on the console gives up, so that a device out of reach of the
       # access point still starts app.rb (which then runs without the network).
       # It is seen between attempts: an attempt blocks for up to `timeout`.
-      if Machine.poll_signal == :INT
-        puts "Interrupted. Continuing without WiFi."
-        return
+      while true
+        if takes_signals && Machine.poll_signal == :INT
+          puts "Interrupted. Continuing without WiFi."
+          return
+        end
+        break if pause_ms <= 0
+        sleep_ms 100
+        pause_ms -= 100
       end
       Watchdog.feed if watchdog
       begin
@@ -189,7 +201,7 @@ begin
 
       if retry_if_failed
         puts "#{reason} Retrying..."
-        sleep 1
+        pause_ms = 1000
       else
         puts "#{reason} Abort."
         return
@@ -208,7 +220,7 @@ begin
   max_retries = 20
   until Network::WiFi.link_connected?
     # Ctrl-C gives up here too
-    if Machine.poll_signal == :INT
+    if takes_signals && Machine.poll_signal == :INT
       puts "Interrupted. No IP address yet."
       return
     end
@@ -224,7 +236,7 @@ begin
   ARGV.clear
   load "/bin/ntpdate"
 ensure
-  # Ctrl-C is this script's to take, and one that no poll above saw ends with
-  # it: left pending, it would stop the next program instead (app.rb at boot)
-  Machine.poll_signal
+  # A Ctrl-C that no poll above saw ends with this script: left pending, it
+  # would stop the next program instead (app.rb at boot)
+  Machine.poll_signal if takes_signals
 end

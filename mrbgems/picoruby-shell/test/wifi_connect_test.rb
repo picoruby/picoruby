@@ -17,14 +17,17 @@ class WifiConnectTestDriver
   @ntpdate_started = false
   @polls = 0
   @late_poll = nil
+  @pressed_at = 0
+  @taken_after = nil
 
   class << self
     attr_accessor :attempts, :signal, :taken_by_wait, :app_started, :connects
-    attr_accessor :linked, :ntpdate_started, :polls, :late_poll
+    attr_accessor :linked, :ntpdate_started, :polls, :late_poll, :taken_after
 
     # Machine.poll_signal while the test runs: the pending signal, once
     def take_signal
       signal = @signal
+      @taken_after = Machine.board_millis - @pressed_at if signal
       @polls += 1
       # Ctrl-C right after this poll
       @signal = @polls == @late_poll ? :INT : nil
@@ -43,7 +46,10 @@ class WifiConnectTestDriver
       # So that a test fails instead of retrying forever
       raise "still retrying after #{@attempts} attempts" if 3 < @attempts
       # Ctrl-C on the console during the first attempt
-      @signal = :INT if @attempts == 1 && @late_poll.nil?
+      if @attempts == 1 && @late_poll.nil?
+        @signal = :INT
+        @pressed_at = Machine.board_millis
+      end
       @connects
     end
 
@@ -89,7 +95,8 @@ unless RUBY_ENGINE == "ruby"
 end
 
 class WifiConnectTest < Picotest::Test
-  HOME = "/tmp/picoruby_wifi_connect_test"
+  # A new directory for each run: teardown removes it
+  HOME = "/tmp/picoruby_wifi_connect_test_#{(Time.now.to_f * 1000).to_i}"
   CONFIG_PATH = "#{HOME}/wifi.yml"
   APP_PATH = "#{HOME}/app.rb"
   NTPDATE_PATH = "#{HOME}/ntpdate.rb"
@@ -107,7 +114,7 @@ class WifiConnectTest < Picotest::Test
     # In the test binary that carries every gem, picoruby-vfs routes File to
     # a mounted volume, and the scripts under test are on the host's.
     skip "the scripts are out of reach of picoruby-vfs" if Object.const_defined?(:VFS)
-    Dir.mkdir(HOME) unless Dir.exist?(HOME)
+    Dir.mkdir(HOME)
     write_config
     write_file(APP_PATH, "WifiConnectTestDriver.app_started = true\n")
     write_file(NTPDATE_PATH, "WifiConnectTestDriver.ntpdate_started = true\n")
@@ -115,7 +122,9 @@ class WifiConnectTest < Picotest::Test
     @saved_home = ENV["HOME"]
     ENV["WIFI_CONFIG_PATH"] = CONFIG_PATH
     ENV["HOME"] = HOME
+    # As the boot scripts call it
     ARGV.clear
+    ARGV[0] = "--check-auto-connect"
     WifiConnectTestDriver.attempts = 0
     WifiConnectTestDriver.signal = nil
     WifiConnectTestDriver.taken_by_wait = false
@@ -125,6 +134,7 @@ class WifiConnectTest < Picotest::Test
     WifiConnectTestDriver.ntpdate_started = false
     WifiConnectTestDriver.polls = 0
     WifiConnectTestDriver.late_poll = nil
+    WifiConnectTestDriver.taken_after = nil
     class << Machine
       alias_method :__wifi_connect_test_poll_signal, :poll_signal
       def poll_signal
@@ -180,8 +190,20 @@ class WifiConnectTest < Picotest::Test
   def test_ctrl_c_ends_the_retries
     load SCRIPT
     assert_wifi_connect_took_ctrl_c
+    # As soon as the attempt ends, not after the second before the next one
+    assert_true(WifiConnectTestDriver.taken_after < 500)
     # Not left set for the next Sandbox#wait, whose program would lose Ctrl-C
     assert_false(Machine.pop_signal_self_manage)
+  end
+
+  # The wait of the shell's job takes Ctrl-C and Ctrl-Z there
+  def test_signals_are_left_to_the_shell
+    skip "wifi_connect always takes them on mruby/c" if RUBY_ENGINE == "mruby/c"
+    ARGV.clear
+    write_config(retry_if_failed: false)
+    load SCRIPT
+    assert_equal(1, WifiConnectTestDriver.attempts)
+    assert_equal(0, WifiConnectTestDriver.polls)
   end
 
   # Left pending, Ctrl-C would stop the program that r2p2 loads next
@@ -225,7 +247,7 @@ class WifiConnectTest < Picotest::Test
   end
 
   def test_ctrl_c_is_not_left_pending_by_an_invalid_argument
-    ARGV[0] = "--unknown"
+    ARGV[1] = "--unknown"
     assert_no_ctrl_c_left_without_an_attempt
   end
 
