@@ -50,6 +50,11 @@
 #   A reboot does not repair a wrong password, a missing access point,
 #   or an invalid configuration. A reboot loop only hides these errors.
 
+# mruby/c runs a loaded file in a task of its own, and the load that waits
+# for it takes Ctrl-C too, stopping the task: leave Ctrl-C to the retry loop.
+# Not on mruby, where load runs the file inline and nothing would clear this.
+Machine.signal_self_manage if RUBY_ENGINE == "mruby/c"
+
 require 'env'
 require 'yaml'
 require "mbedtls"
