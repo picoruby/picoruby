@@ -79,15 +79,14 @@ end
 begin
   check_auto_connect = false
   # Whether Ctrl-C is this script's to take. On mruby/c it is, see above. On
-  # mruby it is at boot, where nothing else looks for it (the boot scripts
-  # pass --check-auto-connect). From the shell on mruby, the wait of the job
-  # takes Ctrl-C and Ctrl-Z, and a poll here would take them away from it.
-  takes_signals = RUBY_ENGINE == "mruby/c"
+  # mruby it is at boot, where nothing else looks for it. In a job of the
+  # shell on mruby, the wait of the job takes Ctrl-C and Ctrl-Z, and a poll
+  # here would take them away from it. A job has Ctrl-Z trapped (Shell::Job).
+  takes_signals = RUBY_ENGINE == "mruby/c" || !Signal::HANDLERS[Signal::LIST["TSTP"]].is_a?(Proc)
 
   ARGV.each do |arg|
     if arg == "--check-auto-connect"
       check_auto_connect = true
-      takes_signals = true
     else
       puts "Invalid argument: #{arg}"
       return

@@ -196,14 +196,35 @@ class WifiConnectTest < Picotest::Test
     assert_false(Machine.pop_signal_self_manage)
   end
 
-  # The wait of the shell's job takes Ctrl-C and Ctrl-Z there
-  def test_signals_are_left_to_the_shell
+  # The wait of the shell's job takes Ctrl-C and Ctrl-Z there, whatever the
+  # arguments. A job has Ctrl-Z trapped.
+  def assert_signals_left_to_the_shell
     skip "wifi_connect always takes them on mruby/c" if RUBY_ENGINE == "mruby/c"
-    ARGV.clear
     write_config(retry_if_failed: false)
-    load SCRIPT
+    Signal.trap(:TSTP) { }
+    begin
+      load SCRIPT
+    ensure
+      Signal.trap(:TSTP, "DEFAULT")
+    end
     assert_equal(1, WifiConnectTestDriver.attempts)
     assert_equal(0, WifiConnectTestDriver.polls)
+  end
+
+  def test_signals_are_left_to_the_shell
+    ARGV.clear
+    assert_signals_left_to_the_shell
+  end
+
+  def test_signals_are_left_to_the_shell_with_check_auto_connect
+    assert_signals_left_to_the_shell
+  end
+
+  # An app.rb can load the script too, without the argument of the boot
+  def test_ctrl_c_ends_the_retries_without_the_argument
+    ARGV.clear
+    load SCRIPT
+    assert_wifi_connect_took_ctrl_c
   end
 
   # Left pending, Ctrl-C would stop the program that r2p2 loads next
