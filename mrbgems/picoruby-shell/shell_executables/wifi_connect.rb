@@ -28,7 +28,8 @@
 #
 #   The device does not reboot in these cases:
 #     - The attempt fails or times out normally.
-#       If retry_if_failed is true, wifi_connect retries with no limit.
+#       If retry_if_failed is true, wifi_connect retries with no limit,
+#       until Ctrl-C on the console, which it sees between attempts.
 #       Otherwise, it prints "Abort." and returns.
 #     - The configuration is invalid, or Network::WiFi.init fails.
 #     - The connection succeeds, but no IP address comes in 2 seconds.
@@ -162,6 +163,13 @@ begin
   puts "Connecting to WiFi network: #{ssid}. Timeout in #{timeout} seconds..."
 
   while true
+    # Ctrl-C on the console gives up, so that a device out of reach of the
+    # access point still starts app.rb (which then runs without the network).
+    # It is seen between attempts: an attempt blocks for up to `timeout`.
+    if Machine.poll_signal == :INT
+      puts "Interrupted. Continuing without WiFi."
+      return
+    end
     Watchdog.feed if watchdog
     begin
       connected = Network::WiFi.connect_timeout(ssid, password, auth, timeout)
