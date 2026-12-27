@@ -190,6 +190,9 @@ begin
       sleep 1
     else
       puts "#{reason} Abort."
+      # Drop a Ctrl-C of the attempt: left pending, it would stop the next
+      # program
+      Machine.poll_signal
       return
     end
   end
@@ -214,6 +217,7 @@ until Network::WiFi.link_connected?
   retry_count += 1
   if retry_count >= max_retries
     puts "Failed to get IP address after #{max_retries * 100}ms"
+    Machine.poll_signal # drop a Ctrl-C of the last sleep
     return
   end
 end

@@ -13,14 +13,19 @@ class WifiConnectTestDriver
   @taken_by_wait = false
   @app_started = false
   @connects = false
+  @polls = 0
+  @late_poll = nil
 
   class << self
     attr_accessor :attempts, :signal, :taken_by_wait, :app_started, :connects
+    attr_accessor :polls, :late_poll
 
     # Machine.poll_signal while the test runs: the pending signal, once
     def take_signal
       signal = @signal
-      @signal = nil
+      @polls += 1
+      # Ctrl-C right after this poll
+      @signal = @polls == @late_poll ? :INT : nil
       signal
     end
 
@@ -36,7 +41,7 @@ class WifiConnectTestDriver
       # So that a test fails instead of retrying forever
       raise "still retrying after #{@attempts} attempts" if 3 < @attempts
       # Ctrl-C on the console during the first attempt
-      @signal = :INT if @attempts == 1
+      @signal = :INT if @attempts == 1 && @late_poll.nil?
       @connects
     end
 
@@ -95,10 +100,7 @@ class WifiConnectTest < Picotest::Test
     # a mounted volume, and the scripts under test are on the host's.
     skip "the scripts are out of reach of picoruby-vfs" if Object.const_defined?(:VFS)
     Dir.mkdir(HOME) unless Dir.exist?(HOME)
-    File.open(CONFIG_PATH, "w") do |f|
-      f.write("country_code: \"JP\"\nwifi:\n  ssid: \"nowhere\"\n  encoded_password: \"\"\n" \
-              "  auto_connect: true\n  retry_if_failed: true\n  watchdog: false\n")
-    end
+    write_config(true)
     File.open(APP_PATH, "w") { |f| f.write("WifiConnectTestDriver.app_started = true\n") }
     @saved_path = ENV["WIFI_CONFIG_PATH"]
     @saved_home = ENV["HOME"]
@@ -110,6 +112,8 @@ class WifiConnectTest < Picotest::Test
     WifiConnectTestDriver.taken_by_wait = false
     WifiConnectTestDriver.app_started = false
     WifiConnectTestDriver.connects = false
+    WifiConnectTestDriver.polls = 0
+    WifiConnectTestDriver.late_poll = nil
     class << Machine
       alias_method :__wifi_connect_test_poll_signal, :poll_signal
       def poll_signal
@@ -125,6 +129,13 @@ class WifiConnectTest < Picotest::Test
       end
     end
     @prepared = true
+  end
+
+  def write_config(retry_if_failed)
+    File.open(CONFIG_PATH, "w") do |f|
+      f.write("country_code: \"JP\"\nwifi:\n  ssid: \"nowhere\"\n  encoded_password: \"\"\n" \
+              "  auto_connect: true\n  retry_if_failed: #{retry_if_failed}\n  watchdog: false\n")
+    end
   end
 
   def teardown
@@ -160,6 +171,21 @@ class WifiConnectTest < Picotest::Test
   # Left pending, Ctrl-C would stop the program that r2p2 loads next
   def test_ctrl_c_ends_the_wait_for_an_ip_address
     WifiConnectTestDriver.connects = true
+    load SCRIPT
+    assert_wifi_connect_took_ctrl_c
+  end
+
+  # 1 poll before the attempt, and 20 while it waits for an IP address
+  def test_ctrl_c_after_the_last_poll_is_not_left_pending
+    WifiConnectTestDriver.connects = true
+    WifiConnectTestDriver.late_poll = 21
+    load SCRIPT
+    assert_equal(22, WifiConnectTestDriver.polls)
+    assert_wifi_connect_took_ctrl_c
+  end
+
+  def test_ctrl_c_during_the_only_attempt_is_not_left_pending
+    write_config(false)
     load SCRIPT
     assert_wifi_connect_took_ctrl_c
   end
