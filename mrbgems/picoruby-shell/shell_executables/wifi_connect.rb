@@ -205,6 +205,11 @@ puts "Waiting for IP address..."
 retry_count = 0
 max_retries = 20
 until Network::WiFi.link_connected?
+  # Take Ctrl-C here too: left pending, it would stop the next program
+  if Machine.poll_signal == :INT
+    puts "Interrupted. No IP address yet."
+    return
+  end
   sleep_ms 100
   retry_count += 1
   if retry_count >= max_retries

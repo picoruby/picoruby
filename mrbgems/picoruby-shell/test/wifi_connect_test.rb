@@ -12,9 +12,10 @@ class WifiConnectTestDriver
   @signal = nil
   @taken_by_wait = false
   @app_started = false
+  @connects = false
 
   class << self
-    attr_accessor :attempts, :signal, :taken_by_wait, :app_started
+    attr_accessor :attempts, :signal, :taken_by_wait, :app_started, :connects
 
     # Machine.poll_signal while the test runs: the pending signal, once
     def take_signal
@@ -36,6 +37,11 @@ class WifiConnectTestDriver
       raise "still retrying after #{@attempts} attempts" if 3 < @attempts
       # Ctrl-C on the console during the first attempt
       @signal = :INT if @attempts == 1
+      @connects
+    end
+
+    # No IP address comes
+    def link_connected?
       false
     end
   end
@@ -56,12 +62,17 @@ module Network
   end
 end
 
-module Kernel
-  # r2p2.rb loads the script by its path on the device
-  alias_method :__wifi_connect_test_load, :load
-  def load(path)
-    path = WifiConnectTest::SCRIPT if path == "/bin/wifi_connect"
-    __wifi_connect_test_load(path)
+# The runner also `load`s this file on CRuby to find the test classes, once
+# for each target in one process: wrapping load again there would make it
+# call itself.
+unless RUBY_ENGINE == "ruby"
+  module Kernel
+    # r2p2.rb loads the script by its path on the device
+    alias_method :__wifi_connect_test_load, :load
+    def load(path)
+      path = WifiConnectTest::SCRIPT if path == "/bin/wifi_connect"
+      __wifi_connect_test_load(path)
+    end
   end
 end
 
@@ -98,6 +109,7 @@ class WifiConnectTest < Picotest::Test
     WifiConnectTestDriver.signal = nil
     WifiConnectTestDriver.taken_by_wait = false
     WifiConnectTestDriver.app_started = false
+    WifiConnectTestDriver.connects = false
     class << Machine
       alias_method :__wifi_connect_test_poll_signal, :poll_signal
       def poll_signal
@@ -143,6 +155,13 @@ class WifiConnectTest < Picotest::Test
     assert_wifi_connect_took_ctrl_c
     # Not left set for the next Sandbox#wait, whose program would lose Ctrl-C
     assert_false(Machine.pop_signal_self_manage)
+  end
+
+  # Left pending, Ctrl-C would stop the program that r2p2 loads next
+  def test_ctrl_c_ends_the_wait_for_an_ip_address
+    WifiConnectTestDriver.connects = true
+    load SCRIPT
+    assert_wifi_connect_took_ctrl_c
   end
 
   def test_boot_goes_on_to_app_rb_after_ctrl_c
