@@ -268,6 +268,8 @@ module YAML
     by_key = [false]
     # whether a line of the container was read; it is nil without one
     filled = [true]
+    # the key of each container in the one it is in; nil in a list
+    keys = [nil] #: Array[untyped]
     empty = true    # no document yet
     started = false # whether a line of its node was read
     tag = nil       # !binary on the line of the ---, for the lines below
@@ -332,10 +334,11 @@ module YAML
 
       while indent <= indent_stack.last && 1 < stack.size
         break if is_list_item && by_key.last && indent == indent_stack.last
-        replace_container(stack, anchors, nil) unless filled.last
+        replace_container(stack, keys, anchors, nil) unless filled.last
         indent_stack.pop
         by_key.pop
         filled.pop
+        keys.pop
         stack.pop
       end
 
@@ -351,7 +354,7 @@ module YAML
           next
         end
         node, li = parse_node(line_strip, lines, li, indent_stack.last, anchors, aliases)
-        replace_container(stack, anchors, node)
+        replace_container(stack, keys, anchors, node)
         parent = stack[-2]
         if parent.is_a?(Hash) && parent.has_key?("<<") && parent["<<"].object_id == node.object_id
           parent.delete("<<")
@@ -360,6 +363,7 @@ module YAML
         indent_stack.pop
         by_key.pop
         filled.pop
+        keys.pop
         stack.pop
         next
       end
@@ -369,7 +373,7 @@ module YAML
         if !current_object.is_a?(Array)
           # or that line shows the container is a list
           new_array = [] #: Array[untyped]
-          replace_container(stack, anchors, new_array)
+          replace_container(stack, keys, anchors, new_array)
           current_object = new_array
         end
         anchor = anchor_only(value)
@@ -381,6 +385,7 @@ module YAML
           indent_stack.push(indent)
           by_key.push(false)
           filled.push(false)
+          keys.push(nil)
         elsif block_header(value).nil? && mapping_item?(value)
           # `- key: value` opens a Hash item. Its other keys follow at
           # the column of this key, so the item stays on the stack at the
@@ -393,6 +398,7 @@ module YAML
           indent_stack.push(indent)
           by_key.push(false)
           filled.push(true)
+          keys.push(nil)
           anchor = anchor_only(item_value)
           if item_value.nil? || item_value.empty? || anchor
             nested = {} #: Hash[untyped, untyped]
@@ -402,6 +408,7 @@ module YAML
             indent_stack.push(indent + line_strip.length - value.length)
             by_key.push(true)
             filled.push(false)
+            keys.push(item_key)
           else
             key_indent = indent + line_strip.length - value.length
             node, li = parse_node(item_value, lines, li, key_indent, anchors, aliases)
@@ -421,6 +428,7 @@ module YAML
           indent_stack.push(indent)
           by_key.push(true)
           filled.push(false)
+          keys.push(key)
         else
           node, li = parse_node(value, lines, li, indent, anchors, aliases)
           assign(current_object, key, node)
@@ -430,8 +438,9 @@ module YAML
 
     return nil if empty
     while 1 < stack.size
-      replace_container(stack, anchors, nil) unless filled.last
+      replace_container(stack, keys, anchors, nil) unless filled.last
       filled.pop
+      keys.pop
       stack.pop
     end
     # A document whose first line is a list item replaced the root Hash.
@@ -596,19 +605,11 @@ module YAML
 
   # The Hash on top of the stack turned out to be node: put node there, and
   # where its parent and its anchor hold it.
-  def self.replace_container(stack, anchors, node)
+  def self.replace_container(stack, keys, anchors, node)
     if 1 < stack.size
       parent = stack[-2]
       if parent.is_a?(Hash)
-        # The key is the last one, unless it was given before. object_id, as
-        # mruby/c has no equal?
-        old_id = stack[-1].object_id
-        keys = parent.keys
-        i = keys.size - 1
-        while 0 < i && parent[keys[i]].object_id != old_id
-          i -= 1
-        end
-        parent[keys[i]] = node
+        parent[keys[-1]] = node
       elsif parent.is_a?(Array)
         parent[parent.size - 1] = node
       end
