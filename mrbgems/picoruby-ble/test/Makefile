@@ -29,6 +29,6 @@ build:
 	$(CC) $(CFLAGS) $(SRCS) -o $(BUILD)/single
 	$(CC) $(CFLAGS) $(MULTI) $(SRCS) -o $(BUILD)/multi
 
-test:
+test: build
 	$(BUILD)/single
 	$(BUILD)/multi

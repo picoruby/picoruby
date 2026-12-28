@@ -247,13 +247,17 @@ static void
 can_send_now(void *context)
 {
   link_t *l = (link_t *)context;
-  uint8_t asked = l->can_send;
+  /* (by client: a callback may let one go and another take its place) */
+  picoruby_btstack_client_t *asked[LINK_MEMBERS];
+  for (int i = 0; i < LINK_MEMBERS; i++) {
+    asked[i] = (l->can_send & (1u << i)) ? l->members[i] : NULL;
+  }
   l->can_send = 0;
   l->can_send_registered = false;
   uint8_t event[] = { ATT_EVENT_CAN_SEND_NOW, 0 };
   for (int i = 0; i < LINK_MEMBERS; i++) {
-    picoruby_btstack_client_t *c = l->members[i];
-    if (!(asked & (1u << i)) || c == NULL || !c->held || c->on_event == NULL) continue;
+    picoruby_btstack_client_t *c = asked[i];
+    if (c == NULL || l->members[i] != c || !c->held || c->on_event == NULL) continue;
     c->on_event(HCI_EVENT_PACKET, 0, event, sizeof(event));
   }
 }
@@ -460,6 +464,7 @@ uint16_t
 picoruby_btstack_att_handle(const picoruby_btstack_client_t *client, uint16_t handle)
 {
   if (client == NULL || client->att_db == NULL || client->att_last == 0) return 0;
+  if (handle == 0) return 0;
   uint32_t joined = (uint32_t)handle + client->att_base;
   if (joined > client->att_last) return 0;    /* another client's, or nobody's */
   return (uint16_t)joined;

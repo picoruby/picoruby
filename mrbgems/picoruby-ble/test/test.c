@@ -282,6 +282,7 @@ test_att_handle_range(void)
   CHECK(picoruby_btstack_att_handle(&a.client, 1) == 1);
   CHECK(picoruby_btstack_att_handle(&a.client, 3) == 3);
   CHECK(picoruby_btstack_att_handle(&a.client, 4) == 0);   /* B's */
+  CHECK(picoruby_btstack_att_handle(&b.client, 0) == 0);   /* not A's last one */
   CHECK(picoruby_btstack_att_handle(&b.client, 1) == 4);
   CHECK(picoruby_btstack_att_handle(&b.client, 3) == 6);
   CHECK(picoruby_btstack_att_handle(&b.client, 4) == 0);   /* nobody's */
@@ -353,6 +354,53 @@ test_can_send_after_hand_over(void)
   CHECK(b.can_send == 2);
 }
 
+/* A's callback lets B go and C takes B's place: C did not ask */
+static picoruby_btstack_client_t c_client;
+static uint16_t swap_conn;
+static int c_can_send;
+
+static void
+c_event(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t size)
+{
+  (void)type; (void)channel; (void)size;
+  if (packet[0] == ATT_EVENT_CAN_SEND_NOW) c_can_send++;
+}
+
+static void
+swap_event(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t size)
+{
+  (void)type; (void)channel; (void)size;
+  if (packet[0] != ATT_EVENT_CAN_SEND_NOW) return;
+  a.can_send++;
+  picoruby_btstack_release(&b.client);
+  CHECK(picoruby_btstack_link_join(&c_client, swap_conn));
+}
+
+static void
+test_can_send_slot_reused(void)
+{
+  sim_cyw43_up();
+  others_init();
+  picoruby_btstack_set_att_db(&b.client, NULL, NULL, NULL);
+  c_client.on_event = c_event;
+  picoruby_btstack_acquire(&a.client);
+  picoruby_btstack_acquire(&b.client);
+  picoruby_btstack_acquire(&c_client);
+  sim_run(500);
+  swap_conn = other_link(&a);
+  sim_att_write(swap_conn, DB_VALUE, 1);
+  CHECK(a.writes == 1);
+  CHECK(picoruby_btstack_link_join(&b.client, swap_conn));
+  a.client.on_event = swap_event;
+  block_sending(swap_conn);
+  CHECK(picoruby_btstack_request_can_send_now(&a.client, swap_conn) == ERROR_CODE_SUCCESS);
+  CHECK(picoruby_btstack_request_can_send_now(&b.client, swap_conn) == ERROR_CODE_SUCCESS);
+  sim_release_acl();
+  CHECK(a.can_send == 1);
+  CHECK(b.can_send == 0);
+  CHECK(c_can_send == 0);
+}
+
 /* ----------------------------------------------------------------------- */
 
 static const struct { const char *name; void (*run)(void); } tests[] = {
@@ -364,6 +412,7 @@ static const struct { const char *name; void (*run)(void); } tests[] = {
   { "att_handle range", test_att_handle_range },
   { "can send now after a release", test_can_send_after_release },
   { "can send now after a hand-over", test_can_send_after_hand_over },
+  { "can send now with the place taken by another", test_can_send_slot_reused },
 };
 
 int
