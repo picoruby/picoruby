@@ -107,8 +107,9 @@ typedef void (*regex_range_fn)(void *ctx, uint32_t lo, uint32_t hi);
 typedef bool (*regex_property_fn)(const char *name, size_t n,
                                   regex_range_fn add, void *ctx);
 
-/* Sets the function that \p{...} asks for a name the engine does not
- * have. Until it is set, only the names of the POSIX classes compile.
+/* Sets the function that \p{...} asks for a name, and [[:name:]] for its
+ * part beyond ASCII. Until it is set, and for a name it does not know,
+ * the names of the POSIX classes compile, as ASCII.
  * Set it before any pattern compiles, at startup. */
 void regex_set_property(regex_property_fn fn);
 

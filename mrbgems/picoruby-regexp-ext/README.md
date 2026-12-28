@@ -43,9 +43,10 @@ Without this gem, `\b` knows the ASCII word characters only.
   CRuby raises `ArgumentError` on such a string.
 - `\p{...}`, `\p{^...}` and `\P{...}` take a general category by its short or long name: `\p{Lu}`, `\p{Uppercase_Letter}`, `\p{M}`.
   Case, spaces, `_` and `-` in the name do not count.
-- `Default_Ignorable_Code_Point` (`DI`) is the only other property. There are no scripts and no blocks.
-- The names of the POSIX classes stay ASCII, as in picoruby-regexp: `\p{Alpha}` does not match `é`, but `\p{L}` does.
-- A pattern with the `n` option takes the POSIX names only, as in CRuby.
+- `Alphabetic`, `Lowercase`, `Uppercase`, `White_Space` and `Default_Ignorable_Code_Point` (`DI`) are the only other properties. There are no scripts and no blocks.
+- The POSIX classes, `[[:alpha:]]` and `\p{Alpha}`, are of the Unicode characters: `[[:space:]]` matches U+3000. Without this gem they are ASCII.
+- `\p{Punct}` does not match the nine ASCII symbols ``$+<=>^`|~``, which `[[:punct:]]` does, as in CRuby.
+- With the `n` option, and in a binary String, the POSIX classes are ASCII. Such a pattern takes no other name, as in CRuby.
 
 ## Tables
 

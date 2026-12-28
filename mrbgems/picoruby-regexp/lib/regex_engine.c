@@ -716,8 +716,29 @@ class_add_named(rx_parser *p, int off, const char *s, size_t n)
   return true;
 }
 
-/* [:name:] or [:^name:] after the `[` inside a class, ASCII as \w is.
- * False (and nothing read) when no `:]` closes it: then `[` is itself. */
+typedef struct {
+  rx_parser *p;
+  int off;
+} rx_class_ref;
+
+static void
+class_add_range(void *ctx, uint32_t lo, uint32_t hi)
+{
+  rx_class_ref *ref = (rx_class_ref *)ctx;
+  class_add(ref->p, ref->off, lo, hi);
+}
+
+/* the part of a range beyond ASCII */
+static void
+class_add_high_range(void *ctx, uint32_t lo, uint32_t hi)
+{
+  if (hi >= 0x80) class_add_range(ctx, lo < 0x80 ? 0x80 : lo, hi);
+}
+
+/* [:name:] or [:^name:] after the `[` inside a class: its ASCII part,
+ * and what the host knows beyond that, unless the pattern is by byte.
+ * That does not count as high, as such a class goes with a binary
+ * subject too (see class_match). False (and nothing read) when no `:]` closes it: then `[` is itself. */
 static bool
 class_posix(rx_parser *p, int off)
 {
@@ -735,27 +756,19 @@ class_posix(rx_parser *p, int off)
     perr(p, "invalid POSIX bracket type");
     return true;
   }
+  if (!p->bytes && property_fn) {
+    rx_class_ref ref = { p, off };
+    property_fn((const char *)p->src + name, i - name, class_add_high_range, &ref);
+  }
   if (neg) class_complement_tail(p, off, from);
   p->pos = i + 2;
   return true;
 }
 
-typedef struct {
-  rx_parser *p;
-  int off;
-} rx_class_ref;
-
-static void
-class_add_range(void *ctx, uint32_t lo, uint32_t hi)
-{
-  rx_class_ref *ref = (rx_class_ref *)ctx;
-  class_add(ref->p, ref->off, lo, hi);
-}
-
-/* {name} or {^name} after \p or \P (neg): a character property, of the
- * names the POSIX classes have and as ASCII as they are, or one the host
- * knows. A byte has no property, so a pattern read by byte takes only
- * the ASCII ones. True when the property is negated, which is the
+/* {name} or {^name} after \p or \P (neg): a character property the host
+ * knows, or else a name of the POSIX classes, which is ASCII then. A
+ * byte has no property, so a pattern read by byte takes only the ASCII
+ * ones. True when the property is negated, which is the
  * caller's to apply. */
 static bool
 class_property(rx_parser *p, int off, bool neg)
@@ -766,14 +779,13 @@ class_property(rx_parser *p, int off, bool neg)
   size_t name = i;
   while (i < p->len && p->src[i] != '}') i++;
   if (i >= p->len) { perr(p, "invalid character property name {}"); return false; }
-  if (!class_add_named(p, off, (const char *)p->src + name, i - name)) {
-    rx_class_ref ref = { p, off };
-    if (p->bytes || !property_fn ||
-        !property_fn((const char *)p->src + name, i - name, class_add_range, &ref)) {
-      perr(p, "invalid character property name");
-      return false;
-    }
-    p->has_high = true;                 /* every category is of more than ASCII */
+  rx_class_ref ref = { p, off };
+  if (!p->bytes && property_fn &&
+      property_fn((const char *)p->src + name, i - name, class_add_range, &ref)) {
+    p->has_high = true;                 /* every property is of more than ASCII */
+  } else if (!class_add_named(p, off, (const char *)p->src + name, i - name)) {
+    perr(p, "invalid character property name");
+    return false;
   }
   p->pos = i + 1;
   return neg;
@@ -2057,6 +2069,7 @@ typedef struct {
   uint32_t *scratch;
   size_t level_words;   /* scratch words per level */
   bool bytes;           /* the subject is stepped by byte */
+  bool no_high;         /* by byte, with a pattern that spells no high unit */
 } rx_shared;
 
 /* the unit at pos and its width: a byte when the run is by byte, the
@@ -2123,6 +2136,9 @@ static bool
 class_match(const rx_shared *sh, uint32_t off, uint32_t flags, uint32_t ch)
 {
   const uint32_t *c = sh->cls + off;
+  /* What a class has beyond ASCII comes from the POSIX classes then, and
+   * a high byte is in none of them, as U+10FFFF, which stands in for it */
+  if (sh->no_high && ch >= 0x80) ch = 0x10FFFF;
   bool in = class_has(c, ch);
   if (!in && (flags & RX_ICASE)) {
     uint32_t f = fold(ch), u = unfold(ch);
@@ -2738,6 +2754,7 @@ regex_exec_at(const uint32_t *prog, const uint8_t *s, size_t len, size_t start,
   anchored = anchored || prog[H_ANCHORED] != 0;
   rx_shared sh;
   sh.bytes = bytes;
+  sh.no_high = bytes && !(prog[H_FLAGS] & REGEX_HAS_HIGH);
   sh.code = prog + H_WORDS;
   sh.cls = prog + prog[H_CLASS_OFF];
   sh.ninst = (int)prog[H_NINST];
