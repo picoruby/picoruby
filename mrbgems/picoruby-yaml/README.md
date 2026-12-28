@@ -82,6 +82,7 @@ As in CRuby:
   they are there for code that registers its classes and types in them. The
   block of a domain type is not called
 - A Hash key loads as a String
+- A key or a dash with no value loads as `nil`
 - `strict_integer:` is not taken: an integer is plain digits, so `1_000`
   is a String
 - `freeze: true` leaves the document as it is on mruby/c, which has no

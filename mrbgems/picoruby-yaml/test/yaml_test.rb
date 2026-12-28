@@ -74,8 +74,23 @@ class YAMLTest < Picotest::Test
     assert_equal("http://example.com/x", doc["url"])
   end
 
-  def test_load_empty_value_is_an_empty_hash
-    assert_equal({"a" => {}}, YAML.load("a:\n"))
+  def test_load_empty_value_is_nil
+    assert_equal({"a" => nil}, YAML.load("a:\n"))
+    assert_equal({"a" => nil, "b" => 1}, YAML.load("a: # none\nb: 1\n"))
+    assert_equal({"a" => {"b" => nil, "c" => 1}, "d" => nil}, YAML.load("a:\n  b:\n  c: 1\nd:\n"))
+    assert_equal([nil, 1, nil], YAML.load("-\n- 1\n-\n"))
+    assert_equal([{"a" => nil, "b" => 1}, {"c" => nil}], YAML.load("- a:\n  b: 1\n- c:\n"))
+    assert_equal({"a" => nil, "b" => nil}, YAML.load("a: &x\nb: *x\n", aliases: true))
+    assert_equal({"a" => {}, "b" => []}, YAML.load("a: {}\nb: []\n"))
+    # a line was read there, though it adds no key
+    assert_equal({"a" => {}}, YAML.load("a:\n  <<: {}\n"))
+  end
+
+  def test_empty_collections_round_trip
+    assert_equal("a: []\nb: {}\n", YAML.dump({"a" => [], "b" => {}}))
+    assert_equal("- []\n- {}\n", YAML.dump([[], {}]))
+    docs = [[], {}, [[]], {"a" => {"b" => []}}, [{"a" => {}}, [], nil], {"a" => nil}]
+    docs.each { |doc| assert_equal(doc, YAML.load(YAML.dump(doc))) }
   end
 
   def test_load_readme_example
