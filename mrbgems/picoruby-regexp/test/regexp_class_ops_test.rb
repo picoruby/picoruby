@@ -63,4 +63,38 @@ class RegexpClassOpsTest < Picotest::Test
     assert_equal ["b", "z"], "abz".scan(Regexp.new("[a-z&&[^acegikmoqsuwy0246]]"))
     assert_equal ["b", "z", "B"], "abzB".scan(Regexp.new("[a-zA-Z&&[^acegikmoqsuwyACEGIKMOQSUWY02468]]"))
   end
+
+  # a class of many ranges, in no order and with some that overlap
+  # the case is folded before the negation, except in a class
+  def test_negated_property_ignorecase
+    assert_nil(/\P{Upper}/i =~ "a")
+    assert_nil(/\p{^Upper}/i =~ "A")
+    assert_equal 0, /[\P{Upper}]/i =~ "A"
+    assert_equal 0, /\P{Upper}/i =~ "1"
+    assert_equal 0, /\P{Upper}/ =~ "a"
+  end
+
+  def test_large_class_in_any_order
+    # every second letter from U+3041, and the ones between them
+    ins = "ぁくそぃけたぅこちぇさっぉしづかすできせ"
+    outs = "あいうえおがぎぐげござじずぜぞだぢつてと"
+    re = Regexp.new("[" + ins + "]")
+    i = 0
+    while i < 20
+      assert_equal 0, re =~ ins[i]
+      assert_nil(re =~ outs[i])
+      i += 1
+    end
+  end
+
+  def test_large_class
+    re = /[zxvtrpnljhfdbあ-うえ-おう-え0-51-73]/
+    assert_equal "bdfhjlnprtvxz", "abcdefghijklmnopqrstuvwxyz".scan(re).join
+    assert_equal "あいうえお", "ぁあいうえおか".scan(re).join
+    assert_equal "01234567", "0123456789".scan(re).join
+    neg = /[^zxvtrpnljhfdbあ-うえ-おう-え0-51-73]/
+    assert_equal "acegikmoqsuwy", "abcdefghijklmnopqrstuvwxyz".scan(neg).join
+    assert_equal "ぁか89", "ぁあいうえおか0123456789".scan(neg).join
+    assert_equal "BdFz", "aBcdFz".scan(/[zxvtrpnljhfdb]/i).join
+  end
 end

@@ -3,10 +3,11 @@
 This gem adds the Unicode parts of `Regexp` that a microcontroller build leaves out.
 It works with picoruby-regexp on the mruby VM only.
 
-Now it gives `\X`, the extended grapheme cluster of UAX #29.
+It gives `\X`, the extended grapheme cluster of UAX #29, and `\p{...}` with a general category.
 
 ```ruby
 "e\u0301👨‍👩‍👧🇯🇵".scan(/\X/)   # => ["é", "👨‍👩‍👧", "🇯🇵"]
+"Ünï 1".scan(/\p{L}/)        # => ["Ü", "n", "ï"]
 ```
 
 ## Usage
@@ -21,8 +22,8 @@ The host build (`build_config/default.rb`) has the gem.
 Do not make the gem lazy.
 A lazy gem starts at `require`, and `\X` needs the gem before that.
 
-A build without this gem does not compile `\X`.
-The pattern raises `RegexpError` ("unsupported escape").
+A build without this gem does not compile `\X` or a general category.
+The pattern raises `RegexpError` ("unsupported escape", "invalid character property name").
 
 ## Behavior
 
@@ -32,12 +33,18 @@ The pattern raises `RegexpError` ("unsupported escape").
 - With the `n` option, a byte is one unit. Only CR LF makes a cluster of two bytes.
 - A byte that does not start a valid UTF-8 sequence is a cluster of its own.
   CRuby raises `ArgumentError` on such a string.
+- `\p{...}`, `\p{^...}` and `\P{...}` take a general category by its short or long name: `\p{Lu}`, `\p{Uppercase_Letter}`, `\p{M}`.
+  Case, spaces, `_` and `-` in the name do not count.
+- `Default_Ignorable_Code_Point` (`DI`) is the only other property. There are no scripts and no blocks.
+- The names of the POSIX classes stay ASCII, as in picoruby-regexp: `\p{Alpha}` does not match `é`, but `\p{L}` does.
+- A pattern with the `n` option takes the POSIX names only, as in CRuby.
 
 ## Tables
 
 `tools/gen_tables.rb` generates these files from the Unicode Character Database:
 
 - `src/grapheme_table.h`
+- `src/property_table.h`
 - `test/grapheme_break_test.rb` (the cases of `GraphemeBreakTest.txt`)
 
 Do not edit the files by hand.
@@ -48,8 +55,9 @@ To change the Unicode version, follow these steps:
    - `auxiliary/GraphemeBreakTest.txt`
    - `emoji/emoji-data.txt`
    - `DerivedCoreProperties.txt`
+   - `extracted/DerivedGeneralCategory.txt`
 2. Run `ruby tools/gen_tables.rb <the directory>` with CRuby.
-3. Commit the two files.
+3. Commit the three files.
 
 Use the Unicode version of CRuby (`RbConfig::CONFIG["UNICODE_VERSION"]`).
 Then CRuby can check the expected values of the tests.

@@ -102,6 +102,12 @@ inside a method is not seen by its caller, a block shares the scope it was
 written in, and `Regexp.last_match` reads the calling scope. On mruby/c `$~`
 is one global variable for the whole program.
 
+On the mruby VM, `match` with a block answers what the block returns for the
+MatchData, or nil without calling it when nothing matched, and the block of
+`Enumerable#grep` sees `$~` of its element. `any?`, `all?`, `none?` and
+`one?` with a Regexp do not set the `$~` of their caller, and neither do
+`grep_v` with a block and `grep` of a lazy enumerator; in CRuby they do.
+
 A pattern the engine does not accept raises `RegexpError`. The message names
 the reason and the byte offset in the pattern.
 
@@ -162,8 +168,9 @@ the reason and the byte offset in the pattern.
   byte, and a build without `Encoding` raises `ArgumentError` where
   `Encoding::CompatibilityError` is meant.
 - `i` folds ASCII letters only. `/é/i` does not match `É`.
-- POSIX classes, and `\p{...}`, which takes their names only, are ASCII:
-  `[[:alpha:]]` and `\p{Alpha}` do not match `é`.
+- POSIX classes, and `\p{...}` with their names, are ASCII: `[[:alpha:]]`
+  and `\p{Alpha}` do not match `é`. The Unicode general categories, as
+  `\p{L}` and `\p{Mn}`, need picoruby-regexp-ext in the build.
 - Matching takes time linear in the subject, but for a pattern with a
   backreference: that one runs on a backtracker, which can take far longer.
   It raises `RegexpError` after `REGEX_BT_MAX_STEPS` steps (10,000,000 unless

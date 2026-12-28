@@ -243,6 +243,89 @@ class TimeTest < Picotest::Test
     assert_raise(ArgumentError) { Time.at(0) > 1 }
   end
 
+  def test_compare_with_other_type
+    t = Time.at(0)
+    assert_nil(t <=> 1)
+    assert_nil(t <=> nil)
+    assert_nil(t <=> "s")
+    assert_false(t == 1)
+    assert_false(t == nil)
+    assert_raise(ArgumentError) { t <= nil }
+    assert_raise(ArgumentError) { t >= "s" }
+  end
+
+  # Time asks an object that is no Time for its own <=>
+  class Stamp
+    attr_reader :time
+
+    def initialize(time)
+      @time = time
+    end
+
+    def <=>(other)
+      @time <=> (other.is_a?(Stamp) ? other.time : other)
+    end
+  end
+
+  class Answer
+    def initialize(value)
+      @value = value
+    end
+
+    def <=>(other)
+      @value
+    end
+  end
+
+  class Echo
+    def <=>(other)
+      other <=> self
+    end
+  end
+
+  def test_compare_asks_the_other
+    skip "mruby/c does not ask" if RUBY_ENGINE == "mruby/c"
+    t = Time.at(100)
+    before = Stamp.new(Time.at(50))
+    same = Stamp.new(Time.at(100))
+    after = Stamp.new(Time.at(200))
+    assert_equal([1, 0, -1], [t <=> before, t <=> same, t <=> after])
+    assert_true(t == same)
+    assert_false(t == after)
+    assert_true(t < after)
+    assert_false(t < same)
+    assert_true(t <= same)
+    assert_true(t > before)
+    assert_true(t >= same)
+    assert_false(t >= after)
+    assert_true(t.between?(before, after))
+    assert_false(t.between?(after, after))
+    assert_true(t.clamp(before, same) == t)
+    assert_true(t.clamp(before, before).equal?(before))
+    assert_false(t.eql?(same))
+  end
+
+  def test_compare_with_the_answers_of_the_other
+    skip "mruby/c does not ask" if RUBY_ENGINE == "mruby/c"
+    t = Time.at(100)
+    assert_equal(-1, t <=> Answer.new(2.5))
+    assert_equal(1, t <=> Answer.new(-3))
+    assert_nil(t <=> Answer.new(nil))
+    assert_raise(ArgumentError) { t < Answer.new(nil) }
+    assert_false(t == Answer.new(nil))
+    # each asks the other: no answer, and no endless recursion
+    assert_nil(t <=> Echo.new)
+  end
+
+  def test_compare_with_a_subclass
+    skip "mruby/c has no Class.new" if RUBY_ENGINE == "mruby/c"
+    sub = Class.new(Time)
+    assert_equal(0, Time.at(100) <=> sub.at(100))
+    assert_equal(-1, sub.at(100) <=> Time.at(200))
+    assert_true(Time.at(100) == sub.at(100))
+    assert_true(sub.at(200) > Time.at(100))
+  end
+
   def test_add
     t = Time.at(100) + 50
     assert_equal(Time, t.class)
@@ -661,5 +744,25 @@ class TimeTest < Picotest::Test
     copy.utc
     assert_true(copy.utc?)
     assert_false(local.utc?)
+  end
+
+  # Time.allocate gives a Time with no state: its methods raise, as in CRuby
+  def test_uninitialized
+    skip "mruby/c has no Time.allocate" if RUBY_ENGINE == "mruby/c"
+    t = Time.allocate
+    assert_raise(TypeError) { t.to_i }
+    assert_raise(TypeError) { t.to_f }
+    assert_raise(TypeError) { t.to_s }
+    assert_raise(TypeError) { t.inspect }
+    assert_raise(TypeError) { t.year }
+    assert_raise(TypeError) { t.utc }
+    assert_raise(TypeError) { t.hash }
+    assert_raise(TypeError) { t + 1 }
+    assert_raise(TypeError) { t - 1 }
+    assert_raise(TypeError) { Time.at(0) - t }
+    assert_raise(TypeError) { Time.at(0) == t }
+    assert_raise(TypeError) { t == Time.at(0) }
+    assert_raise(TypeError) { t <=> Time.at(0) }
+    assert_raise(TypeError) { t < Time.at(0) }
   end
 end

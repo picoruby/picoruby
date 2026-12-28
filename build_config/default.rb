@@ -121,6 +121,8 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-bigdecimal"
   # CRuby's openssl, the parts over Mbed TLS (mruby VM only: Digest)
   conf.gem core: "picoruby-openssl"
+  # and its OpenSSL::SSL, over the OpenSSL that picoruby-socket links
+  conf.gem core: "picoruby-openssl-ssl"
   # CRuby's zlib over the gem's own deflate (mruby VM only)
   conf.gem core: "picoruby-zlib"
   # CRuby's Pathname
