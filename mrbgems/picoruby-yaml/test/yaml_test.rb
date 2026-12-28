@@ -86,6 +86,18 @@ class YAMLTest < Picotest::Test
     assert_equal({"a" => {}}, YAML.load("a:\n  <<: {}\n"))
   end
 
+  def test_list_in_a_list_on_one_line
+    assert_equal([[1, 2], 3], YAML.load("- - 1\n  - 2\n- 3\n"))
+    assert_equal([[[1, 2], 3], [4]], YAML.load("- - - 1\n    - 2\n  - 3\n- - 4\n"))
+    assert_equal([[1, 2]], YAML.load("-   - 1\n    - 2\n"))
+    assert_equal({"a" => [[1], 2], "b" => 3}, YAML.load("a:\n- - 1\n- 2\nb: 3\n"))
+    assert_equal([[{"a" => 1, "b" => {"c" => 2}}, 3]],
+                 YAML.load("- - a: 1\n    b:\n      c: 2\n  - 3\n"))
+    assert_equal([[nil, 1], [nil]], YAML.load("- -\n  - 1\n- - # none\n"))
+    assert_equal([["x\ny\n", "z"]], YAML.load("- - |\n    x\n    y\n  - z\n"))
+    assert_equal([-1, "-a", "- b"], YAML.load("- -1\n- -a\n- '- b'\n"))
+  end
+
   def test_empty_collections_round_trip
     assert_equal("a: []\nb: {}\n", YAML.dump({"a" => [], "b" => {}}))
     assert_equal("- []\n- {}\n", YAML.dump([[], {}]))
