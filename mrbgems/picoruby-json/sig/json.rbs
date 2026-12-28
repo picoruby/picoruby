@@ -68,6 +68,7 @@ module JSON
 
   def self.parse: (String json, ?untyped opts) -> untyped
   def self.parse!: (String json, ?untyped opts) -> untyped
+  def self.parse_source: (String json, untyped opts, Integer max_nesting) -> untyped
   def self.load: (untyped source, ?untyped proc, ?untyped opts) -> untyped
   def self.[]: (untyped object, ?untyped opts) -> untyped
   def self.generate: (untyped obj, ?untyped opts) -> String
@@ -128,12 +129,13 @@ module JSON
     @json: String
     @index: Integer
     @symbolize_names: bool
+    @max_nesting: Integer
 
-    def initialize: (String, ?bool symbolize_names) -> void
+    def initialize: (String, ?bool symbolize_names, ?Integer max_nesting) -> void
     def parse: () -> untyped
     private def parse_value: () -> untyped
-    private def parse_object: () -> Hash[String | Symbol, untyped]
-    private def parse_array: () -> Array[untyped]
+    private def parse_key: () -> (String | Symbol)
+    private def check_nesting: (Integer) -> void
     private def parse_string: () -> String
     private def parse_number: () -> (Integer | Float)
     private def parse_escape: (String, Integer) -> Integer

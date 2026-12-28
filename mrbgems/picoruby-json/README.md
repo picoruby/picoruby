@@ -25,7 +25,9 @@ puts result  # => "Alice"
 
 ### Module Methods
 
-- `JSON.parse(string)` - Parse JSON string and return Ruby object
+- `JSON.parse(string, symbolize_names: false, max_nesting: 100)` - Parse JSON string and return Ruby object.
+  Arrays and Hashes nested deeper than `max_nesting` raise `JSON::NestingError`; `false` sets no limit,
+  and `JSON.load` and `JSON.parse!` have none by default
 - `JSON.generate(object)` - Generate JSON string from Ruby object
 - `JSON(object)` - Parse a String, generate from anything else
 

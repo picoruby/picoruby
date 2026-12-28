@@ -304,6 +304,55 @@ class JsonFloatTest < Picotest::Test
   end
 end
 
+class JsonParserNestingTest < Picotest::Test
+  def nested(open, close, depth)
+    open * depth + "1" + close * depth
+  end
+
+  def test_limit
+    assert_equal([[1]], JSON.parse("[[1]]", max_nesting: 2))
+    assert_raise(JSON::NestingError) { JSON.parse("[[[1]]]", max_nesting: 2) }
+    assert_raise(JSON::NestingError) { JSON.parse('{"a":[{"b":1}]}', max_nesting: 2) }
+    assert_equal([[1], [2], {"a" => 3}], JSON.parse('[[1],[2],{"a":3}]', max_nesting: 2))
+    # an empty one is no level
+    assert_equal([[], {}], JSON.parse("[[], { }]", max_nesting: 1))
+  end
+
+  def test_default_limit
+    JSON.parse(nested("[", "]", 100))
+    JSON.parse(nested('{"a":', "}", 100))
+    assert_raise(JSON::NestingError) { JSON.parse(nested("[", "]", 101)) }
+    assert_raise(JSON::NestingError) { JSON.parse(nested('{"a":', "}", 101)) }
+    assert_raise(JSON::NestingError) { JSON.parse("[" * 5000) }
+  end
+
+  def test_no_limit
+    source = nested("[", "]", 1000)
+    docs = [JSON.parse(source, max_nesting: false), JSON.parse(source, max_nesting: 0),
+            JSON.parse!(source), JSON.load(source)]
+    docs.each do |doc|
+      depth = 0
+      while doc.is_a?(Array)
+        doc = doc[0]
+        depth += 1
+      end
+      assert_equal([1, 1000], [doc, depth])
+    end
+    assert_raise(JSON::NestingError) { JSON.load("[[1]]", nil, max_nesting: 1) }
+  end
+
+  def test_values_around_nested_ones
+    assert_equal([1, [2, {"a" => [3], "b" => {}}, 4], [], 5],
+                 JSON.parse('[1, [2, {"a": [3], "b": {}}, 4], [], 5]'))
+    assert_equal({a: {b: [{c: nil}]}, d: false},
+                 JSON.parse('{"a": {"b": [{"c": null}]}, "d": false}', symbolize_names: true))
+    ["[1", "[1,", "[1,]", "[1 2]", "[[1]", "[1}", '{"a"', '{"a":', '{"a":1', '{"a":1,}',
+     '{"a":1]', '{1:2}', '{"a" 1}', "[]]", "{}}"].each do |source|
+      assert_raise(JSON::ParserError) { JSON.parse(source) }
+    end
+  end
+end
+
 # Kernel#JSON parses a String and generates for the rest
 class JsonKernelTest < Picotest::Test
   def test_parse
