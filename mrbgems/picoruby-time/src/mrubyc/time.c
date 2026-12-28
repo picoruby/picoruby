@@ -336,12 +336,11 @@ in_keyword(struct VM *vm, mrbc_value v[], int argc, const mrbc_value **in_zone)
   *in_zone = NULL;
   if (v[argc + 1].tt != MRBC_TT_HASH) return 1;
   mrbc_value *key = mrbc_hash_search_by_id(&v[argc + 1], mrbc_str_to_symid("in"));
-  if (key) {
-    if (key[1].tt != MRBC_TT_NIL) *in_zone = key + 1;
-  } else if (v[argc + 1].hash->n_stored > 0) {
+  if (mrbc_hash_size(&v[argc + 1]) != (key ? 1 : 0)) {
     mrbc_raise(vm, MRBC_CLASS(ArgumentError), "unknown keyword");
     return 0;
   }
+  if (key && key[1].tt != MRBC_TT_NIL) *in_zone = key + 1;
   return 1;
 }
 

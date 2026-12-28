@@ -231,6 +231,9 @@ class TimeTest < Picotest::Test
     assert_equal(Time.at(0).utc_offset, Time.at(0, in: nil).utc_offset)
     assert_raise(ArgumentError) { Time.at(0, in: "bad") }
     assert_raise(ArgumentError) { Time.at(0, foo: 1) }
+    assert_raise(ArgumentError) { Time.at(0, in: "UTC", foo: 1) }
+    assert_raise(ArgumentError) { Time.at(0, in: nil, foo: 1) }
+    assert_raise(ArgumentError) { Time.new(2024, in: "UTC", foo: 1) }
     assert_raise(ArgumentError) { Time.at(in: "UTC") }
   end
 
