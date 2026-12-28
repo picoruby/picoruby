@@ -218,11 +218,13 @@ class MarshalTest < Picotest::Test
     assert_raise(TypeError) { Marshal.dump(Proc.new { }) }
   end
 
-  def test_marshal_object_referring_to_itself_raises
+  def test_marshal_object_referring_to_itself
     return unless objects?
     point = Point.new(1, nil)
     point.instance_variable_set(:@y, point)
-    assert_raise(ArgumentError) { Marshal.dump(point) }
+    assert_dump "04086f3a174d61727368616c546573743a3a506f696e74073a07407869063a0740794000", point
+    loaded = Marshal.load(Marshal.dump(point))
+    assert_true loaded.y.equal?(loaded)
     assert_equal 1, Marshal.load(Marshal.dump(Point.new(1, 2))).x
   end
 
@@ -555,17 +557,105 @@ class MarshalTest < Picotest::Test
     assert_equal 1, Marshal.load(data).tag
   end
 
-  # CRuby writes a link there; dump has none
-  def test_marshal_dump_of_a_container_in_itself_raises
-    return unless objects?
+  # The bytes of hex, which CRuby's Marshal.dump gives for obj
+  def assert_dump(hex, obj)
+    bytes = [] #: Array[Integer]
+    i = 0
+    while i < hex.size
+      bytes << hex[i, 2].to_i(16)   # the pack of mruby/c has no H
+      i += 2
+    end
+    assert_equal bytes, Marshal.dump(obj).bytes
+  end
+
+  # An Array or a Hash is written once, and as '@' and its number after that
+  def test_marshal_dump_links
+    a = [0, 0]
+    b = [a, a]
+    assert_dump "04085b075b075b076900690040074006", [b, b]
+    shared = [1]
+    assert_dump "04085b085b0669067b063a066140064006", [shared, { a: shared }, shared]
+    loaded = Marshal.load(Marshal.dump([shared, { a: shared }, shared]))
+    assert_equal [[1], { a: [1] }, [1]], loaded
+    assert_equal loaded[0].object_id, loaded[2].object_id
+    assert_equal loaded[0].object_id, loaded[1][:a].object_id
+  end
+
+  def test_marshal_dump_of_a_container_in_itself
+    array = []
+    array << array
+    assert_dump "04085b064000", array
     array = [1]
     array << [array]
-    assert_raise(ArgumentError) { Marshal.dump(array) }
+    assert_dump "04085b0769065b064000", array
     hash = {}
     hash[:a] = { b: hash }
-    assert_raise(ArgumentError) { Marshal.dump(hash) }
+    assert_dump "04087b063a06617b063a06624000", hash
+    loaded = Marshal.load(Marshal.dump(array))
+    assert_equal loaded.object_id, loaded[1][0].object_id
+  end
+
+  # Without the links, each level would be twice as long as the one in it.
+  # 8 levels, as mruby/c has a small stack for the levels of nesting.
+  def test_marshal_dump_of_shared_levels_stays_small
+    level = [0, 0]
+    i = 0
+    while i < 8
+      level = [level, level]
+      i += 1
+    end
+    assert_equal 2 + 6 + 8 * 4, Marshal.dump(level).bytesize
+  end
+
+  # What a link counts over, as a loader does: a Float, a wide Integer and
+  # a String have a number too
+  def test_marshal_dump_link_numbers
     shared = [1]
-    assert_equal [[1], { a: [1] }, [1]], Marshal.load(Marshal.dump([shared, { a: shared }, shared]))
+    assert_dump "04085b086608322e355b0669064007", [2.5, shared, shared]
+    assert_dump "04085b086c2b080000000000015b0669064007", [1 << 40, shared, shared] if wide_ints?
+    loaded = Marshal.load(Marshal.dump(["x", shared, 1.5, "y", shared]))
+    assert_equal ["x", [1], 1.5, "y", [1]], loaded
+    assert_equal loaded[1].object_id, loaded[4].object_id
+  end
+
+  def test_marshal_dump_links_to_objects
+    return unless objects?
+    shared = [1]
+    point = Point.new(1.5, nil)
+    assert_dump "04085b096f3a174d61727368616c546573743a3a506f696e74073a0740786608312e353a074079306608322e3540065b064006",
+                [point, 2.5, point, [point]]
+    pair = Pair.new([1])
+    assert_dump "04085b08553a164d61727368616c546573743a3a506169725b075b0669063a0a657874726140065b064006",
+                [pair, pair, [pair]]
+    assert_dump "04085b08630b537472696e675b0669064007", [String, shared, shared]
+    return unless encodings?
+    # what _load makes, and a Time, have their numbers after their variables
+    word = Word.new("w".b)
+    assert_dump "04085b09753a164d61727368616c546573743a3a576f726406775b06690640064007", [word, shared, word, shared]
+    time = Time.at(0).utc
+    assert_dump "04085b0949753a0954696d650d208011c000000000063a097a6f6e65492208555443063a0645465b066608322e3540075b064007",
+                [time, [2.5], time, [time]]
+    time = Time.at(0).getlocal(32400)
+    loaded = Marshal.load(Marshal.dump([time, shared, time, shared]))
+    assert_true loaded[0].equal?(loaded[2])
+    assert_true loaded[1].equal?(loaded[3])
+    assert_equal [time, 32400], [loaded[0], loaded[0].utc_offset]
+  end
+
+  # A name beyond ASCII has its encoding, as a String has
+  def test_marshal_symbol_beyond_ascii
+    return unless encodings?
+    assert_dump "0408493a07c3a9063a064554", :"\u00e9"
+    assert_dump "04087b06493a07c3a9063a0645546906", { "\u00e9": 1 }
+    assert_dump "04083a0661", :a
+    loaded = Marshal.load(Marshal.dump([:"\u00e9", :a, :"\u00e9", "x", :a]))
+    assert_equal [:"\u00e9", :a, :"\u00e9", "x", :a], loaded
+  end
+
+  # CRuby gives a Time no state from an 'o' record
+  def test_marshal_load_time_as_a_plain_object_raises
+    return unless objects?
+    assert_raise(ArgumentError) { Marshal.load("\x04\x08o:\x09Time\x00") }
   end
 
   # Dumps the Array it is in, once, while that is being dumped

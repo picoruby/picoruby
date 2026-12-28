@@ -32,6 +32,9 @@ module Marshal
   # them an 'l' record (CRuby's Bignum), whatever width this VM's are
   FIXNUM_MIN = -(1 << 30)
   FIXNUM_MAX = (1 << 30) - 1
+  # In place of the number of an object that has none yet: a Time, which a
+  # loader numbers after its instance variables
+  BEING_DUMPED = -1
   # The bytes of this VM's Integer: 8, or 4 on an mruby/c built with
   # 32-bit integers, where adding past 2**31 wraps or raises
   INT_BYTES = begin
@@ -44,9 +47,13 @@ module Marshal
     def dump(obj) # steep:ignore MethodArityMismatch
       # bytes, whatever the strings in it are
       result = tag_encoding(VERSION_STRING.dup, "ASCII-8BIT")
-      # the last argument is what is being dumped, from the outermost object
-      # in: each dump has its own, as tasks can switch in the middle of one
-      result << dump_object(obj, [])
+      # objs is what this dump wrote, in the order a loader numbers the
+      # objects it reads. ids is the number of each that a link ('@') can
+      # refer to, by its object_id. Each dump has its own, as tasks can
+      # switch in the middle of one.
+      objs = [] #: Array[untyped]
+      ids = {} #: Hash[Integer, Integer]
+      result << dump_object(obj, objs, ids)
       result
     end
 
@@ -76,7 +83,7 @@ module Marshal
 
     private
 
-    def dump_object(obj, stack)
+    def dump_object(obj, objs, ids)
       case obj
       when NilClass
         TYPE_NIL
@@ -86,48 +93,83 @@ module Marshal
         TYPE_FALSE
       when Integer
         # @type var obj: Integer
-        dump_integer(obj)
+        dump_integer(obj, objs)
       when Float
         # @type var obj: Float
+        objs << obj
         dump_float(obj)
       when String
         # @type var obj: String
+        objs << obj
         dump_string(obj)
       when Symbol
         # @type var obj: Symbol
         dump_symbol(obj)
-      when Array, Hash
-        dump_container(obj, stack)
+      when Array
+        dump_array(obj, objs, ids)
+      when Hash
+        dump_hash(obj, objs, ids)
       else
-        dump_other(obj, stack)
+        dump_other(obj, objs, ids)
       end
     end
 
     # Classes, modules and other objects, on the mruby VM. mruby/c has no
     # Class or Module to tell them by, nor Exception#backtrace.
-    def dump_other(obj, stack)
+    def dump_other(obj, objs, ids)
       raise ArgumentError, "can't dump #{obj.class}" unless Object.const_defined?(:Module)
       if obj.is_a?(Class)
+        objs << obj
         TYPE_CLASS + dump_bytes(class_path(obj))
       elsif obj.is_a?(Module)
+        objs << obj
         TYPE_MODULE + dump_bytes(class_path(obj))
       elsif obj.is_a?(Proc)
         raise TypeError, "no _dump_data is defined for class #{obj.class}"
       else
+        link = dump_link(obj, ids)
+        return link if link
         if obj.respond_to?(:marshal_dump)
-          TYPE_USRMARSHAL + dump_symbol(class_path(obj.class).to_sym) +
-            dump_nested(obj, stack) { dump_object(obj.marshal_dump, stack) }
+          register(obj, objs, ids)
+          TYPE_USRMARSHAL + dump_symbol(class_path(obj.class).to_sym) + dump_object(obj.marshal_dump, objs, ids)
         elsif obj.respond_to?(:_dump)
           str = obj._dump(-1)
-          with_encoding(str, TYPE_USERDEF + dump_symbol(class_path(obj.class).to_sym) + dump_bytes(str))
+          record = with_encoding(str, TYPE_USERDEF + dump_symbol(class_path(obj.class).to_sym) + dump_bytes(str))
+          # a loader numbers what _load makes after its instance variables
+          register(obj, objs, ids)
+          record
         elsif Object.const_defined?(:Time) && obj.is_a?(Time)
-          dump_nested(obj, stack) { dump_time(obj, stack) }
+          # as above, so one of its instance variables cannot link to it
+          ids[obj.object_id] = BEING_DUMPED
+          record = dump_time(obj, objs, ids)
+          register(obj, objs, ids)
+          record
         elsif no_ivar_state?(obj)
           raise TypeError, "can't dump #{obj.class}"
         else
-          dump_nested(obj, stack) { dump_plain_object(obj, stack) }
+          register(obj, objs, ids)
+          dump_plain_object(obj, objs, ids)
         end
       end
+    end
+
+    # obj gets the next number, before what is in it is written
+    def register(obj, objs, ids)
+      ids[obj.object_id] = objs.size
+      objs << obj
+    end
+
+    # '@' and the number of obj, when this dump wrote it already: CRuby
+    # writes an object once. Without the link, an Array that is in another
+    # twice would be written twice at each level, and one that is in itself
+    # without an end.
+    def dump_link(obj, ids)
+      number = ids[obj.object_id]
+      return nil unless number
+      if number == BEING_DUMPED
+        raise ArgumentError, "can't dump an object that refers to itself (#{obj.class})"
+      end
+      TYPE_LINK + encode_fixnum(number)
     end
 
     # The name a class or module is loaded back by
@@ -159,7 +201,7 @@ module Marshal
 
     # CRuby's Time#_dump: 8 bytes with the fields in UTC, then the offset
     # and the name of the zone as instance variables
-    def dump_time(time, stack)
+    def dump_time(time, objs, ids)
       utc = time.getutc
       year = utc.year - 1900
       # how far the year is outside of the 16 bits it has
@@ -189,13 +231,14 @@ module Marshal
       i = 0
       while i < count
         name = ivars[i]
-        result << dump_symbol(name) << dump_object(time.instance_variable_get(name), stack)
+        result << dump_symbol(name) << dump_object(time.instance_variable_get(name), objs, ids)
         i += 1
       end
-      result << dump_symbol(:offset) << dump_integer(time.utc_offset) unless is_utc
+      result << dump_symbol(:offset) << dump_integer(time.utc_offset, objs) unless is_utc
       result << dump_symbol(:zone)
       zone = time.zone
       return result << TYPE_NIL unless zone
+      objs << zone
       # a zone name is US-ASCII in CRuby: E is false
       result << TYPE_IVAR << TYPE_STRING << dump_bytes(zone) << encode_fixnum(1) << dump_symbol(:E) << TYPE_FALSE
     end
@@ -257,39 +300,32 @@ module Marshal
       false
     end
 
-    # An object refers to itself, or to one being dumped around it: there
-    # are no object links here, so dumping would not end.
-    def dump_nested(obj, stack)
-      enter(obj, stack)
-      result = yield
-      stack.pop
-      result
-    end
-
     # An object as its class and instance variables, @ and all. An exception
     # has its message and backtrace first, as mesg and bt with no @, as
     # CRuby has them.
-    def dump_plain_object(obj, stack)
+    def dump_plain_object(obj, objs, ids)
       ivars = obj.instance_variables
       body = ""
       count = ivars.size
       if obj.is_a?(Exception)
-        body << dump_symbol(:mesg) << dump_object(obj.message, stack)
-        body << dump_symbol(:bt) << dump_object(obj.backtrace, stack)
+        body << dump_symbol(:mesg) << dump_object(obj.message, objs, ids)
+        body << dump_symbol(:bt) << dump_object(obj.backtrace, objs, ids)
         count += 2
       end
       i = 0
       while i < ivars.size
         name = ivars[i]
         body << dump_symbol(name)
-        body << dump_object(obj.instance_variable_get(name), stack)
+        body << dump_object(obj.instance_variable_get(name), objs, ids)
         i += 1
       end
       TYPE_OBJECT + dump_symbol(class_path(obj.class).to_sym) + encode_fixnum(count) + body
     end
 
-    def dump_integer(n)
+    def dump_integer(n, objs)
       if n < FIXNUM_MIN || FIXNUM_MAX < n
+        # an 'l' record has a number, an 'i' record has none
+        objs << n
         dump_bignum(n)
       else
         TYPE_FIXNUM + encode_fixnum(n)
@@ -355,47 +391,42 @@ module Marshal
       with_encoding(s, TYPE_STRING + encode_fixnum(s.bytesize) + s)
     end
 
+    # A name beyond ASCII is marked as UTF-8, as a String is: without the
+    # mark CRuby reads a binary name, which is another Symbol
     def dump_symbol(sym)
       name = sym.to_s
-      TYPE_SYMBOL + encode_fixnum(name.bytesize) + name
+      record = TYPE_SYMBOL + encode_fixnum(name.bytesize) + name
+      return record unless name.respond_to?(:force_encoding)
+      return record if name.bytesize == name.size
+      TYPE_IVAR + record + encode_fixnum(1) + dump_symbol(:E) + TYPE_TRUE
     end
 
-    # As dump_nested, without the cost of a block for each Array and Hash
-    def dump_container(obj, stack)
-      enter(obj, stack)
-      result = obj.is_a?(Array) ? dump_array(obj, stack) : dump_hash(obj, stack)
-      stack.pop
-      result
-    end
-
-    def enter(obj, stack)
-      id = obj.object_id
-      i = 0
-      while i < stack.size
-        raise ArgumentError, "can't dump an object that refers to itself (#{obj.class})" if stack[i] == id
-        i += 1
-      end
-      stack << id
-    end
-
-    def dump_array(ary, stack)
+    # No method between dump_object and these two: mruby/c has a small
+    # stack, and each level of nesting takes a call of each
+    def dump_array(ary, objs, ids)
+      link = dump_link(ary, ids)
+      return link if link
+      register(ary, objs, ids)
       result = TYPE_ARRAY + encode_fixnum(ary.size)
       i = 0
       while i < ary.size
-        result << dump_object(ary[i], stack)
+        result << dump_object(ary[i], objs, ids)
         i += 1
       end
       result
     end
 
-    def dump_hash(hash, stack)
+    def dump_hash(hash, objs, ids)
+      link = dump_link(hash, ids)
+      return link if link
+      register(hash, objs, ids)
       result = TYPE_HASH + encode_fixnum(hash.size)
       keys = hash.keys
       i = 0
       while i < keys.size
         key = keys[i]
-        result << dump_object(key, stack)
-        result << dump_object(hash[key], stack)
+        result << dump_object(key, objs, ids)
+        result << dump_object(hash[key], objs, ids)
         i += 1
       end
       result
@@ -656,7 +687,10 @@ module Marshal
 
     def load_plain_object(data, pos, symbols, objects)
       name, pos = load_typed_symbol(data, pos, symbols, objects)
-      obj = allocate(path_to_class(name))
+      klass = path_to_class(name)
+      # a Time has no state in instance variables: CRuby refuses this record
+      raise ArgumentError, "dump format error" if time_class?(klass)
+      obj = allocate(klass)
       number = objects.size
       objects << obj
       count, pos = decode_fixnum(data, pos)
