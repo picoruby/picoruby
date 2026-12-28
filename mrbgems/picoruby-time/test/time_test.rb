@@ -209,6 +209,34 @@ class TimeTest < Picotest::Test
     assert_raise(ArgumentError) { Time.local(2025, 1, 1, 0, 60) }
   end
 
+  def test_at_in_keyword
+    t = Time.at(0, in: "UTC")
+    assert_true(t.utc?)
+    assert_equal("1970-01-01 00:00:00 UTC", t.to_s)
+    t = Time.at(0, in: "-03:00")
+    assert_equal(0, t.to_i)
+    assert_equal("1969-12-31 21:00:00 -0300", t.to_s)
+    assert_equal(3600, Time.at(0, in: 3600).utc_offset)
+    t = Time.at(1.5, in: "+09:00")
+    assert_equal([1, 500000, 32400], [t.to_i, t.usec, t.utc_offset])
+    t = Time.at(1, 500, in: "+09:00")
+    assert_equal([1, 500, 32400], [t.to_i, t.usec, t.utc_offset])
+    t = Time.at(1, 500, :millisecond, in: "+09:00")
+    assert_equal([1, 500000, 32400], [t.to_i, t.usec, t.utc_offset])
+    # another Time: the same moment in the zone, and its own without one
+    utc = Time.utc(2024, 3, 1)
+    assert_equal("2024-03-01 09:00:00 +0900", Time.at(utc, in: "+09:00").to_s)
+    assert_true(utc.utc?)
+    assert_true(Time.at(utc, in: nil).utc?)
+    assert_equal(Time.at(0).utc_offset, Time.at(0, in: nil).utc_offset)
+    assert_raise(ArgumentError) { Time.at(0, in: "bad") }
+    assert_raise(ArgumentError) { Time.at(0, foo: 1) }
+    assert_raise(ArgumentError) { Time.at(0, in: "UTC", foo: 1) }
+    assert_raise(ArgumentError) { Time.at(0, in: nil, foo: 1) }
+    assert_raise(ArgumentError) { Time.new(2024, in: "UTC", foo: 1) }
+    assert_raise(ArgumentError) { Time.at(in: "UTC") }
+  end
+
   def test_wrong_number_of_arguments
     assert_raise(ArgumentError) { Time.local }
     # the 7th argument of Time.local is the microseconds
