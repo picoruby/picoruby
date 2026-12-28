@@ -251,3 +251,23 @@ class JsonFloatTest < Picotest::Test
     assert_equal('[NaN,Infinity,-Infinity]', JSON.generate([0.0 / 0.0, 1.0 / 0.0, -1.0 / 0.0], allow_nan: true))
   end
 end
+
+# Kernel#JSON parses a String and generates for the rest
+class JsonKernelTest < Picotest::Test
+  def test_parse
+    assert_equal([1, {"a" => nil}], JSON('[1, {"a": null}]'))
+    assert_equal({a: 1}, JSON('{"a": 1}', symbolize_names: true))
+    assert_equal([1], JSON('[1]', nil))
+    assert_raise(JSON::ParserError) { JSON('[x]') }
+  end
+
+  def test_generate
+    assert_equal('[1,null]', JSON([1, nil]))
+    assert_equal('{"a":1}', JSON({"a" => 1}))
+    assert_equal('null', JSON(nil))
+  end
+
+  def test_constant
+    assert_equal("[1]", JSON.generate([1]))
+  end
+end

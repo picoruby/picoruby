@@ -977,3 +977,11 @@ end
 class Object
   include JSON::GeneratorMethods
 end
+
+module Kernel
+  # JSON(string) parses it, as JSON.parse; JSON(object) generates, as
+  # JSON.generate
+  def JSON(object, opts = nil)
+    JSON[object, opts]
+  end
+end
