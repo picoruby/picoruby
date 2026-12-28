@@ -170,9 +170,16 @@ class RegexpTest < Picotest::Test
     assert_equal "Foo Bar", "foo bar".gsub(/\b[a-z]/) { $&.upcase }
   end
 
-  def test_word_boundary_is_ascii
-    # \w is ASCII here, so a multibyte letter is not a word character
-    assert_equal 1, (/\bé/ =~ "aé")
+  def test_word_boundary_beyond_ascii
+    # é is of a word only with the tables of picoruby-regexp-ext
+    tables = begin
+      Regexp.new("\\p{L}")
+      true
+    rescue RegexpError
+      false
+    end
+    assert_equal (tables ? nil : 1), (/\bé/ =~ "aé")
+    assert_nil(/\w/ =~ "é")
   end
 
   # ---- Lookahead and lookbehind ----

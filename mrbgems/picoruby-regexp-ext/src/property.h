@@ -8,4 +8,8 @@
  * regex_property_fn of regex_engine.h. */
 bool property_ranges(const char *name, size_t n, regex_range_fn add, void *ctx);
 
+/* Whether the codepoint c is of a word for \b and \B, as Onigmo has it.
+ * Has the type regex_word_char_fn of regex_engine.h. */
+bool property_word(uint32_t c);
+
 #endif /* PROPERTY_H */
