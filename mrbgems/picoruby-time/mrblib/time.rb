@@ -30,13 +30,14 @@ class Time
   end
 
   # Comparable is not on every VM; between? and clamp are what Time needs
+  # self is on the left: min and max may be objects with a <=> alone
   def between?(min, max)
-    min <= self && self <= max
+    self >= min && self <= max
   end
 
   def clamp(min, max)
     return min if self < min
-    return max if max < self
+    return max if self > max
     self
   end
 
