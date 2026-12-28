@@ -249,7 +249,8 @@ class SocketIOTest < Picotest::Test
     client.write("GET / HTTP/1.1\r\nHo")
     sleep_ms 60
     assert_equal ["GET / HTTP/1.1\r\n"], lines   # the second line is not complete
-    assert_true ticks >= 5                         # and the others ran meanwhile
+    # and the others ran meanwhile: a sleep of 5 ms can take 3 ticks of 4 ms
+    assert_true ticks >= 3
     client.write("st: x\r\n")
     reader.join
     ticker.join
@@ -342,7 +343,7 @@ class SocketIOTest < Picotest::Test
     ticker = Task.new { i = 0; while i < 20; ticks += 1; sleep_ms 5; i += 1; end }
     sleep_ms 100
     assert_true written < 64 * chunk.bytesize   # the socket buffers are full
-    assert_true ticks >= 10
+    assert_true ticks >= 5                      # a sleep of 5 ms can take 3 ticks of 4 ms
     total = 0
     begin
       while true
@@ -502,7 +503,7 @@ class SocketIOTest < Picotest::Test
     ticker = Task.new { i = 0; while i < 10; ticks += 1; sleep_ms 5; i += 1; end }
     sleep_ms 60
     assert_equal :none, result
-    assert_true ticks >= 5
+    assert_true ticks >= 3
     client.write("x")
     selector.join
     ticker.join
