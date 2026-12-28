@@ -35,6 +35,7 @@ typedef struct {
   picoruby_btstack_client_t *members[LINK_MEMBERS];
   uint8_t can_send;               /* members that asked for ATT_EVENT_CAN_SEND_NOW, bit per member */
   uint8_t written;                /* members the peer wrote to (their ATT database), bit per member */
+  bool can_send_registered;       /* can_send_reg is in BTstack (also when those that asked are gone) */
   btstack_context_callback_registration_t can_send_reg;
   bd_addr_t peer;
   uint8_t peer_type;
@@ -116,6 +117,7 @@ link_free(link_t *l)
   l->conn = HCI_CON_HANDLE_INVALID;
   for (int i = 0; i < LINK_MEMBERS; i++) l->members[i] = NULL;
   l->can_send = 0;
+  l->can_send_registered = false;
   l->written = 0;
   memset(l->peer, 0, sizeof(l->peer));
   l->peer_type = 0;
@@ -247,6 +249,7 @@ can_send_now(void *context)
   link_t *l = (link_t *)context;
   uint8_t asked = l->can_send;
   l->can_send = 0;
+  l->can_send_registered = false;
   uint8_t event[] = { ATT_EVENT_CAN_SEND_NOW, 0 };
   for (int i = 0; i < LINK_MEMBERS; i++) {
     picoruby_btstack_client_t *c = l->members[i];
@@ -261,13 +264,16 @@ picoruby_btstack_request_can_send_now(picoruby_btstack_client_t *client, hci_con
   link_t *l = link_find(conn);
   int m = l ? link_member(l, client) : -1;
   if (m < 0) return ERROR_CODE_UNKNOWN_CONNECTION_IDENTIFIER;
-  bool pending = l->can_send != 0;
   l->can_send |= (uint8_t)(1u << m);
-  if (pending) return ERROR_CODE_SUCCESS;   /* the registration is in already */
+  if (l->can_send_registered) return ERROR_CODE_SUCCESS;
   l->can_send_reg.callback = can_send_now;
   l->can_send_reg.context = l;
+  l->can_send_registered = true;  /* before: BTstack may call can_send_now at once */
   uint8_t rc = att_server_request_to_send_notification(&l->can_send_reg, conn);
-  if (rc != ERROR_CODE_SUCCESS) l->can_send = 0;
+  if (rc != ERROR_CODE_SUCCESS) {
+    l->can_send_registered = false;
+    l->can_send = 0;
+  }
   return rc;
 }
 
@@ -454,7 +460,9 @@ uint16_t
 picoruby_btstack_att_handle(const picoruby_btstack_client_t *client, uint16_t handle)
 {
   if (client == NULL || client->att_db == NULL || client->att_last == 0) return 0;
-  return (uint16_t)(handle + client->att_base);
+  uint32_t joined = (uint32_t)handle + client->att_base;
+  if (joined > client->att_last) return 0;    /* another client's, or nobody's */
+  return (uint16_t)joined;
 }
 
 static uint16_t

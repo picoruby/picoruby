@@ -124,10 +124,12 @@ bool picoruby_btstack_ready(void);
 bool picoruby_btstack_cyw43_up(void);
 
 /* Set (or drop, db NULL) the client's ATT database. The owner joins the
- * databases again; links that are up drop (see the top). */
+ * databases again; while a central is connected to us, every link drops (see
+ * the top). */
 void picoruby_btstack_set_att_db(picoruby_btstack_client_t *client, const uint8_t *db,
                                  att_read_callback_t read_cb, att_write_callback_t write_cb);
-/* A handle of the client's database in the joined one (0 when it has none) */
+/* A handle of the client's database in the joined one (0 when it has none,
+ * or when the handle is above its last one) */
 uint16_t picoruby_btstack_att_handle(const picoruby_btstack_client_t *client, uint16_t handle);
 
 /* Claim / let go of a procedure. claim: true when the caller may start it

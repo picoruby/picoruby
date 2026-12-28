@@ -310,8 +310,10 @@ heartbeat_handler(struct btstack_timer_source *ts)
 static void
 heartbeat_enable(bool enable)
 {
+  /* (only a timer that is in: without the CYW43 up there is no run loop to
+   * take it from, and the BLE class ends or fails to start then too) */
+  if (heartbeat_active) btstack_run_loop_remove_timer(&heartbeat);
   heartbeat_active = enable;
-  btstack_run_loop_remove_timer(&heartbeat);
   if (enable) {
     btstack_run_loop_set_timer(&heartbeat, HEARTBEAT_PERIOD_MS);
     btstack_run_loop_add_timer(&heartbeat);
