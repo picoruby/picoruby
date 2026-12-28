@@ -100,7 +100,9 @@ module Marshal
         dump_float(obj)
       when String
         # @type var obj: String
-        objs << obj
+        link = dump_link(obj, ids)
+        return link if link
+        register(obj, objs, ids)
         dump_string(obj)
       when Symbol
         # @type var obj: Symbol

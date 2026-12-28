@@ -581,6 +581,20 @@ class MarshalTest < Picotest::Test
     assert_equal loaded[0].object_id, loaded[1][:a].object_id
   end
 
+  # A String is written once as well. An equal one is another object.
+  def test_marshal_dump_links_to_strings
+    word = "ab"
+    loaded = Marshal.load(Marshal.dump([word, 1, { a: word }, "ab", word]))
+    assert_equal ["ab", 1, { a: "ab" }, "ab", "ab"], loaded
+    assert_equal loaded[0].object_id, loaded[2][:a].object_id
+    assert_equal loaded[0].object_id, loaded[4].object_id
+    assert_true loaded[0].object_id != loaded[3].object_id
+    return unless encodings?
+    assert_dump "04085b084922076162063a06455440065b064006", [word, word, [word]]
+    bytes = "\xff".b
+    assert_dump "04085b072206ff4006", [bytes, bytes]
+  end
+
   def test_marshal_dump_of_a_container_in_itself
     array = []
     array << array
