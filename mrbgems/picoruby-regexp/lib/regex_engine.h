@@ -112,4 +112,11 @@ typedef bool (*regex_property_fn)(const char *name, size_t n,
  * Set it before any pattern compiles, at startup. */
 void regex_set_property(regex_property_fn fn);
 
+/* Whether the codepoint c, beyond ASCII, is of a word for \b and \B. */
+typedef bool (*regex_word_char_fn)(uint32_t c);
+
+/* Sets the function that \b and \B ask. Until it is set, only [0-9A-Za-z_]
+ * is of a word, as it always is for \w and for a subject read by byte. */
+void regex_set_word_char(regex_word_char_fn fn);
+
 #endif /* REGEX_ENGINE_H */

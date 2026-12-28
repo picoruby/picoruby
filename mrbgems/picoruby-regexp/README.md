@@ -122,7 +122,7 @@ the reason and the byte offset in the pattern.
 | `[[:alpha:]]`, `[[:^alpha:]]` and the other POSIX classes | ASCII, as `\w` is |
 | `\xHH` `\uHHHH` `\u{H...}` `\0` `\177` | A character by its code (octal up to `\177`) |
 | `\n` `\t` `\r` `\f` `\v` `\e` `\0` | Control characters |
-| `\b` `\B` | Word boundary and its negation, on the ASCII word class |
+| `\b` `\B` | Word boundary and its negation. A word is of ASCII characters, and of the Unicode ones too with picoruby-regexp-ext in the build |
 | `\.` and other escaped punctuation | The literal character |
 | `*` `+` `?` `{n}` `{n,}` `{n,m}` | Greedy repetition. `n` and `m` go up to 256 |
 | `*?` `+?` `??` `{n,m}?` | Lazy repetition |
@@ -189,8 +189,9 @@ the reason and the byte offset in the pattern.
   outgrow the program. A search into input nested deeper raises
   `RegexpError` ("subexpression call nested too deep"), except `match?`
   when it found a match.
-- `\w`, `\d`, `\s` and so `\b` are ASCII: `é` is not a word character, so
-  `/\bé/` matches in `"aé"`.
+- `\b` and `\B` are ASCII in a build without picoruby-regexp-ext: `é` is
+  not of a word, so `/\bé/` matches in `"aé"`. (`\w`, `\d` and `\s` are
+  ASCII in CRuby too.)
 - A lookbehind body may have any bounded length, as in `(?<=a|bc)` or
   `(?<=a{1,3})`; CRuby rejects the second. `(?<=a+)` is an error in both.
   Lookaround nests at most 4 deep.

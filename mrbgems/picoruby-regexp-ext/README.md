@@ -10,6 +10,13 @@ It gives `\X`, the extended grapheme cluster of UAX #29, and `\p{...}` with a ge
 "Ünï 1".scan(/\p{L}/)        # => ["Ü", "n", "ï"]
 ```
 
+It also makes `\b` and `\B` take the letters beyond ASCII as part of a word, as in CRuby.
+`\w` stays ASCII, as it is in CRuby too.
+
+```ruby
+"über".gsub(/\b[a-z]/) { |c| c.upcase }   # => "über", and "üBer" without this gem
+```
+
 ## Usage
 
 Add the gem to the build config:
@@ -24,6 +31,7 @@ A lazy gem starts at `require`, and `\X` needs the gem before that.
 
 A build without this gem does not compile `\X` or a general category.
 The pattern raises `RegexpError` ("unsupported escape", "invalid character property name").
+Without this gem, `\b` knows the ASCII word characters only.
 
 ## Behavior
 

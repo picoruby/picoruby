@@ -104,6 +104,16 @@ regex_set_property(regex_property_fn fn)
   property_fn = fn;
 }
 
+/* What \b takes for a word beyond ASCII. NULL until a host sets it
+ * (regex_set_word_char), and then \b is ASCII */
+static regex_word_char_fn word_char_fn = NULL;
+
+void
+regex_set_word_char(regex_word_char_fn fn)
+{
+  word_char_fn = fn;
+}
+
 /* ---- limits ----
  * Ceilings on what one pattern may compile to. The work buffers start
  * at RX_INIT items and double on demand up to these; nothing is
@@ -2130,12 +2140,41 @@ word_byte(uint8_t b)
          (b >= '0' && b <= '9') || b == '_';
 }
 
+/* The width of the character at pos, pos < len, when it is of a word for
+ * \b, or 0. Beyond ASCII the host says so, which \w does not ask, as in
+ * Onigmo. A broken or overlong sequence is no character. */
+static size_t
+word_at(const rx_shared *sh, size_t pos)
+{
+  uint8_t b = sh->s[pos];
+  if (b < 0x80 || sh->bytes || !word_char_fn) return word_byte(b) ? 1 : 0;
+  if (b < 0xc2 || b > 0xf4) return 0;
+  size_t w = b < 0xe0 ? 2 : b < 0xf0 ? 3 : 4;
+  if (sh->len - pos < w) return 0;
+  for (size_t k = 1; k < w; k++) {
+    if ((sh->s[pos + k] & 0xc0) != 0x80) return 0;
+  }
+  int n;
+  uint32_t c = utf8_decode(sh->s + pos, sh->len - pos, &n);
+  if (c < (w == 2 ? 0x80u : w == 3 ? 0x800u : 0x10000u)) return 0;
+  return word_char_fn(c) ? w : 0;
+}
+
 /* \b: a word character on exactly one side of pos */
 static bool
 at_word_boundary(const rx_shared *sh, size_t pos)
 {
-  bool before = pos > 0 && word_byte(sh->s[pos - 1]);
-  bool after = pos < sh->len && word_byte(sh->s[pos]);
+  bool before = false;
+  if (pos > 0) {
+    size_t prev = pos - 1;
+    if (!sh->bytes && word_char_fn) {
+      /* 3 at most, as a run of them in a broken subject can be long */
+      size_t stop = prev > 3 ? prev - 3 : 0;
+      while (prev > stop && (sh->s[prev] & 0xc0) == 0x80) prev--;
+    }
+    before = word_at(sh, prev) == pos - prev;
+  }
+  bool after = pos < sh->len && word_at(sh, pos) > 0;
   return before != after;
 }
 

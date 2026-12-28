@@ -1,7 +1,7 @@
 /*
  * property.c -- the codepoints of a character property, for \p{...} of
  * picoruby-regexp: the general categories, and
- * Default_Ignorable_Code_Point.
+ * Default_Ignorable_Code_Point. And the characters of a word, for \b.
  *
  * The categories come from property_table.h, which tools/gen_tables.rb
  * generates from the Unicode Character Database.
@@ -125,6 +125,33 @@ property_ranges(const char *name, size_t n, regex_range_fn add, void *ctx)
       add(ctx, property_ignorable[i][0], property_ignorable[i][1]);
     }
     return true;
+  }
+  return false;
+}
+
+/* The word characters of no category in GC_WORD: the superscripts and
+ * the fractions of Latin-1, ZWNJ and ZWJ, and the letters in a circle
+ * or a square */
+static const uint32_t word_extra[][2] = {
+  {0xb2, 0xb3}, {0xb9, 0xb9}, {0xbc, 0xbe}, {0x200c, 0x200d},
+  {0x24b6, 0x24e9}, {0x1f130, 0x1f149}, {0x1f150, 0x1f169}, {0x1f170, 0x1f189},
+};
+#define GC_WORD (GC_L | GC_M | BIT(GC_ND) | BIT(GC_NL) | BIT(GC_PC))
+
+bool
+property_word(uint32_t c)
+{
+  /* the last run that starts at c or before; the first one starts at 0 */
+  int lo = 0, hi = PROPERTY_NRUNS - 1;
+  while (lo < hi) {
+    int mid = lo + (hi - lo + 1) / 2;
+    if ((property_runs[mid] >> 8) <= c) lo = mid;
+    else hi = mid - 1;
+  }
+  if (GC_WORD & BIT(property_runs[lo] & 0xff)) return true;
+  for (size_t i = 0; i < sizeof(word_extra) / sizeof(word_extra[0]); i++) {
+    if (c < word_extra[i][0]) return false;
+    if (c <= word_extra[i][1]) return true;
   }
   return false;
 }
