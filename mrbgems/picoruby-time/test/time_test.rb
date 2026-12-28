@@ -745,4 +745,24 @@ class TimeTest < Picotest::Test
     assert_true(copy.utc?)
     assert_false(local.utc?)
   end
+
+  # Time.allocate gives a Time with no state: its methods raise, as in CRuby
+  def test_uninitialized
+    skip "mruby/c has no Time.allocate" if RUBY_ENGINE == "mruby/c"
+    t = Time.allocate
+    assert_raise(TypeError) { t.to_i }
+    assert_raise(TypeError) { t.to_f }
+    assert_raise(TypeError) { t.to_s }
+    assert_raise(TypeError) { t.inspect }
+    assert_raise(TypeError) { t.year }
+    assert_raise(TypeError) { t.utc }
+    assert_raise(TypeError) { t.hash }
+    assert_raise(TypeError) { t + 1 }
+    assert_raise(TypeError) { t - 1 }
+    assert_raise(TypeError) { Time.at(0) - t }
+    assert_raise(TypeError) { Time.at(0) == t }
+    assert_raise(TypeError) { t == Time.at(0) }
+    assert_raise(TypeError) { t <=> Time.at(0) }
+    assert_raise(TypeError) { t < Time.at(0) }
+  end
 end

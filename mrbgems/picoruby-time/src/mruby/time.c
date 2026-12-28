@@ -47,6 +47,16 @@ static const struct mrb_data_type mrb_time_methods_type = {
   "TimeMethods", mrb_time_free
 };
 
+/* The data of a Time. Time.allocate gives a Time that has none: TypeError,
+ * as in CRuby */
+static PICORB_TIME *
+time_data(mrb_state *mrb, mrb_value time)
+{
+  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(time);
+  if (data == NULL) mrb_raise(mrb, E_TYPE_ERROR, "uninitialized Time");
+  return data;
+}
+
 static mrb_int
 mrb_Integer(mrb_state *mrb, mrb_value value)
 {
@@ -480,7 +490,7 @@ mrb_s_new(mrb_state *mrb, mrb_value klass)
 static mrb_value
 mrb_to_i(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   int64_t sec = data->unixtime_us / USEC;
   /* floored: C's / truncates toward zero before 1970 */
   if (data->unixtime_us % USEC < 0) sec--;
@@ -490,7 +500,7 @@ mrb_to_i(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_to_f(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   return mrb_float_value(mrb, (mrb_float)data->unixtime_us / USEC);
 }
 
@@ -499,7 +509,7 @@ mrb_to_f(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_to_s(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   struct tm *tm = &data->tm;
   char str[INSPECT_LENGTH];
   long int a = labs(data->timezone) / 60;
@@ -540,7 +550,7 @@ mrb_time_inspect(mrb_state *mrb, mrb_value self)
     return mrb_str_new_cstr(mrb, "Time");
   }
 
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   struct tm *tm = &data->tm;
   char str[INSPECT_LENGTH];
   long int a = labs(data->timezone) / 60;
@@ -588,49 +598,49 @@ mrb_time_inspect(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_year(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   return mrb_int_value(mrb, data->tm.tm_year + 1900);
 }
 
 static mrb_value
 mrb_mon(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   return mrb_int_value(mrb, data->tm.tm_mon + 1);
 }
 
 static mrb_value
 mrb_mday(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   return mrb_int_value(mrb, data->tm.tm_mday);
 }
 
 static mrb_value
 mrb_hour(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   return mrb_int_value(mrb, data->tm.tm_hour);
 }
 
 static mrb_value
 mrb_min(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   return mrb_int_value(mrb, data->tm.tm_min);
 }
 
 static mrb_value
 mrb_sec(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   return mrb_int_value(mrb, data->tm.tm_sec);
 }
 
 static mrb_value
 mrb_usec(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   int64_t usec = data->unixtime_us % USEC;
   if (usec < 0) usec += USEC; /* floored, as to_i */
   return mrb_int_value(mrb, (mrb_int)usec);
@@ -639,21 +649,21 @@ mrb_usec(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_wday(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   return mrb_int_value(mrb, data->tm.tm_wday);
 }
 
 static mrb_value
 mrb_yday(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   return mrb_int_value(mrb, data->tm.tm_yday + 1);
 }
 
 static mrb_value
 mrb_isdst(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   return mrb_bool_value(data->tm.tm_isdst > 0);
 }
 
@@ -661,7 +671,7 @@ mrb_isdst(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_time_utc(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   data->utc = 1;
   data->fixed = 0;
   data->timezone = 0;
@@ -673,7 +683,7 @@ mrb_time_utc(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_time_getutc(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   PICORB_TIME proto = *data;
   proto.utc = 1;
   proto.fixed = 0;
@@ -694,7 +704,7 @@ mrb_time_init_copy(mrb_state *mrb, mrb_value copy)
   }
   PICORB_TIME *from = (PICORB_TIME *)mrb_data_get_ptr(mrb, src, &mrb_time_type);
   if (from == NULL) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "uninitialized Time");
+    mrb_raise(mrb, E_TYPE_ERROR, "uninitialized Time");
   }
   PICORB_TIME *to = (PICORB_TIME *)DATA_PTR(copy);
   if (to == NULL) {
@@ -711,7 +721,7 @@ mrb_time_localtime(mrb_state *mrb, mrb_value self)
 {
   mrb_value zone = mrb_nil_value();
   mrb_get_args(mrb, "|o", &zone);
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   bool utc, fixed;
   long offset_east;
   zone_arg(mrb, zone, &utc, &fixed, &offset_east);
@@ -728,7 +738,7 @@ mrb_time_getlocal(mrb_state *mrb, mrb_value self)
 {
   mrb_value zone = mrb_nil_value();
   mrb_get_args(mrb, "|o", &zone);
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   PICORB_TIME proto = *data;
   bool utc, fixed;
   long offset_east;
@@ -742,7 +752,7 @@ mrb_time_getlocal(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_time_utc_p(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   return mrb_bool_value(data->utc);
 }
 
@@ -750,7 +760,7 @@ mrb_time_utc_p(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_time_utc_offset(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   return mrb_int_value(mrb, data->utc ? 0 : (mrb_int)-data->timezone);
 }
 
@@ -759,7 +769,7 @@ mrb_time_utc_offset(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_time_zone(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   if (data->utc) return mrb_str_new_lit(mrb, "UTC");
   if (data->fixed) return mrb_nil_value();
   const char *zone = picorb_local_zone(&data->tm);
@@ -777,7 +787,7 @@ mrb_time_eql(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_time_hash(mrb_state *mrb, mrb_value self)
 {
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *data = time_data(mrb, self);
   int64_t us = data->unixtime_us;
   return mrb_int_value(mrb, (mrb_int)(us ^ (us >> 32)));
 }
@@ -791,7 +801,7 @@ mrb_time_compare(mrb_state *mrb, mrb_value self, mrb_value other)
   const PICORB_TIME *data = (const PICORB_TIME *)mrb_data_check_get_ptr(mrb, other, &mrb_time_type);
   if (!data) return NOT_COMPARABLE;
   int64_t other_unixtime_us = data->unixtime_us;
-  int64_t self_unixtime_us = ((PICORB_TIME *)DATA_PTR(self))->unixtime_us;
+  int64_t self_unixtime_us = time_data(mrb, self)->unixtime_us;
   if (self_unixtime_us < other_unixtime_us) return -1;
   if (other_unixtime_us < self_unixtime_us) return 1;
   return 0;
@@ -886,16 +896,16 @@ mrb_sub(mrb_state *mrb, mrb_value self)
   mrb_value other;
   mrb_get_args(mrb, "o", &other);
 
-  int64_t self_unixtime_us = ((PICORB_TIME *)DATA_PTR(self))->unixtime_us;
+  PICORB_TIME *self_data = time_data(mrb, self);
+  int64_t self_unixtime_us = self_data->unixtime_us;
 
-  PICORB_TIME *self_data = (PICORB_TIME *)DATA_PTR(self);
   int64_t base = self_unixtime_us - (int64_t)unixtime_offset * USEC;
   if (mrb_integer_p(other)) {
     return new_from_unixtime_us_like(mrb, self, base - mrb_as_int64(mrb, other) * USEC, self_data);
   } else if (mrb_float_p(other)) {
     return new_from_unixtime_us_like(mrb, self, base - picorb_float_usec(mrb_float(other)), self_data);
   } else if (mrb_obj_is_instance_of(mrb, other, mrb_obj_class(mrb, self))) {
-    int64_t other_unixtime_us = ((PICORB_TIME *)DATA_PTR(other))->unixtime_us;
+    int64_t other_unixtime_us = time_data(mrb, other)->unixtime_us;
     mrb_float result = (mrb_float)(self_unixtime_us - other_unixtime_us) / (mrb_float)USEC;
     return mrb_float_value(mrb, result);
   } else {
@@ -910,7 +920,7 @@ mrb_add(mrb_state *mrb, mrb_value self)
   mrb_value other;
   mrb_get_args(mrb, "o", &other);
 
-  PICORB_TIME *self_data = (PICORB_TIME *)DATA_PTR(self);
+  PICORB_TIME *self_data = time_data(mrb, self);
   int64_t base = self_data->unixtime_us - (int64_t)unixtime_offset * USEC;
 
   if (mrb_integer_p(other)) {
