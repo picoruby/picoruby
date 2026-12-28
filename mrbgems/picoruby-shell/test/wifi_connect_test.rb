@@ -19,10 +19,12 @@ class WifiConnectTestDriver
   @late_poll = nil
   @pressed_at = 0
   @taken_after = nil
+  @pending_at_ntpdate = nil
 
   class << self
     attr_accessor :attempts, :signal, :taken_by_wait, :app_started, :connects
     attr_accessor :linked, :ntpdate_started, :polls, :late_poll, :taken_after
+    attr_accessor :pending_at_ntpdate
 
     # Machine.poll_signal while the test runs: the pending signal, once
     def take_signal
@@ -135,6 +137,7 @@ class WifiConnectTest < Picotest::Test
     WifiConnectTestDriver.polls = 0
     WifiConnectTestDriver.late_poll = nil
     WifiConnectTestDriver.taken_after = nil
+    WifiConnectTestDriver.pending_at_ntpdate = nil
     class << Machine
       alias_method :__wifi_connect_test_poll_signal, :poll_signal
       def poll_signal
@@ -256,6 +259,18 @@ class WifiConnectTest < Picotest::Test
     load SCRIPT
     assert_true(WifiConnectTestDriver.ntpdate_started)
     assert_wifi_connect_took_ctrl_c
+  end
+
+  # On mruby/c, the wait for ntpdate takes a pending Ctrl-C and stops it:
+  # the Ctrl-C is gone before ntpdate starts
+  def test_ctrl_c_during_the_attempt_that_connects_does_not_reach_ntpdate
+    WifiConnectTestDriver.connects = true
+    WifiConnectTestDriver.linked = true
+    write_file(NTPDATE_PATH, "WifiConnectTestDriver.ntpdate_started = true\n" \
+                             "WifiConnectTestDriver.pending_at_ntpdate = WifiConnectTestDriver.signal\n")
+    load SCRIPT
+    assert_true(WifiConnectTestDriver.ntpdate_started)
+    assert_nil(WifiConnectTestDriver.pending_at_ntpdate)
   end
 
   # Ctrl-C before wifi_connect gets to its first poll, and no attempt

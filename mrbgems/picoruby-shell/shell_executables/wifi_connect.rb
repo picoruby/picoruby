@@ -20,6 +20,7 @@
 #   It disables the watchdog when the connection step ends:
 #     - The connection succeeds.
 #     - wifi_connect aborts.
+#     - Ctrl-C on the console interrupts the retries.
 #     - An exception occurs.
 #
 #   The device reboots only when one attempt does not return in time:
@@ -31,6 +32,8 @@
 #       If retry_if_failed is true, wifi_connect retries with no limit,
 #       until Ctrl-C on the console, which it sees between attempts.
 #       Otherwise, it prints "Abort." and returns.
+#     - Ctrl-C interrupts wifi_connect.
+#       It prints "Interrupted." with the state, and returns.
 #     - The configuration is invalid, or Network::WiFi.init fails.
 #     - The connection succeeds, but no IP address comes in 2 seconds.
 #     - The link goes down after wifi_connect returns.
@@ -233,6 +236,9 @@ begin
   puts "IP address obtained (#{Network::WiFi.tcpip_link_status_name})"
 
   ARGV.clear
+  # A Ctrl-C during the attempt that connected is dropped: the wait is over,
+  # and left pending it would stop ntpdate, with the clock still at 1970
+  Machine.poll_signal if takes_signals
   load "/bin/ntpdate"
 ensure
   # A Ctrl-C that no poll above saw ends with this script: left pending, it
