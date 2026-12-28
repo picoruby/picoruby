@@ -186,6 +186,7 @@ ctx.verify_mode = SSLContext::VERIFY_NONE  # Disable verification
 - `setsockopt(level, optname, optval)`, `setsockopt(option)` - Set a socket option (POSIX builds of the mruby VM). `level` and `optname` are an Integer or a name, such as `:TCP, :NODELAY` or `Socket::IPPROTO_TCP, Socket::TCP_NODELAY`. `optval` is an Integer, `true`, `false`, or a String of the bytes of the value
 - `getsockopt(level, optname)` - The option as a `Socket::Option`, with `int`, `bool`, `data` and `unpack` (the same builds)
 - `do_not_reverse_lookup=` - Taken and kept; `peeraddr` never looks a name up
+- `BasicSocket.do_not_reverse_lookup`, `BasicSocket.do_not_reverse_lookup=` - Whether `Socket.getaddrinfo` leaves the names of addresses alone when `reverse_lookup` is nil; true at first (POSIX builds of the mruby VM)
 - `fileno`, `to_io`, `wait_readable(timeout = nil)`, `wait_writable(timeout = nil)`, `sync=`, `autoclose=` - IO's, on POSIX
 
 ### TCPServer
@@ -254,11 +255,13 @@ Subclass of BasicSocket that holds the constants, as in CRuby. Each is also in `
 - `Socket::IPPROTO_IP`, `Socket::IPPROTO_TCP`, `Socket::IPPROTO_UDP` - Protocols
 - `Socket::SHUT_RD`, `Socket::SHUT_WR`, `Socket::SHUT_RDWR` - `shutdown` directions
 - `Socket::SOL_SOCKET`, `Socket::SO_*`, `Socket::TCP_NODELAY`, `Socket::TCP_KEEP*`, `Socket::IP_*` - Levels and options of `setsockopt`, as far as the platform has them (POSIX builds of the mruby VM)
+- `Socket::AI_PASSIVE`, `Socket::AI_CANONNAME`, `Socket::AI_NUMERICHOST`, `Socket::AI_NUMERICSERV` - Flags of `getaddrinfo` (POSIX builds of the mruby VM)
 
 The values are the platform's on POSIX and lwIP's elsewhere.
 
 - `Socket.tcp_server_sockets(host, port) { |sockets| }` - Listening sockets for the address (one, IPv4), closed after the block (POSIX)
 - `Socket.gethostname` - The host's name (POSIX)
+- `Socket.getaddrinfo(host, service, family = nil, socktype = nil, protocol = nil, flags = nil, reverse_lookup = nil)` - The addresses of a host, each as `["AF_INET", port, host, address, family, socktype, protocol]` (POSIX builds of the mruby VM). The other tasks wait while it looks a name up
 
 ### SSLContext
 

@@ -66,14 +66,27 @@ class BasicSocket
     BasicSocket.__shutdown(fileno, how)
   end
 
+  @@do_not_reverse_lookup = true
+
+  # What Socket.getaddrinfo does when it is not told: false makes it look
+  # up the name of an address
+  def self.do_not_reverse_lookup
+    @@do_not_reverse_lookup
+  end
+
+  def self.do_not_reverse_lookup=(value)
+    @@do_not_reverse_lookup = value ? true : false
+  end
+
   # Kept for the callers that set it (servers do); peeraddr here never
   # looks a name up, so it changes nothing
   def do_not_reverse_lookup
-    @do_not_reverse_lookup
+    value = @do_not_reverse_lookup
+    value.nil? ? @@do_not_reverse_lookup : value
   end
 
   def do_not_reverse_lookup=(value)
-    @do_not_reverse_lookup = value
+    @do_not_reverse_lookup = value ? true : false
   end
 
   # Reads and writes that wait on the caller's task. IO's own wait in

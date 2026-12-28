@@ -24,4 +24,30 @@ class Socket
       end
     end
   end
+
+  # The addresses of a host and a service, as getaddrinfo(3) finds them: an
+  # Array of [family name, port, host, address, family, socktype, protocol].
+  # The family and the type are an Integer or a name (:INET, "AF_INET"). The
+  # host is the address again unless reverse_lookup is true or :hostname, or
+  # nil with BasicSocket.do_not_reverse_lookup off.
+  def self.getaddrinfo(host, service, family = nil, socktype = nil, protocol = nil, flags = nil, reverse_lookup = nil)
+    reverse = case reverse_lookup
+              when true, :hostname then true
+              when false, :numeric then false
+              when nil then !BasicSocket.do_not_reverse_lookup
+              else raise ArgumentError, "invalid reverse_lookup flag: #{reverse_lookup.inspect}"
+              end
+    if host.is_a?(Integer)
+      # an unsigned int, which takes the negative ones too
+      raise RangeError, "integer #{host} out of the range of an IPv4 address" if host < -2147483648 || 4294967295 < host
+      host = "#{host >> 24 & 255}.#{host >> 16 & 255}.#{host >> 8 & 255}.#{host & 255}"
+    elsif host == "" || host == "<any>"
+      host = "0.0.0.0"
+    elsif host == "<broadcast>"
+      host = "255.255.255.255"
+    end
+    service = service.to_s if service.is_a?(Integer)
+    __getaddrinfo(host, service, Option.__family(family || 0), Option.__socktype(socktype || 0),
+                  protocol || 0, flags || 0, reverse)
+  end
 end
