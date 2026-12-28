@@ -3,7 +3,7 @@
   "version": "{{VERSION}}",
   "description": "PicoRuby WebAssembly - mruby VM powered Ruby for WebAssembly",
   "main": "dist/init.iife.js",
-  "files": ["README.md", "dist/init.iife.js", "dist/picoruby.js", "dist/picoruby.wasm"],
+  "files": ["README.md", "dist/init.iife.js", "dist/picoruby.js", "dist/picoruby.wasm", "dist/irb-gems.json"],
   "exports": {
     ".": "./dist/init.iife.js",
     "./picoruby.js": "./dist/picoruby.js",

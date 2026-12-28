@@ -74,7 +74,7 @@ OpenSSL::Random.random_bytes(16)
   are not there; name the cipher.
 - The error messages name the cause in a few words, without OpenSSL's
   library context.
-- SSL, X.509, PKey, BN and the rest of `openssl` are not here. picoruby-mbedtls
-  has its own `MbedTLS::PKey`.
+- `OpenSSL::SSL` is in picoruby-openssl-ssl. X.509, PKey, BN and the rest of
+  `openssl` are not here. picoruby-mbedtls has its own `MbedTLS::PKey`.
 - HMAC and PBKDF2 are in Ruby over the digests, so PBKDF2 with many
   iterations is slow next to C.

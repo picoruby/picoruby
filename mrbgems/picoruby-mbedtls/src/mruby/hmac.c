@@ -5,6 +5,7 @@
 #include "mruby/data.h"
 #include "mruby/class.h"
 #include "hmac.h"
+#include "binary_str.h"
 
 static void
 mrb_hmac_context_free(mrb_state *mrb, void *ptr)
@@ -107,7 +108,7 @@ mrb_digest(mrb_state *mrb, mrb_value self)
       mrb_raise(mrb, E_RUNTIME_ERROR, "HMAC finish failed");
     }
   }
-  mrb_value digest = mrb_str_new(mrb, (const char *)output, sizeof(output));
+  mrb_value digest = mbedtls_binary_str(mrb, output, sizeof(output));
   return digest;
 }
 

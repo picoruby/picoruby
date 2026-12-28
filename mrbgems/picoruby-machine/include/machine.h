@@ -83,6 +83,9 @@ bool Machine_set_hwclock(const struct timespec *ts);
 bool Machine_get_hwclock(struct timespec *ts);
 void Machine_exit(int status);
 void Machine_reboot(void);
+/* RP2040 and RP2350 only: restart in the BOOTSEL mode (the USB drive of
+ * the boot ROM). It does not return. */
+void Machine_reboot_to_bootloader(void);
 uint64_t Machine_uptime_us(void);
 
 #define MACHINE_EXIT_REBOOT 120

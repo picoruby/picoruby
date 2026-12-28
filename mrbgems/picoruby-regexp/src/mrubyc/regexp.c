@@ -925,6 +925,14 @@ c_match_data_bytes_p(mrbc_vm *vm, mrbc_value v[], int argc)
   SET_BOOL_RETURN(get_match_data(&v[0])->bytes != 0);
 }
 
+/* MatchData#__literal? -> false: sub and gsub on mruby/c always make a
+ * Regexp, so a MatchData has one */
+static void
+c_match_data_literal_p(mrbc_vm *vm, mrbc_value v[], int argc)
+{
+  SET_FALSE_RETURN();
+}
+
 /* String#__binary? -> false: mruby/c has no binary Strings */
 static void
 c_string_binary_p(mrbc_vm *vm, mrbc_value v[], int argc)
@@ -1449,6 +1457,7 @@ mrbc_regexp_init(mrbc_vm *vm)
   mrbc_define_method(vm, class_Regexp, "__smatch", c_regexp_smatch);
   mrbc_define_method(vm, class_Regexp, "__bytes?", c_regexp_bytes_p);
   mrbc_define_method(vm, class_MatchData, "__bytes?", c_match_data_bytes_p);
+  mrbc_define_method(vm, class_MatchData, "__literal?", c_match_data_literal_p);
   mrbc_define_method(vm, string_class, "__binary?", c_string_binary_p);
   mrbc_define_method(vm, class_Regexp, "__has_high?", c_regexp_has_high_p);
   mrbc_define_method(vm, string_class, "__has_high?", c_string_has_high_p);

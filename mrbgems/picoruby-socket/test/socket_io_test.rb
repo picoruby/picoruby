@@ -222,12 +222,14 @@ class SocketIOTest < Picotest::Test
     server = TCPServer.new("127.0.0.1", 18118)
     client = TCPSocket.new("127.0.0.1", 18118)
     sock = server.accept
-    ticks = []
-    t = Task.new { i = 0; while i < 10; ticks << Task.tick; sleep_ms 5; i += 1; end }
-    sock.wait_readable(0.1)
-    ran_meanwhile = ticks.size   # counted before join: the task ran during the wait, not after it
+    # The task ends the wait itself, after its last turn: the wait returns
+    # only when the task ran to its end meanwhile. No count of turns in a
+    # period, which depends on the tick and on how a sleep is rounded.
+    ticks = 0
+    t = Task.new { i = 0; while i < 5; ticks += 1; sleep_ms 5; i += 1; end; client.write("x") }
+    assert_equal sock, sock.wait_readable(2)
+    assert_equal 5, ticks
     t.join
-    assert_true ran_meanwhile >= 5
     sock.close; client.close; server.close
   end
 
@@ -245,14 +247,13 @@ class SocketIOTest < Picotest::Test
     lines = []
     reader = Task.new { lines << sock.gets; lines << sock.gets }
     ticks = 0
-    ticker = Task.new { i = 0; while i < 20; ticks += 1; sleep_ms 5; i += 1; end }
+    ticker = Task.new { i = 0; while i < 5; ticks += 1; sleep_ms 5; i += 1; end }
     client.write("GET / HTTP/1.1\r\nHo")
-    sleep_ms 60
-    assert_equal ["GET / HTTP/1.1\r\n"], lines   # the second line is not complete
-    assert_true ticks >= 5                         # and the others ran meanwhile
+    ticker.join                                    # another task ran to its end
+    assert_equal 5, ticks
+    assert_equal ["GET / HTTP/1.1\r\n"], lines   # and the second line is not complete
     client.write("st: x\r\n")
     reader.join
-    ticker.join
     assert_equal ["GET / HTTP/1.1\r\n", "Host: x\r\n"], lines
     sock.close; client.close; server.close
   end
@@ -339,10 +340,10 @@ class SocketIOTest < Picotest::Test
     written = 0
     writer = Task.new { i = 0; while i < 64; written += sock.write(chunk); i += 1; end; sock.close }
     ticks = 0
-    ticker = Task.new { i = 0; while i < 20; ticks += 1; sleep_ms 5; i += 1; end }
-    sleep_ms 100
-    assert_true written < 64 * chunk.bytesize   # the socket buffers are full
-    assert_true ticks >= 10
+    ticker = Task.new { i = 0; while i < 5; ticks += 1; sleep_ms 5; i += 1; end }
+    ticker.join                                 # another task ran to its end
+    assert_equal 5, ticks
+    assert_true written < 64 * chunk.bytesize   # and the socket buffers are full
     total = 0
     begin
       while true
@@ -351,7 +352,6 @@ class SocketIOTest < Picotest::Test
     rescue EOFError
     end
     writer.join
-    ticker.join
     assert_equal 64 * chunk.bytesize, total
     assert_equal total, written
     client.close; server.close
@@ -499,13 +499,12 @@ class SocketIOTest < Picotest::Test
     result = :none
     selector = Task.new { result = IO.select([sock], nil, nil, 2) }
     ticks = 0
-    ticker = Task.new { i = 0; while i < 10; ticks += 1; sleep_ms 5; i += 1; end }
-    sleep_ms 60
-    assert_equal :none, result
-    assert_true ticks >= 5
+    ticker = Task.new { i = 0; while i < 5; ticks += 1; sleep_ms 5; i += 1; end }
+    ticker.join                 # another task ran to its end
+    assert_equal 5, ticks
+    assert_equal :none, result   # and select still waits
     client.write("x")
     selector.join
-    ticker.join
     assert_equal [[sock], [], []], result
     sock.close; client.close; server.close
   end

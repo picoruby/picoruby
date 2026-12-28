@@ -6,8 +6,14 @@ module Machine
     !%w(RP2040 RP2350 ESP32).include?(RUBY_PLATFORM)
   end
 
-  def self.reboot(wait_ms = 0)
-    if Object.const_defined?(:Watchdog)
+  # bootloader: true restarts in the mode that writes the firmware. On
+  # RP2040 and RP2350, this is the BOOTSEL mode. Other platforms raise
+  # NotImplementedError.
+  def self.reboot(wait_ms = 0, bootloader: false)
+    if bootloader
+      sleep_ms wait_ms
+      self._reboot_to_bootloader
+    elsif Object.const_defined?(:Watchdog)
       if Watchdog.respond_to?(:reboot)
         Watchdog.reboot(wait_ms)
       else

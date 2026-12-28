@@ -4,7 +4,8 @@ class TCPSocket
   # This file provides additional Ruby-level methods
 
   if Object.const_defined?(:SocketDNSResolver)
-    def initialize(host, port)
+    # the signatures are the IO build's, which take this end's address too
+    def initialize(host, port) # steep:ignore MethodArityMismatch
       host = SocketDNSResolver.resolve_host(host)
       __initialize_poll(host, port)
       event_queue = @event_queue
@@ -23,7 +24,7 @@ class TCPSocket
 
   # Class methods
 
-  def self.open(host, port)
+  def self.open(host, port) # steep:ignore MethodArityMismatch
     new(host, port)
   end
 

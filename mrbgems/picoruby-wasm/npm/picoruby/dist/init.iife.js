@@ -43,6 +43,9 @@
 
     // Expose Module for debugging (used by PicoRuby DevTools extension)
     window.picorubyModule = Module;
+    // Where picoruby.js came from: Binding#irb of the debug build fetches
+    // irb-gems.json from there
+    Module.picorubyBaseURL = baseURL;
 
     Module.picorubyRun = function() {
       const MRB_TICK_UNIT = 4; // Must match the value in build_config/picoruby-wasm.rb

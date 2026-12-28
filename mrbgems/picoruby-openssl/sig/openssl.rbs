@@ -138,6 +138,7 @@ module OpenSSL
     def update: (String data) -> String
     def <<: (String data) -> String
     def __check_iv: () -> void
+    def __no_bytes: () -> String
     def final: () -> String
   end
 end

@@ -5,21 +5,30 @@ This gem builds `picoirb`, the IRB of CRuby on the host build of PicoRuby (mruby
 
 ## Usage
 
-Build the host, and install the gems that `picoirb` runs:
+Build the host:
 
 ```sh
 rake
-rake picoirb:gems
 bin/picoirb
 ```
 
-`rake picoirb:gems` needs the `gem` command of CRuby and access to rubygems.org.
-It installs the gems into `build/host/lib/picoruby/gems`.
-Give `GEM_DIR=dir` to install them into a different directory.
+The build also installs the gems that `picoirb` runs.
+It installs them into `build/host/lib/picoruby/gems`.
+This step needs the `gem` command of CRuby and access to rubygems.org.
+When the step fails, the build shows a warning and does not stop.
 
 `rake clean` deletes `build/host` and the gems in it.
 A `rake` after a build of a different config also deletes `build/host`.
-Then run `rake picoirb:gems` again.
+The next build installs the gems again.
+
+To install the gems without a build, run the task:
+
+```sh
+rake picoirb:gems
+```
+
+This task stops with an error when it cannot install a gem.
+Give `GEM_DIR=dir` to install the gems into a different directory.
 
 `picoirb` takes the options of IRB (`-v`, `--noautocomplete` and the others).
 It reads `~/.irbrc` and writes `~/.irb_history`, as the `irb` of CRuby does.
@@ -86,8 +95,11 @@ When a gem is missing, `picoirb` shows the missing gems and stops with the exit 
 When `build/host/bin/picoirb` exists, `ruby-build` makes `irb` a link to it.
 Thus the `irb` of an rbenv version of PicoRuby starts `picoirb`.
 
-`ruby-build` does not install the gems.
-Install them into the version with `GEM_DIR`:
+`ruby-build` then also installs the gems.
+It runs `rake picoirb:gems` with `GEM_DIR` set to `lib/picoruby/gems` of the version.
+A `ruby-build` that does not have this step makes the link only.
+
+To install the gems again, run the task in the repository:
 
 ```sh
 rake picoirb:gems GEM_DIR=$(rbenv prefix <version>)/lib/picoruby/gems

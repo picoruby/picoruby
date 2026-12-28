@@ -63,6 +63,7 @@ class Shell
   private def _exit: (*untyped args) -> void
   private def _quit: (*untyped args) -> void
   private def _reboot: (*untyped args) -> void
+  private def _bootsel: (*untyped args) -> void
   private def _jobs: (*untyped args) -> void
   private def _fg: (*untyped args) -> void
   private def _bg: (*untyped args) -> void

@@ -18,6 +18,7 @@ module YAML
   ALIASES_NOT_ENABLED: String
   LOAD_TAGS: Hash[String, String]
   DUMP_TAGS: Hash[untyped, String]
+  DOMAIN_TYPES: Hash[String, [String, Proc?]]
 
   interface _Reader
     def read: () -> String
@@ -43,16 +44,27 @@ module YAML
   def self.load_tags: () -> Hash[String, String]
   def self.dump_tags: () -> Hash[untyped, String]
   def self.add_tag: (String tag, Class klass) -> String
-  def self.remove_type: (String type_tag) -> nil
+  def self.domain_types: () -> Hash[String, [String, Proc?]]
+  def self.add_domain_type: (String domain, String type_tag) ?{ (*untyped) -> untyped } -> [String, Proc?]
+  def self.add_builtin_type: (String type_tag) ?{ (*untyped) -> untyped } -> [String, Proc?]
+  def self.remove_type: (String type_tag) -> [String, Proc?]?
 
   private def self.read_text: (String | _Reader) -> String
   private def self.read_file: (String) -> String
   private def self.check_classes: (untyped root, bool dumping, Array[Class] permitted_classes,
                                    Array[Symbol] permitted_symbols, bool aliases, bool stringify_names) -> void
   private def self.finish: (untyped doc, bool symbolize_names, bool freeze) -> untyped
-  private def self.parse: (String, ?bool) -> untyped
+  private def self.parse: (String, ?bool) -> Array[untyped]?
+  private def self.document_marker?: (String, String) -> bool
+  private def self.mapping_line?: (String) -> bool
   private def self.parse_value: (String, ?Hash[String, untyped]?, ?bool) -> untyped
+  private def self.parse_node: (String, Array[String], Integer, Integer, Hash[String, untyped], bool) -> [untyped, Integer]
+  private def self.block_header: (String) -> [String?, String?, String]?
+  private def self.parse_block_scalar: (String, Array[String], Integer, Integer) -> [String, Integer]
+  private def self.binary_tag?: (String?) -> bool
+  private def self.decode_binary: (String) -> String
   private def self.anchor_only: (String?) -> String?
+  private def self.replace_container: (Array[untyped], Hash[String, untyped], untyped) -> void
   private def self.replace_anchor: (Hash[String, untyped], untyped, untyped) -> void
   private def self.assign: (Hash[untyped, untyped], untyped, untyped) -> void
   private def self.quoted?: (String) -> bool
@@ -76,4 +88,9 @@ module YAML
   private def self.is_float?: (String) -> bool
   private def self.is_boolean?: (String) -> bool
   private def self.is_null?: (String) -> bool
+end
+
+class Object
+  def self.yaml_tag: (String url) -> String
+  def to_yaml: (?Hash[Symbol, untyped]? options) -> String
 end

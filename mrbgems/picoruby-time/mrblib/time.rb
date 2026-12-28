@@ -30,13 +30,14 @@ class Time
   end
 
   # Comparable is not on every VM; between? and clamp are what Time needs
+  # self is on the left: min and max may be objects with a <=> alone
   def between?(min, max)
-    min <= self && self <= max
+    self >= min && self <= max
   end
 
   def clamp(min, max)
     return min if self < min
-    return max if max < self
+    return max if self > max
     self
   end
 
@@ -58,6 +59,22 @@ class Time
   def nsec
     usec * 1000
   end
+
+  alias tv_sec to_i
+  alias tv_usec usec
+  alias tv_nsec nsec
+
+  # the exact time in seconds, which to_f rounds
+  def to_r
+    raise NotImplementedError, "Time#to_r needs Rational" unless Object.const_defined?(:Rational)
+    Rational(to_i, 1) + Rational(usec, 1000000)
+  end
+
+  # "Tue Mar  4 05:06:07 2025"
+  def ctime
+    strftime("%a %b %e %H:%M:%S %Y")
+  end
+  alias asctime ctime
 
   def subsec
     u = usec
