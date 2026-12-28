@@ -327,8 +327,27 @@ time_from_string(struct VM *vm, mrbc_value v[], const mrbc_value *str, const mrb
   SET_RETURN(time);
 }
 
+/* the in: keyword of Time.new and Time.at, NULL without one or with nil.
+ * mruby/c hands a keyword Hash in at v[argc + 1], after the positional
+ * arguments. Returns 0 after raising. */
+static int
+in_keyword(struct VM *vm, mrbc_value v[], int argc, const mrbc_value **in_zone)
+{
+  *in_zone = NULL;
+  if (v[argc + 1].tt != MRBC_TT_HASH) return 1;
+  mrbc_value *key = mrbc_hash_search_by_id(&v[argc + 1], mrbc_str_to_symid("in"));
+  if (key) {
+    if (key[1].tt != MRBC_TT_NIL) *in_zone = key + 1;
+  } else if (v[argc + 1].hash->n_stored > 0) {
+    mrbc_raise(vm, MRBC_CLASS(ArgumentError), "unknown keyword");
+    return 0;
+  }
+  return 1;
+}
+
 /* Time.at(time), Time.at(seconds), Time.at(seconds, usec), Time.at(seconds, sub, unit)
- * with unit :millisecond, :usec/:microsecond or :nsec/:nanosecond */
+ * with unit :millisecond, :usec/:microsecond or :nsec/:nanosecond;
+ * all of them with in: zone */
 static void
 c_at(struct VM *vm, mrbc_value v[], int argc)
 {
@@ -336,6 +355,8 @@ c_at(struct VM *vm, mrbc_value v[], int argc)
     mrbc_raise(vm, MRBC_CLASS(ArgumentError), "wrong number of arguments (expected 1..3)");
     return;
   }
+  const mrbc_value *in_zone;
+  if (!in_keyword(vm, v, argc, &in_zone)) return;
   mrbc_int_t us;
   if (v[1].tt == MRBC_TT_FLOAT) {
     us = (mrbc_int_t)(v[1].d * USEC + (v[1].d < 0 ? -0.5 : 0.5));
@@ -343,7 +364,12 @@ c_at(struct VM *vm, mrbc_value v[], int argc)
     us = (mrbc_int_t)v[1].i * USEC;
   } else if (argc == 1 && v[1].tt == MRBC_TT_OBJECT && mrbc_obj_is_kind_of(&v[1], class_Time)) {
     const PICORB_TIME *from = (const PICORB_TIME *)v[1].instance->data;
-    SET_RETURN(new_from_unixtime_us_like(vm, v, from->unixtime_us - unixtime_offset * USEC, from));
+    mrbc_value time = new_from_unixtime_us_like(vm, v, from->unixtime_us - unixtime_offset * USEC, from);
+    if (in_zone && !time_set_zone(vm, &time, in_zone)) {
+      mrbc_decref(&time);
+      return;
+    }
+    SET_RETURN(time);
     return;
   } else {
     mrbc_raise(vm, MRBC_CLASS(TypeError), "can't convert into an exact number");
@@ -361,7 +387,12 @@ c_at(struct VM *vm, mrbc_value v[], int argc)
     }
     us += (mrbc_int_t)(sub * scale);
   }
-  SET_RETURN(new_from_unixtime_us(vm, v, us - (mrbc_int_t)unixtime_offset * USEC));
+  mrbc_value time = new_from_unixtime_us(vm, v, us - (mrbc_int_t)unixtime_offset * USEC);
+  if (in_zone && !time_set_zone(vm, &time, in_zone)) {
+    mrbc_decref(&time);
+    return;
+  }
+  SET_RETURN(time);
 }
 
 static void
@@ -384,21 +415,12 @@ c_now(struct VM *vm, mrbc_value v[], int argc)
 
 
 /* Time.new, Time.new(year, ..., sec, zone = nil, in: nil),
- * Time.new(string, in: nil). mruby/c hands a keyword Hash in at
- * v[argc + 1], after the positional arguments. */
+ * Time.new(string, in: nil) */
 static void
 c_new(struct VM *vm, mrbc_value v[], int argc)
 {
-  const mrbc_value *in_zone = NULL;
-  if (v[argc + 1].tt == MRBC_TT_HASH) {
-    mrbc_value *key = mrbc_hash_search_by_id(&v[argc + 1], mrbc_str_to_symid("in"));
-    if (key) {
-      in_zone = key + 1;
-    } else if (v[argc + 1].hash->n_stored > 0) {
-      mrbc_raise(vm, MRBC_CLASS(ArgumentError), "unknown keyword");
-      return;
-    }
-  }
+  const mrbc_value *in_zone;
+  if (!in_keyword(vm, v, argc, &in_zone)) return;
   if (argc == 0) {
     c_now(vm, v, 0);
     if (in_zone) time_set_zone(vm, &v[0], in_zone);

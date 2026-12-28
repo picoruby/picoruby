@@ -382,16 +382,23 @@ mrb_s_utc(mrb_state *mrb, mrb_value klass)
 }
 
 /* Time.at(time), Time.at(seconds), Time.at(seconds, usec), Time.at(seconds, sub, unit)
- * with unit :millisecond, :usec/:microsecond or :nsec/:nanosecond */
+ * with unit :millisecond, :usec/:microsecond or :nsec/:nanosecond;
+ * all of them with in: zone */
 static mrb_value
 mrb_s_at(mrb_state *mrb, mrb_value klass)
 {
   mrb_value arg, sub = mrb_nil_value(), unit = mrb_nil_value();
-  mrb_int argc = mrb_get_args(mrb, "o|oo", &arg, &sub, &unit);
+  const mrb_sym kw_names[1] = { MRB_SYM(in) };
+  mrb_value kw_values[1];
+  const mrb_kwargs kwargs = { 1, 0, kw_names, kw_values, NULL };
+  mrb_int argc = mrb_get_args(mrb, "o|oo:", &arg, &sub, &unit, &kwargs);
+  mrb_value in_zone = mrb_undef_p(kw_values[0]) ? mrb_nil_value() : kw_values[0];
   const PICORB_TIME *from = (const PICORB_TIME *)mrb_data_check_get_ptr(mrb, arg, &mrb_time_type);
   if (from) {
     if (1 < argc) mrb_raise(mrb, E_TYPE_ERROR, "can't convert Time into an exact number");
-    return new_from_unixtime_us_like(mrb, klass, from->unixtime_us - (int64_t)unixtime_offset * USEC, from);
+    mrb_value time = new_from_unixtime_us_like(mrb, klass, from->unixtime_us - (int64_t)unixtime_offset * USEC, from);
+    if (!mrb_nil_p(in_zone)) time_set_zone(mrb, time, in_zone);
+    return time;
   }
   int64_t us;
   if (mrb_float_p(arg)) {
@@ -422,7 +429,9 @@ mrb_s_at(mrb_state *mrb, mrb_value klass)
     }
     us += (int64_t)(s * scale);
   }
-  return new_from_unixtime_us(mrb, klass, us - (int64_t)unixtime_offset * USEC);
+  mrb_value time = new_from_unixtime_us(mrb, klass, us - (int64_t)unixtime_offset * USEC);
+  if (!mrb_nil_p(in_zone)) time_set_zone(mrb, time, in_zone);
+  return time;
 }
 
 static mrb_value
@@ -962,7 +971,7 @@ mrb_picoruby_time_gem_init(mrb_state *mrb)
   mrb_define_class_method_id(mrb, class_Time, MRB_SYM(local), mrb_s_local, MRB_ARGS_ARG(1, 9));
   mrb_define_class_method_id(mrb, class_Time, MRB_SYM(utc), mrb_s_utc, MRB_ARGS_ARG(1, 9));
   mrb_define_class_method_id(mrb, class_Time, MRB_SYM(gm), mrb_s_utc, MRB_ARGS_ARG(1, 9));
-  mrb_define_class_method_id(mrb, class_Time, MRB_SYM(at), mrb_s_at, MRB_ARGS_ARG(1, 2));
+  mrb_define_class_method_id(mrb, class_Time, MRB_SYM(at), mrb_s_at, MRB_ARGS_ARG(1, 2)|MRB_ARGS_KEY(1, 0));
   mrb_define_class_method_id(mrb, class_Time, MRB_SYM(now), mrb_s_now, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, class_Time, MRB_SYM(new), mrb_s_new, MRB_ARGS_ANY());
   mrb_define_method_id(mrb, class_Time, MRB_SYM(to_i), mrb_to_i, MRB_ARGS_NONE());
