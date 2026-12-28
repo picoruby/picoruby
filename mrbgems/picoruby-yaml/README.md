@@ -41,7 +41,9 @@ keywords and errors:
 - `YAML.dump(obj, io = nil, options = {})` and `YAML.safe_dump(obj, io = nil, options = {})`.
   `safe_dump` takes `permitted_classes`, `permitted_symbols`, `aliases` and
   `stringify_names` options. Other options are taken and not used.
-- `YAML.load_tags`, `YAML.dump_tags`, `YAML.add_tag` and `YAML.remove_type`
+- `obj.to_yaml(options = {})`, the same as `YAML.dump(obj)`
+- `YAML.load_tags`, `YAML.dump_tags`, `YAML.add_tag` and `yaml_tag` of a class
+- `YAML.domain_types`, `YAML.add_domain_type`, `YAML.add_builtin_type` and `YAML.remove_type`
 - The errors `YAML::Exception`, `YAML::SyntaxError`, `YAML::BadAlias`,
   `YAML::AliasesNotEnabled`, `YAML::AnchorNotDefined` and `YAML::DisallowedClass`
 
@@ -76,8 +78,9 @@ As in CRuby:
 - Designed to be small and simple, not fast or feature-complete
 - Does not support all YAML features (tags other than `!binary`, plain and
   quoted scalars of several lines, etc.)
-- The tag tables are not used to read a document: they are there for code
-  that registers its classes in them
+- The tables of tags and of domain types are not used to read a document:
+  they are there for code that registers its classes and types in them. The
+  block of a domain type is not called
 - A Hash key loads as a String
 - `strict_integer:` is not taken: an integer is plain digits, so `1_000`
   is a String
