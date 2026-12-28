@@ -32,12 +32,45 @@ enum {
 #define GC_Z (BIT(GC_ZS) | BIT(GC_ZL) | BIT(GC_ZP))
 #define GC_C (BIT(GC_CC) | BIT(GC_CF) | BIT(GC_CS) | BIT(GC_CO) | BIT(GC_CN))
 
-/* The names, as normalize() leaves them. `cntrl`, `digit` and `punct`,
- * which are names of a category too, are the ASCII ones of the engine. */
+typedef uint32_t range_t[2];
+
+/* What the POSIX classes, and the derived properties behind them, have
+ * besides their categories. From low to high, as every table here. */
+static const range_t space_extra[] = {{0x09, 0x0d}, {0x85, 0x85}};
+static const range_t blank_extra[] = {{0x09, 0x09}};
+#define GC_ZS_ZL_ZP (BIT(GC_ZS) | BIT(GC_ZL) | BIT(GC_ZP))
+#define GC_GRAPH (~(BIT(GC_CC) | BIT(GC_CS) | BIT(GC_CN) | GC_ZS_ZL_ZP))
+#define GC_ALPHA (GC_L | BIT(GC_NL))
+#define EXTRA(a) a, (int)(sizeof(a) / sizeof(a[0]))
+
+static const struct {
+  const char *name;
+  uint32_t mask;
+  const range_t *extra;
+  int nextra;
+} derived[] = {
+  {"alpha", GC_ALPHA, EXTRA(property_alphabetic)},
+  {"alphabetic", GC_ALPHA, EXTRA(property_alphabetic)},
+  {"alnum", GC_ALPHA | BIT(GC_ND), EXTRA(property_alphabetic)},
+  {"lower", BIT(GC_LL), EXTRA(property_lowercase)},
+  {"lowercase", BIT(GC_LL), EXTRA(property_lowercase)},
+  {"upper", BIT(GC_LU), EXTRA(property_uppercase)},
+  {"uppercase", BIT(GC_LU), EXTRA(property_uppercase)},
+  {"space", GC_ZS_ZL_ZP, EXTRA(space_extra)},
+  {"whitespace", GC_ZS_ZL_ZP, EXTRA(space_extra)},
+  {"blank", BIT(GC_ZS), EXTRA(blank_extra)},
+  {"graph", GC_GRAPH, NULL, 0},
+  {"print", GC_GRAPH | BIT(GC_ZS), NULL, 0},
+  {"di", 0, EXTRA(property_ignorable)},
+  {"defaultignorablecodepoint", 0, EXTRA(property_ignorable)},
+};
+
+/* The names, as normalize() leaves them */
 static const struct {
   const char *name;
   uint32_t mask;
 } categories[] = {
+  {"digit", BIT(GC_ND)}, {"punct", GC_P}, {"cntrl", BIT(GC_CC)},
   {"l", GC_L}, {"letter", GC_L},
   {"lc", GC_LC}, {"casedletter", GC_LC},
   {"lu", BIT(GC_LU)}, {"uppercaseletter", BIT(GC_LU)},
@@ -96,17 +129,64 @@ normalize(const char *s, size_t n, char *out)
   return true;
 }
 
+/* Calls add with the ranges of the categories in mask and the n of
+ * extra, from low to high, those that touch as one. */
 static void
-add_categories(uint32_t mask, regex_range_fn add, void *ctx)
+add_ranges(uint32_t mask, const range_t *extra, int n, regex_range_fn add, void *ctx)
 {
-  int i = 0;
-  while (i < PROPERTY_NRUNS) {
-    if (!(mask & BIT(property_runs[i] & 0xff))) { i++; continue; }
-    uint32_t lo = property_runs[i] >> 8;
-    /* runs of the asked categories that touch are one range */
-    while (i < PROPERTY_NRUNS && (mask & BIT(property_runs[i] & 0xff))) i++;
-    add(ctx, lo, i < PROPERTY_NRUNS ? (property_runs[i] >> 8) - 1 : 0x10FFFF);
+  int i = 0, k = 0;
+  uint32_t lo = 0, hi = 0;
+  bool any = false;
+  for (;;) {
+    while (i < PROPERTY_NRUNS && !(mask & BIT(property_runs[i] & 0xff))) i++;
+    uint32_t a, b;
+    if (k < n && (i >= PROPERTY_NRUNS || extra[k][0] < property_runs[i] >> 8)) {
+      a = extra[k][0];
+      b = extra[k][1];
+      k++;
+    } else if (i < PROPERTY_NRUNS) {
+      a = property_runs[i] >> 8;
+      i++;
+      b = i < PROPERTY_NRUNS ? (property_runs[i] >> 8) - 1 : 0x10FFFF;
+    } else {
+      break;
+    }
+    if (any && a <= hi + 1) {
+      if (hi < b) hi = b;
+    } else {
+      if (any) add(ctx, lo, hi);
+      lo = a;
+      hi = b;
+      any = true;
+    }
   }
+  if (any) add(ctx, lo, hi);
+}
+
+/* Of [[:word:]], ZWNJ and ZWJ are in no other list */
+typedef struct {
+  regex_range_fn add;
+  void *ctx;
+  bool joiners;   /* they are added */
+} word_adder;
+
+static void
+add_word_range(void *ctx, uint32_t lo, uint32_t hi)
+{
+  word_adder *w = (word_adder *)ctx;
+  if (!w->joiners && 0x200d < lo) {
+    w->add(w->ctx, 0x200c, 0x200d);
+    w->joiners = true;
+  }
+  w->add(w->ctx, lo, hi);
+}
+
+static void
+add_word(regex_range_fn add, void *ctx)
+{
+  word_adder w = { add, ctx, false };
+  add_ranges(GC_ALPHA | GC_M | BIT(GC_ND) | BIT(GC_PC),
+             EXTRA(property_alphabetic), add_word_range, &w);
 }
 
 bool
@@ -116,14 +196,18 @@ property_ranges(const char *name, size_t n, regex_range_fn add, void *ctx)
   if (!normalize(name, n, key)) return false;
   for (size_t i = 0; i < sizeof(categories) / sizeof(categories[0]); i++) {
     if (strcmp(key, categories[i].name) == 0) {
-      add_categories(categories[i].mask, add, ctx);
+      add_ranges(categories[i].mask, NULL, 0, add, ctx);
       return true;
     }
   }
-  if (strcmp(key, "di") == 0 || strcmp(key, "defaultignorablecodepoint") == 0) {
-    for (int i = 0; i < PROPERTY_NIGNORABLE; i++) {
-      add(ctx, property_ignorable[i][0], property_ignorable[i][1]);
+  for (size_t i = 0; i < sizeof(derived) / sizeof(derived[0]); i++) {
+    if (strcmp(key, derived[i].name) == 0) {
+      add_ranges(derived[i].mask, derived[i].extra, derived[i].nextra, add, ctx);
+      return true;
     }
+  }
+  if (strcmp(key, "word") == 0) {
+    add_word(add, ctx);
     return true;
   }
   return false;

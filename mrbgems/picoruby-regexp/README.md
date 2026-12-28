@@ -119,7 +119,7 @@ the reason and the byte offset in the pattern.
 | `[...]`, `[^...]` | Class and negated class. Ranges span code points, so `[あ-ん]` works |
 | `[a-z&&[^aeiou]]`, `[a[0-9]]` | Intersection with `&&`, and a class inside a class, as in Onigmo |
 | `\d` `\w` `\s` `\h` `\D` `\W` `\S` `\H` | ASCII digit, word, space and hex-digit classes and their negations, in a class too |
-| `[[:alpha:]]`, `[[:^alpha:]]` and the other POSIX classes | ASCII, as `\w` is |
+| `[[:alpha:]]`, `[[:^alpha:]]` and the other POSIX classes | ASCII, and the Unicode characters too with picoruby-regexp-ext in the build |
 | `\xHH` `\uHHHH` `\u{H...}` `\0` `\177` | A character by its code (octal up to `\177`) |
 | `\n` `\t` `\r` `\f` `\v` `\e` `\0` | Control characters |
 | `\b` `\B` | Word boundary and its negation. A word is of ASCII characters, and of the Unicode ones too with picoruby-regexp-ext in the build |
@@ -168,9 +168,9 @@ the reason and the byte offset in the pattern.
   byte, and a build without `Encoding` raises `ArgumentError` where
   `Encoding::CompatibilityError` is meant.
 - `i` folds ASCII letters only. `/é/i` does not match `É`.
-- POSIX classes, and `\p{...}` with their names, are ASCII: `[[:alpha:]]`
-  and `\p{Alpha}` do not match `é`. The Unicode general categories, as
-  `\p{L}` and `\p{Mn}`, need picoruby-regexp-ext in the build.
+- POSIX classes, and `\p{...}` with their names, are ASCII in a build
+  without picoruby-regexp-ext: `[[:alpha:]]` and `\p{Alpha}` do not match
+  `é`. The Unicode general categories, as `\p{L}` and `\p{Mn}`, need that gem.
 - Matching takes time linear in the subject, but for a pattern with a
   backreference: that one runs on a backtracker, which can take far longer.
   It raises `RegexpError` after `REGEX_BT_MAX_STEPS` steps (10,000,000 unless

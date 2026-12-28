@@ -3,7 +3,7 @@
 #
 #   ruby tools/gen_tables.rb UCD_DIR
 #
-# UCD_DIR holds these five files of one Unicode version (the one CRuby
+# UCD_DIR holds these files of one Unicode version (the one CRuby
 # uses: RbConfig::CONFIG["UNICODE_VERSION"]), side by side. Download them
 # from these paths under https://www.unicode.org/Public/<version>/ucd/ :
 #
@@ -108,12 +108,17 @@ gc_ranges.each do |lo, hi, gc|
 end
 abort "the categories end early" unless expected == 0x110000
 
-ignorable = []
-each_entry(File.join(ucd, "DerivedCoreProperties.txt")) do |lo, hi, f|
-  ignorable << [lo, hi] if f[0] == "Default_Ignorable_Code_Point"
-end
-ignorable = ignorable.sort.each_with_object([]) do |(lo, hi), acc|
-  acc.last && acc.last[1] + 1 == lo ? acc.last[1] = hi : acc << [lo, hi]
+# the ranges of a derived property, without the codepoints of the
+# categories that belong to it as a whole
+derived = lambda do |name, *whole|
+  whole = whole.map { |gc| CATEGORIES.index(gc) }
+  in_whole = {}
+  gc_ranges.each { |lo, hi, gc| lo.upto(hi) { |c| in_whole[c] = true } if whole.include?(gc) }
+  cps = []
+  each_entry(File.join(ucd, "DerivedCoreProperties.txt")) do |lo, hi, f|
+    lo.upto(hi) { |c| cps << c unless in_whole[c] } if f[0] == name
+  end
+  cps.sort.slice_when { |a, b| b != a + 1 }.map { |run| [run.first, run.last] }
 end
 
 table = +""
@@ -130,11 +135,19 @@ runs.each_slice(6) do |s|
 end
 table << "};\n"
 table << "\n"
-table << "/* Default_Ignorable_Code_Point */\n"
-table << "#define PROPERTY_NIGNORABLE #{ignorable.size}\n"
-table << "static const uint32_t property_ignorable[PROPERTY_NIGNORABLE][2] = {\n"
-ignorable.each { |lo, hi| table << format("  {0x%05X, 0x%05X},\n", lo, hi) }
-table << "};\n"
+[
+  ["ignorable", "Default_Ignorable_Code_Point", derived["Default_Ignorable_Code_Point"]],
+  ["alphabetic", "Alphabetic, without L and Nl", derived["Alphabetic", *%w[Lu Ll Lt Lm Lo Nl]]],
+  ["lowercase", "Lowercase, without Ll", derived["Lowercase", "Ll"]],
+  ["uppercase", "Uppercase, without Lu", derived["Uppercase", "Lu"]]
+].each_with_index do |(name, comment, list), i|
+  table << "\n" if 0 < i
+  table << "/* #{comment} */\n"
+  table << "#define PROPERTY_N#{name.upcase} #{list.size}\n"
+  table << "static const uint32_t property_#{name}[PROPERTY_N#{name.upcase}][2] = {\n"
+  list.each { |lo, hi| table << format("  {0x%05X, 0x%05X},\n", lo, hi) }
+  table << "};\n"
+end
 File.write(File.join(gem_dir, "src", "property_table.h"), table)
 
 # The official test cases: each line is a string and the clusters that
