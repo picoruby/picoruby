@@ -386,6 +386,18 @@ module YAML
           by_key.push(false)
           filled.push(false)
           keys.push(nil)
+        elsif value == "-" || value.start_with?("- ")
+          # `- - value` opens a list in the list. Read the rest of the line
+          # again, as a line of that list at the column of its dash.
+          new_item = {} #: Hash[untyped, untyped]
+          current_object << new_item
+          stack.push(new_item)
+          indent_stack.push(indent)
+          by_key.push(false)
+          filled.push(false)
+          keys.push(nil)
+          li -= 1
+          lines[li] = " " * (indent + line_strip.length - value.length) + value
         elsif block_header(value).nil? && mapping_item?(value)
           # `- key: value` opens a Hash item. Its other keys follow at
           # the column of this key, so the item stays on the stack at the
