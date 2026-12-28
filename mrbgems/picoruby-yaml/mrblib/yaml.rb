@@ -266,6 +266,8 @@ module YAML
     # whether a key opened the container, and not a dash: its list may be at
     # the column of the key
     by_key = [false]
+    # whether a line of the container was read; it is nil without one
+    filled = [true]
     empty = true    # no document yet
     started = false # whether a line of its node was read
     tag = nil       # !binary on the line of the ---, for the lines below
@@ -330,8 +332,10 @@ module YAML
 
       while indent <= indent_stack.last && 1 < stack.size
         break if is_list_item && by_key.last && indent == indent_stack.last
+        replace_container(stack, anchors, nil) unless filled.last
         indent_stack.pop
         by_key.pop
+        filled.pop
         stack.pop
       end
 
@@ -355,9 +359,11 @@ module YAML
         end
         indent_stack.pop
         by_key.pop
+        filled.pop
         stack.pop
         next
       end
+      filled[-1] = true
 
       if is_list_item
         if !current_object.is_a?(Array)
@@ -374,6 +380,7 @@ module YAML
           stack.push(new_item)
           indent_stack.push(indent)
           by_key.push(false)
+          filled.push(false)
         elsif block_header(value).nil? && mapping_item?(value)
           # `- key: value` opens a Hash item. Its other keys follow at
           # the column of this key, so the item stays on the stack at the
@@ -385,6 +392,7 @@ module YAML
           stack.push(new_item)
           indent_stack.push(indent)
           by_key.push(false)
+          filled.push(true)
           anchor = anchor_only(item_value)
           if item_value.nil? || item_value.empty? || anchor
             nested = {} #: Hash[untyped, untyped]
@@ -393,6 +401,7 @@ module YAML
             stack.push(nested)
             indent_stack.push(indent + line_strip.length - value.length)
             by_key.push(true)
+            filled.push(false)
           else
             key_indent = indent + line_strip.length - value.length
             node, li = parse_node(item_value, lines, li, key_indent, anchors, aliases)
@@ -411,6 +420,7 @@ module YAML
           stack.push(new_item)
           indent_stack.push(indent)
           by_key.push(true)
+          filled.push(false)
         else
           node, li = parse_node(value, lines, li, indent, anchors, aliases)
           assign(current_object, key, node)
@@ -419,6 +429,11 @@ module YAML
     end
 
     return nil if empty
+    while 1 < stack.size
+      replace_container(stack, anchors, nil) unless filled.last
+      filled.pop
+      stack.pop
+    end
     # A document whose first line is a list item replaced the root Hash.
     [started ? stack[0] : nil]
   end
@@ -707,6 +722,7 @@ module YAML
   def self.serialize(object, indent = 0)
     case object
     when Hash
+      return "{}" if object.empty?
       yaml = ""
       keys = object.keys
       ki = 0
@@ -717,7 +733,7 @@ module YAML
         yaml << "#{' ' * indent}#{key}:"
         if value.nil?
           yaml << " null\n"
-        elsif value.is_a?(Hash) || value.is_a?(Array)
+        elsif (value.is_a?(Hash) || value.is_a?(Array)) && !value.empty?
           yaml << "\n" + serialize(value, indent + 2)
         else
           yaml << " #{serialize(value)}\n"
@@ -726,6 +742,7 @@ module YAML
       end
       yaml
     when Array
+      return "[]" if object.empty?
       yaml = ""
       # @type var object: Array
       ai = 0
@@ -735,7 +752,7 @@ module YAML
         yaml << "#{' ' * indent}- "
         if item.nil?
           yaml << "null\n"
-        elsif item.is_a?(Hash) || item.is_a?(Array)
+        elsif (item.is_a?(Hash) || item.is_a?(Array)) && !item.empty?
           yaml << "\n" + serialize(item, indent + 2)
         else
           yaml << "#{serialize(item)}\n"
