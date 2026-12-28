@@ -417,9 +417,17 @@ module OpenSSL
     def update(data)
       __check_iv
       @data << data
-      ""
+      __no_bytes
     end
     alias << update
+
+    # A new empty String of bytes, which what final gives can be added to
+    def __no_bytes
+      s = ""
+      # mruby/c has no encodings
+      s.force_encoding("ASCII-8BIT") if s.respond_to?(:force_encoding)
+      s
+    end
 
     # A GCM IV serves one message: after a final, another IV must be set,
     # as OpenSSL asks. A reused GCM IV gives away the plaintexts.
@@ -440,7 +448,7 @@ module OpenSSL
       c.update_ad(@auth_data) if @gcm
       data = @data
       @data = ""
-      out = data.empty? ? "" : c.update(data)
+      out = data.empty? ? __no_bytes : c.update(data)
       begin
         out += c.finish
       rescue RuntimeError => e
