@@ -46,7 +46,8 @@ static picoruby_btstack_client_t *clients;
 static bool stack_inited;
 static bool powered;              /* hci_power_control(ON) asked for */
 static bool ready;                /* HCI_STATE_WORKING */
-static bool restart_pending;      /* powering off to come back with a new database */
+static bool restart_pending;      /* power on again once the HCI is off (a new database, an
+                                   * acquire while it goes down) */
 
 static picoruby_btstack_client_t *proc_holder[PICORUBY_BTSTACK_PROC_COUNT];
 static picoruby_btstack_client_t *adv_client;      /* advertising is on for it */
@@ -506,6 +507,20 @@ install_database(void)
   joined_db = db;
 }
 
+static void went_down(int reason);
+
+/* Power the HCI off. The clients' links and procedures are gone from here
+ * on: HCI_STATE_OFF comes later, after the disconnections and a wait of 50
+ * ms. While it is on its way down already, leave it alone:
+ * hci_power_control() would stop the timer that ends that wait, and
+ * HCI_STATE_OFF would never come. */
+static void
+power_off(int reason)
+{
+  went_down(reason);
+  if (hci_get_state() != HCI_STATE_HALTING) hci_power_control(HCI_POWER_OFF);
+}
+
 /* The databases changed: put the new one in, at once when no central is
  * connected to us (nobody has read it yet), else across an HCI restart (all
  * links drop: BTstack has no way to restart only those). Links we made as a
@@ -514,12 +529,13 @@ static void
 database_changed(void)
 {
   if (!stack_inited) return;
+  if (restart_pending) return;    /* it goes in when the HCI is off */
   if (!powered || !ready || !peripheral_links_up()) {
     install_database();
     return;
   }
   restart_pending = true;
-  hci_power_control(HCI_POWER_OFF);
+  power_off(PICORUBY_BTSTACK_REASON_RESTART);
 }
 
 void
@@ -748,7 +764,7 @@ state_event(uint8_t state)
     return;
   }
   if (state != HCI_STATE_OFF) return;
-  went_down(restart_pending ? PICORUBY_BTSTACK_REASON_RESTART : PICORUBY_BTSTACK_REASON_STOPPED);
+  went_down(PICORUBY_BTSTACK_REASON_STOPPED);   /* (nothing left to do after power_off) */
   if (restart_pending) {
     restart_pending = false;
     install_database();
@@ -983,7 +999,15 @@ picoruby_btstack_acquire(picoruby_btstack_client_t *client)
   if (client->att_db) database_changed();
   if (!powered) {
     powered = true;
-    hci_power_control(HCI_POWER_ON);
+    if (hci_get_state() == HCI_STATE_HALTING) {
+      /* The last holder let go just now. BTstack would take the power on,
+       * but without HCI_STATE_OFF, and it would forget the links still up
+       * without giving them back to their pool (no connection could be
+       * made after that): wait for the off. */
+      restart_pending = true;
+    } else {
+      hci_power_control(HCI_POWER_ON);
+    }
   } else if (ready && !restart_pending && client->on_ready) {
     client->on_ready();
   }
@@ -1018,7 +1042,7 @@ picoruby_btstack_release(picoruby_btstack_client_t *client)
     if (powered) {
       powered = false;
       restart_pending = false;
-      hci_power_control(HCI_POWER_OFF);
+      power_off(PICORUBY_BTSTACK_REASON_STOPPED);
     }
   } else if (had_db) {
     database_changed();
