@@ -720,7 +720,7 @@ module YAML
       return value.byteslice(1, value.bytesize - 1).to_s.to_sym
     end
     if is_integer?(value)
-      value.to_i
+      parse_integer(value)
     elsif is_float?(value)
       value.to_f
     elsif is_boolean?(value)
@@ -728,7 +728,7 @@ module YAML
     elsif is_null?(value)
       nil
     else
-      value
+      special_float(value) || value
     end
   end
 
@@ -775,6 +775,8 @@ module YAML
       yaml
     when String
       plain?(object) ? object : quote(object)
+    when Float
+      serialize_float(object)
     else
       object.to_s
     end
@@ -810,7 +812,8 @@ module YAML
     word == "yes" || word == "no" || word == "on" || word == "off"
   end
 
-  # a key is read up to its first : and a line starting with - is a list item
+  # a line starting with - is a list item; a key with a : in it needs no
+  # quotes, but reads better with them
   def self.plain_key?(s)
     plain?(s) && !s.include?(":") && !s.start_with?("-")
   end
@@ -850,9 +853,39 @@ module YAML
       end
     end
     parts = string.split(':', 2)
-    key = parts[0].strip
+    key = parts[0]
+    value = parts[1]
+    c = value&.getbyte(0)
+    if c && c != 32 && c != 9 # the : is in the key, if another one ends it
+      e = key_end(string)
+      if e
+        key = string.byteslice(0, e).to_s
+        value = string.byteslice(e + 1, string.bytesize - e - 1)
+      end
+    end
+    key = key.strip
     key = parse_value(key).to_s if quoted?(key)
-    [key, parts[1]&.strip]
+    [key, value&.strip]
+  end
+
+  # the index of the first : with a space, a tab or nothing after it, which
+  # ends a plain key; nil when none does, or a comment starts before it
+  def self.key_end(string)
+    i = 0
+    n = string.bytesize
+    before = 0
+    while i < n
+      c = string.getbyte(i)
+      if c == 58
+        after = string.getbyte(i + 1)
+        return i if after.nil? || after == 32 || after == 9
+      elsif c == 35 && (before == 32 || before == 9)
+        return nil
+      end
+      before = c
+      i += 1
+    end
+    nil
   end
 
   def self.quoted?(string)
@@ -1050,29 +1083,81 @@ module YAML
     [nil, parts[1]&.strip]
   end
 
-  def self.is_integer?(string)
-    string = string.strip
-    return false if string.empty?
-    if string.getbyte(0) == 45 # '-'.ord
-      string = string.byteslice(1, string.length - 1)
+  # the index after the digits from i on
+  def self.skip_digits(string, i)
+    while c = string.getbyte(i)
+      break unless 48 <= c && c <= 57
+      i += 1
     end
-    s = string.to_s
-    s_len = s.bytesize
-    ci = 0
-    while ci < s_len
-      char = s.getbyte(ci) or raise
-      return false unless 48 <= char && char <= 57 # '0'.ord..'9'.ord
-      ci += 1
-    end
-    true
+    i
   end
 
+  # digits, with a sign or not
+  def self.is_integer?(string)
+    c = string.getbyte(0)
+    i = c == 43 || c == 45 ? 1 : 0
+    e = skip_digits(string, i)
+    i < e && e == string.bytesize
+  end
+
+  # The Integer, or the String as it is when mruby/c has no such Integer: its
+  # to_i gives another number then.
+  def self.parse_integer(string)
+    integer = string.to_i
+    n = string.bytesize
+    return integer if n < 10
+    c = string.getbyte(0)
+    i = c == 43 || c == 45 ? 1 : 0
+    while string.getbyte(i) == 48 && i < n - 1
+      i += 1
+    end
+    digits = string.byteslice(i, n - i).to_s
+    digits = "-#{digits}" if integer < 0
+    integer.to_s == digits && (integer < 0) == (c == 45 && integer != 0) ? integer : string
+  end
+
+  # digits with a point before, in or after them, then an exponent or not.
+  # As Psych has it, a number needs the point and an exponent its sign to be
+  # a Float: 1e+3 and 1.0e3 are Strings.
   def self.is_float?(string)
-    string = string.strip
-    return false if string.empty?
-    parts = string.split('.')
-    return false if parts.length != 2
-    is_integer?(parts[0]) && is_integer?(parts[1])
+    c = string.getbyte(0)
+    i = c == 43 || c == 45 ? 1 : 0
+    point = skip_digits(string, i)
+    return false if string.getbyte(point) != 46
+    e = skip_digits(string, point + 1)
+    return false if e == i + 1 # no digit
+    c = string.getbyte(e)
+    if c == 69 || c == 101 # E e
+      c = string.getbyte(e + 1)
+      return false if c != 43 && c != 45
+      i = e + 2
+      e = skip_digits(string, i)
+      return false if e == i
+    end
+    e == string.bytesize
+  end
+
+  # .inf and .nan; nil for any other value
+  def self.special_float(string)
+    n = string.bytesize
+    return nil if n < 4 || 5 < n
+    case string.downcase
+    when ".inf", "+.inf" then 1.0 / 0
+    when "-.inf" then -1.0 / 0
+    when ".nan" then 0.0 / 0
+    end
+  end
+
+  # A Float so that it loads as one: with a point, which mruby/c leaves out
+  # of 1e+20, and .inf and .nan as YAML has them. NaN is the Float that is
+  # not equal to itself; mruby/c has no nan?.
+  def self.serialize_float(f)
+    return ".nan" if f != f
+    return f < 0 ? "-.inf" : ".inf" if f == 1.0 / 0 || f == -1.0 / 0
+    s = f.to_s
+    return s if s.include?(".")
+    parts = s.split("e", 2)
+    parts[1] ? "#{parts[0]}.0e#{parts[1]}" : "#{s}.0"
   end
 
   def self.is_boolean?(string)

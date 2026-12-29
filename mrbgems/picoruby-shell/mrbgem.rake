@@ -82,7 +82,16 @@ MRuby::Gem::Specification.new('picoruby-shell') do |spec|
   executable_mrbfiles = Array.new
   executable_dir = "#{build_dir}/shell_executables"
   directory executable_dir
-  Dir.glob("#{dir}/shell_executables/*.rb") do |rbfile|
+  available = Dir.glob("#{dir}/shell_executables/*.rb").map { _1.pathmap('%n') }
+  selected = build.shell_executables&.map(&:to_s)
+  if selected
+    unknown = selected - available
+    unless unknown.empty?
+      raise "shell_executables: no such executable: #{unknown.join(', ')}"
+    end
+  end
+  (selected || available).uniq.sort.each do |name|
+    rbfile = "#{dir}/shell_executables/#{name}.rb"
     mrbfile = "#{executable_dir}/#{rbfile.pathmap('%n')}.c"
     # build.mrbcfile: the compiler of this build (bin/mrbc of the host
     # build) must exist before an executable is compiled; without the

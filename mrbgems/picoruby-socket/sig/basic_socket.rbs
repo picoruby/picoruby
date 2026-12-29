@@ -36,6 +36,7 @@ class BasicSocket < IO
   @remote_host: String?
   @remote_port: Integer?
   @do_not_reverse_lookup: bool?
+  @@do_not_reverse_lookup: bool
 
   def self.__peername: (Integer fd) -> [String, Integer]
   def self.__sockname: (Integer fd) -> [String, Integer]
@@ -93,7 +94,9 @@ class BasicSocket < IO
   def setsockopt: (Socket::Option option) -> Integer
                 | (Socket::sockopt_name level, Socket::sockopt_name optname, Socket::optval optval) -> Integer
   def getsockopt: (Socket::sockopt_name level, Socket::sockopt_name optname) -> Socket::Option
-  def do_not_reverse_lookup: () -> bool?
+  def self.do_not_reverse_lookup: () -> bool
+  def self.do_not_reverse_lookup=: (bool? value) -> bool?
+  def do_not_reverse_lookup: () -> bool
   def do_not_reverse_lookup=: (bool? value) -> bool?
   def remote_host: () -> String
   def remote_port: () -> Integer

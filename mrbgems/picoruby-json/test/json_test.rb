@@ -294,6 +294,35 @@ class JsonParseFloatTest < Picotest::Test
   end
 end
 
+class JsonAsciiOnlyTest < Picotest::Test
+  def test_ascii_only
+    assert_equal('"a\\u3042\\ud83d\\ude00b"', JSON.generate("a\u3042\u{1F600}b", ascii_only: true))
+    assert_equal('{"\\u00e9":["\\u07ff\\u0800"]}', JSON.generate({"\u00e9" => ["\u07ff\u0800"]}, ascii_only: true))
+    assert_equal('"\\uffff\\ud800\\udc00\\udbff\\udfff"', JSON.generate("\u{FFFF}\u{10000}\u{10FFFF}", ascii_only: true))
+    assert_equal('"a\\"\\n\\u0001/"', JSON.generate("a\"\n\u0001/", ascii_only: true))
+    assert_equal('"\\u2028\\/\\u3042"', JSON.generate("\u2028/\u3042", ascii_only: true, script_safe: true))
+  end
+
+  def test_without_ascii_only
+    assert_equal("\"\u3042\"", JSON.generate("\u3042"))
+    assert_equal("\"\u3042\"", JSON.generate("\u3042", ascii_only: false))
+  end
+
+  def test_ascii_only_reads_back
+    skip "Not supported on FemtoRuby" if femtoruby?
+    text = "caf\u00e9 \u65e5\u672c \u{1F600}"
+    assert_equal(text, JSON.parse(JSON.generate([text], ascii_only: true))[0])
+  end
+
+  # A lone byte, a cut sequence, an overlong one, a surrogate, and a code
+  # past U+10FFFF
+  def test_ascii_only_malformed
+    ["\xFF", "\x80", "a\xE3\x81", "\xC0\x80", "\xE0\x80\x80", "\xED\xA0\x80", "\xF4\x90\x80\x80", "\xE3a"].each do |str|
+      assert_raise(JSON::GeneratorError) { JSON.generate(str, ascii_only: true) }
+    end
+  end
+end
+
 # Generating a Float works on both VMs
 class JsonFloatTest < Picotest::Test
   def test_generate_float
@@ -301,6 +330,43 @@ class JsonFloatTest < Picotest::Test
     assert_raise(JSON::GeneratorError) { JSON.generate([0.0 / 0.0]) }
     assert_raise(JSON::GeneratorError) { JSON.generate([1.0 / 0.0]) }
     assert_equal('[NaN,Infinity,-Infinity]', JSON.generate([0.0 / 0.0, 1.0 / 0.0, -1.0 / 0.0], allow_nan: true))
+  end
+end
+
+class JsonNanTest < Picotest::Test
+  SOURCE = '{"a":NaN,"b":[Infinity, -Infinity ,-1]}'
+
+  def assert_special_values(hash)
+    assert_true(hash["a"] != hash["a"])
+    assert_equal([1.0 / 0.0, -1.0 / 0.0, -1], hash["b"])
+  end
+
+  def test_parse_allow_nan
+    assert_special_values(JSON.parse(SOURCE, allow_nan: true))
+    assert_equal(-1.0 / 0.0, JSON.parse('-Infinity', allow_nan: true))
+  end
+
+  def test_parse_refuses_nan
+    ['NaN', 'Infinity', '-Infinity', '[1,NaN]'].each do |source|
+      assert_raise(JSON::ParserError) { JSON.parse(source) }
+      assert_raise(JSON::ParserError) { JSON.parse(source, allow_nan: false) }
+      assert_raise(JSON::ParserError) { JSON.parse!(source, allow_nan: false) }
+      assert_raise(JSON::ParserError) { JSON.load(source, nil, allow_nan: false) }
+    end
+  end
+
+  def test_parse_other_spellings
+    ['Nan', 'Inf', '-Inf', '-NaN', '+Infinity', 'NaNa', '-Infinity1', '{NaN:1}'].each do |source|
+      assert_raise(JSON::ParserError) { JSON.parse(source, allow_nan: true) }
+    end
+  end
+
+  def test_load_and_dump_nan
+    assert_special_values(JSON.parse!(SOURCE))
+    assert_special_values(JSON.load(SOURCE))
+    text = JSON.dump({"a" => 0.0 / 0.0, "b" => [1.0 / 0.0, -1.0 / 0.0, -1]})
+    assert_equal('{"a":NaN,"b":[Infinity,-Infinity,-1]}', text)
+    assert_special_values(JSON.load(text))
   end
 end
 

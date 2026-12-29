@@ -6,6 +6,11 @@ module MRuby
   end
 
   class Build
+    # Basenames in picoruby-shell/shell_executables to put in the image.
+    # nil, the default, puts in all of them. Each one takes flash for its
+    # bytecode and a 4 KB block on the board's disk.
+    attr_accessor :shell_executables
+
     # Override
     def build_mrbc_exec
       gem core: 'mruby-compiler' unless @gems['mruby-compiler']
