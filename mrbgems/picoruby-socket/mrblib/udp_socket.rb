@@ -1,5 +1,6 @@
 class UDPSocket
-  # UDPSocket is already defined in C
+  # UDPSocket is already defined in C (under BasicSocket, itself under IO
+  # where mruby-io is in the build; the IO build's methods are at the end)
   # This file adds convenience methods
 
   if Object.const_defined?(:SocketDNSResolver)

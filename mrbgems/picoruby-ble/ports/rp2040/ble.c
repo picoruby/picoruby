@@ -136,6 +136,12 @@ heartbeat_handler(struct btstack_timer_source *ts)
   }
 }
 
+void
+BLE_final(void)
+{
+  /* nothing to let go: the next BLE_init sets the stack up again */
+}
+
 int
 BLE_init(const uint8_t *profile_data, int ble_role)
 {
@@ -200,6 +206,12 @@ void
 BLE_gap_local_bd_addr(uint8_t *local_addr)
 {
   gap_local_bd_addr(local_addr);
+}
+
+void
+BLE_read_value_pushed(uint16_t att_handle)
+{
+  UNUSED(att_handle);
 }
 
 uint8_t

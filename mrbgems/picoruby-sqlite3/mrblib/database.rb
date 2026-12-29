@@ -4,14 +4,26 @@ begin
 rescue LoadError
   # picoruby.wasm ships no filesystem VFS. There the database is memory backed
   # and persisted to IndexedDB; see the wasm branch in .new / #persist.
-  require "indexeddb"
-  require "base64"
+  # The POSIX host build has neither, and opens the host's files with
+  # SQLite's unix VFS (_open_file).
+  begin
+    require "indexeddb"
+    require "base64"
+  rescue LoadError
+  end
 end
 
 class SQLite3
   class Database
     class << self
-      def new(filename, results_as_hash: false)
+      # new(filename, options = {}): the options Hash of the sqlite3 gem,
+      # with or without braces (no keyword parameter here, so keywords
+      # collect into it). :results_as_hash and :default_transaction_mode
+      # are read; the others (:readonly, :flags, :strict, ...) have no
+      # effect here.
+      def new(filename, options = {})
+        results_as_hash = options[:results_as_hash] || false
+        default_transaction_mode = options[:default_transaction_mode] || :deferred
         db = if filename == ":memory:"
           # CRuby sqlite3 compatible: a private in-memory database bound to
           # no file and, on wasm, to no snapshot name. Nothing is restored on
@@ -28,12 +40,21 @@ class SQLite3
           # The driver prepends its own prefix, so every path SQLite derives
           # from this one (journals, temporary files) stays valid too
           _open(volume[:driver], path)
-        else
+        elsif respond_to?(:_open_file, true)
+          # The POSIX host build: the path names a file of the host, as it
+          # does for File.open. SQLite makes a relative path absolute with
+          # the current directory of the process.
+          _open_file(filename)
+        elsif defined?(IndexedDB)
           # No VFS (picoruby.wasm): open an in-memory database and restore any
           # snapshot previously persisted under this name.
           _open_memory._restore_from_store(filename)
+        else
+          raise SQLite3::CantOpenException.new(
+            "unable to open database file: #{filename} (only \":memory:\" is available in this build)")
         end
         db.results_as_hash = results_as_hash
+        db.default_transaction_mode = default_transaction_mode
         if block_given?
           begin
             yield db
@@ -44,9 +65,30 @@ class SQLite3
         return db
       end
       alias :open :new
+
+      # The string with every ' doubled, for a SQL literal
+      def quote(string)
+        string.gsub("'", "''")
+      end
     end
 
     attr_accessor :results_as_hash
+    # The mode of a #transaction given none: :deferred, :immediate or
+    # :exclusive
+    attr_accessor :default_transaction_mode
+
+    # The text encoding of the database, as a name. The build omits UTF-16
+    # (SQLITE_OMIT_UTF16), and PRAGMA encoding with it, so it is UTF-8.
+    def encoding
+      "UTF-8"
+    end
+
+    # How long a statement waits on a locked database, in milliseconds
+    def busy_timeout=(milliseconds)
+      execute("PRAGMA busy_timeout = #{milliseconds.to_i}")
+    end
+    alias busy_timeout busy_timeout=
+    alias busy_handler_timeout= busy_timeout=
 
     def execute(sql, bind_vars = [])
       prepare(sql) do |stmt|
@@ -72,6 +114,22 @@ class SQLite3
       ensure
         stmt.close unless stmt.closed?
       end
+    end
+
+    # Run a script of several statements, as #execute_batch does, and
+    # return the rows of every query in it, each value a String (nil for
+    # NULL) as sqlite3_exec() hands them out; a Hash per row when
+    # results_as_hash. With a block, each row is yielded instead.
+    def execute_batch2(sql)
+      rows = [] #: Array[untyped]
+      _exec_batch(sql, rows, results_as_hash)
+      return rows unless block_given?
+      i = 0
+      while i < rows.size
+        yield rows[i]
+        i += 1
+      end
+      rows
     end
 
     # Like #execute but returns a ResultSet you step through yourself. With a
@@ -102,7 +160,8 @@ class SQLite3
     # Wrap a block in a transaction. Committing on success and rolling back on
     # an exception. On flash backed storage this is the main lever for cutting
     # write wear: many INSERTs in one transaction become a single commit.
-    def transaction(mode = :deferred)
+    def transaction(mode = nil)
+      mode ||= default_transaction_mode || :deferred
       execute("BEGIN #{mode.to_s.upcase} TRANSACTION")
       return true unless block_given?
       aborting = false
@@ -141,7 +200,7 @@ class SQLite3
       true
     end
 
-    unless defined?(VFS)
+    if !defined?(VFS) && defined?(IndexedDB)
       # --- picoruby.wasm: snapshot persistence to IndexedDB ------------------
       #
       # The working database is in memory. Its bytes are snapshotted to
@@ -166,7 +225,7 @@ class SQLite3
           raise SQLite3::Exception.new(
             "cannot persist a database that has no snapshot name (\":memory:\")")
         end
-        self.class.__store[name] = Base64.encode64(serialize)
+        self.class.__store[name] = Base64.strict_encode64(serialize)
         true
       end
 

@@ -2,6 +2,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "picoruby.h"
+#include "picoruby/nocopy.h"
 #ifdef PICO_CYW43_ARCH_POLL
 #include "c_task_queue.h"
 
@@ -83,20 +84,17 @@ c_tcp_server_new(mrbc_vm *vm, mrbc_value *v, int argc)
     return;
   }
 
-  /* Note: host parameter is currently ignored in embedded implementation */
-  /* All interfaces are bound regardless of host parameter */
-  (void)host;
-
   /* Create instance with wrapper structure */
   mrbc_value instance = mrbc_instance_new(vm, v->cls, sizeof(tcp_server_wrapper_t));
   tcp_server_wrapper_t *wrapper = (tcp_server_wrapper_t *)instance.instance->data;
   wrapper->vm = vm;
 
   /* Create TCP server and store pointer */
-  wrapper->ptr = TCPServer_create(vm, port, backlog);
+  wrapper->ptr = TCPServer_create(vm, host, port, backlog);
   if (!wrapper->ptr) {
-    mrbc_raise(vm, MRBC_CLASS(RuntimeError),
-               "failed to create TCP server (port may be in TIME_WAIT state, wait ~2 minutes and retry)");
+    mrbc_raisef(vm, MRBC_CLASS(RuntimeError),
+                "failed to create TCP server on %s:%d (the host may not resolve, or the port be in use or in TIME_WAIT state)",
+                host ? host : "*", port);
     return;
   }
 
@@ -221,6 +219,8 @@ tcp_server_init(mrbc_vm *vm, mrbc_class *class_BasicSocket)
 {
   mrbc_class *class_TCPServer = mrbc_define_class(vm, "TCPServer", class_BasicSocket);
   mrbc_define_destructor(class_TCPServer, mrbc_tcp_server_free);
+  /* a copy would share the listening socket */
+  picorb_define_nocopy(vm, class_TCPServer);
 
   mrbc_define_method(vm, class_TCPServer, "new", c_tcp_server_new);
   mrbc_define_method(vm, class_TCPServer, "accept_nonblock", c_tcp_server_accept_nonblock);

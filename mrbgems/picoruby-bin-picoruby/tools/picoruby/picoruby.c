@@ -7,6 +7,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <errno.h>
+#include <limits.h>
+#include <stdint.h>
+#include <sys/stat.h>
+#ifndef S_ISREG
+#define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)
+#endif
 #if !defined(_WIN32) && !defined(_WIN64)
 #include <termios.h>
 #include <unistd.h>
@@ -22,6 +29,9 @@ restore_termios(void)
 
 #if defined(PICORB_VM_MRUBY)
 #include <task.h>
+#include <mruby/array.h>
+#include <mruby/string.h>
+#include <mruby/variable.h>
 
 #define EXECUTABLE_NAME "picoruby"
 struct RProc* read_irep(mrb_state *vm, const uint8_t *bin, size_t bufsize, uint8_t flags);
@@ -40,7 +50,46 @@ mrb_value mrb_load_irep_file(mrb_state *vm, FILE* fp);
 #ifndef HEAP_SIZE
 #define HEAP_SIZE (1024 * 6400)
 #endif
-static uint8_t vm_heap[HEAP_SIZE] __attribute__((aligned(8)));
+static uint8_t vm_heap_static[HEAP_SIZE] __attribute__((aligned(8)));
+
+/* The VM heap: HEAP_SIZE bytes built in, or the number of kilobytes in
+ * PICORUBY_HEAP_SIZE when that is set, for a script that needs more
+ * than a microcontroller would have. A build on the libc allocator
+ * (mruby without estalloc) does not use this heap, so it ignores the
+ * variable. */
+static uint8_t *
+vm_heap_alloc(size_t *size)
+{
+  *size = HEAP_SIZE;
+#if defined(PICORB_VM_MRUBY) && !defined(PICORB_ALLOC_ESTALLOC)
+  return vm_heap_static;
+#else
+  const char *env = getenv("PICORUBY_HEAP_SIZE");
+  if (!env || !*env) return vm_heap_static;
+#if defined(PICORB_VM_MRUBYC)
+  /* mrbc_init() takes the size as an unsigned int */
+  const unsigned long long max_kb = UINT_MAX / 1024;
+#else
+  const unsigned long long max_kb = SIZE_MAX / 1024;
+#endif
+  char *end;
+  errno = 0;
+  long kb = strtol(env, &end, 10);
+  if (errno != 0 || end == env || *end != '\0' || kb <= 0 ||
+      max_kb < (unsigned long long)kb) {
+    fprintf(stderr, "PICORUBY_HEAP_SIZE=%s ignored: expected kilobytes (1..%llu)\n",
+            env, max_kb);
+    return vm_heap_static;
+  }
+  uint8_t *heap = (uint8_t *)malloc((size_t)kb * 1024);
+  if (!heap) {
+    fprintf(stderr, "PICORUBY_HEAP_SIZE=%s ignored: cannot allocate %ld KB\n", env, kb);
+    return vm_heap_static;
+  }
+  *size = (size_t)kb * 1024;
+  return heap;
+#endif
+}
 
 #if defined(_WIN32) || defined(_WIN64)
 # include <io.h> /* for setmode */
@@ -99,6 +148,8 @@ struct _args {
   char **argv;
   int libc;
   char **libv;
+  int incc;       /* -I directories, for the front of $LOAD_PATH */
+  char **incv;
 };
 
 struct options {
@@ -137,7 +188,8 @@ usage(const char *name)
   "-c           check syntax only",
   "-d           set debugging flags (set $DEBUG to true)",
   "-e 'command' one line of script",
-  "-r library   load the library before executing your script",
+  "-I directory prepend it to $LOAD_PATH (RUBYLIB's directories follow)",
+  "-r library   require the library before executing your script",
   "-v           print version number, then run in verbose mode",
   "--verbose    run in verbose mode",
   "--version    print the version",
@@ -242,6 +294,130 @@ dup_arg_item(void *vm, const char *item)
   return buf;
 }
 
+/* Put dir at the front of $LOAD_PATH, which picoruby-require defines; a
+ * build without it has no load path to add to, and the option is kept. */
+static void
+load_path_unshift(void *vm, const char *dir)
+{
+#if defined(PICORB_VM_MRUBY)
+  mrb_state *mrb = (mrb_state*)vm;
+  mrb_value lp = mrb_gv_get(mrb, mrb_intern_lit(mrb, "$LOAD_PATH"));
+  if (!mrb_array_p(lp)) return;
+  mrb_ary_unshift(mrb, lp, mrb_str_new_cstr(mrb, dir));
+#elif defined(PICORB_VM_MRUBYC)
+  mrbc_value *lp = mrbc_get_global(mrbc_str_to_symid("$LOAD_PATH"));
+  if (lp == NULL || lp->tt != MRBC_TT_ARRAY) return;
+  mrbc_value str = mrbc_string_new_cstr((mrbc_vm*)vm, dir);
+  mrbc_array_unshift(lp, &str);
+#endif
+}
+
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+
+#if defined(_WIN32) || defined(_WIN64)
+#define LOAD_PATH_SEP ';'
+#else
+#define LOAD_PATH_SEP ':'
+#endif
+
+/* An -I directory as ruby(1) puts it on the load path: one that starts with
+ * "./" as it is, any other made absolute against the current directory (a
+ * leading "~" is HOME), with "." and ".." resolved and repeated slashes
+ * folded, so that a Dir.chdir in the script does not lose it. Answers a
+ * buffer for the caller to free, or NULL to take the directory as it is
+ * (Windows, "~user", no current directory). */
+static char *
+expand_include_dir(void *vm, const char *dir)
+{
+#if defined(_WIN32) || defined(_WIN64)
+  (void)vm; (void)dir;
+  return NULL;
+#else
+  const char *base = NULL;
+  const char *rest = dir;
+  char cwd[PATH_MAX];
+
+  if (dir[0] == '.' && dir[1] == '/') return NULL;
+  if (dir[0] == '~') {
+    if (dir[1] != '\0' && dir[1] != '/') return NULL;
+    base = getenv("HOME");
+    if (base == NULL || base[0] != '/') return NULL;
+    rest = dir + 1;
+  }
+  else if (dir[0] != '/') {
+    if (getcwd(cwd, sizeof(cwd)) == NULL) return NULL;
+    base = cwd;
+  }
+
+  size_t base_len = base ? strlen(base) : 0;
+  size_t rest_len = strlen(rest);
+  char *joined = (char*)picorb_alloc(vm, base_len + rest_len + 2);
+  if (base) memcpy(joined, base, base_len);
+  joined[base_len] = '/';
+  memcpy(joined + base_len + 1, rest, rest_len + 1);
+
+  /* Resolve in place: out never passes in. */
+  char *out = joined;
+  const char *in = joined;
+  while (*in) {
+    while (*in == '/') in++;
+    const char *seg = in;
+    while (*in && *in != '/') in++;
+    size_t seg_len = (size_t)(in - seg);
+    if (seg_len == 0 || (seg_len == 1 && seg[0] == '.')) continue;
+    if (seg_len == 2 && seg[0] == '.' && seg[1] == '.') {
+      while (joined < out && out[-1] != '/') out--;
+      if (joined < out) out--;
+      continue;
+    }
+    *out++ = '/';
+    memmove(out, seg, seg_len);
+    out += seg_len;
+  }
+  if (out == joined) *out++ = '/';
+  *out = '\0';
+  return joined;
+#endif
+}
+
+/* Put each directory of a LOAD_PATH_SEP-separated list at the front of
+ * $LOAD_PATH, from the last one, so that the list keeps its order; empty
+ * entries are skipped, as ruby(1) skips them. */
+static void
+load_path_unshift_list(void *vm, const char *list, int expand)
+{
+  size_t len = strlen(list);
+  char *buf = (char*)picorb_alloc(vm, len + 1);
+  memcpy(buf, list, len + 1);
+  char *end = buf + len;
+  while (buf < end) {
+    char *start = end;
+    while (buf < start && start[-1] != LOAD_PATH_SEP) start--;
+    *end = '\0';
+    if (*start) {
+      char *expanded = expand ? expand_include_dir(vm, start) : NULL;
+      load_path_unshift(vm, expanded ? expanded : start);
+      if (expanded) picorb_free(vm, expanded);
+    }
+    end = buf < start ? start - 1 : buf;
+  }
+  picorb_free(vm, buf);
+}
+
+/* As ruby(1) has it: -I directories come first, expanded, then RUBYLIB's as
+ * they are written, then what the build put there. */
+static void
+load_path_setup(void *vm, struct _args *args)
+{
+  const char *rubylib = getenv("RUBYLIB");
+  if (rubylib && *rubylib) load_path_unshift_list(vm, rubylib, 0);
+  for (int i = args->incc - 1; 0 <= i; i--) {
+    load_path_unshift_list(vm, args->incv[i], 1);
+  }
+}
+
 static int
 parse_args(void *vm, int argc, char **argv, struct _args *args)
 {
@@ -285,6 +461,21 @@ parse_args(void *vm, int argc, char **argv, struct _args *args)
     else if (strcmp(opt, "h") == 0) {
       usage(opts->program);
       exit(EXIT_SUCCESS);
+    }
+    else if (strcmp(opt, "I") == 0) {
+      if ((item = options_arg(opts))) {
+        if (args->incc == 0) {
+          args->incv = (char**)picorb_alloc(vm, sizeof(char*));
+        }
+        else {
+          args->incv = (char**)picorb_realloc(vm, args->incv, sizeof(char*) * (args->incc + 1));
+        }
+        args->incv[args->incc++] = dup_arg_item(vm, item);
+      }
+      else {
+        fprintf(stderr, "%s: No directory specified for -I\n", opts->program);
+        return EXIT_FAILURE;
+      }
     }
     else if (strcmp(opt, "r") == 0) {
       if ((item = options_arg(opts))) {
@@ -349,21 +540,26 @@ parse_args(void *vm, int argc, char **argv, struct _args *args)
 static void
 cleanup(mrb_state *vm, struct _args *args)
 {
-#if defined(PICORB_VM_MRUBY)
-  // TODO: fix segv
-//  mrb_close(vm);
-#elif defined(PICORB_VM_MRUBYC)
-  (void)vm;
-#endif
   if (!args->fname)
     picorb_free(vm, args->cmdline);
   picorb_free(vm, args->argv);
+  if (args->incc) {
+    while (args->incc--) {
+      picorb_free(vm, args->incv[args->incc]);
+    }
+    picorb_free(vm, args->incv);
+  }
   if (args->libc) {
     while (args->libc--) {
       picorb_free(vm, args->libv[args->libc]);
     }
     picorb_free(vm, args->libv);
   }
+#if defined(PICORB_VM_MRUBY)
+  mrb_close(vm);
+#elif defined(PICORB_VM_MRUBYC)
+  (void)vm;
+#endif
 }
 
 static void
@@ -392,6 +588,20 @@ picorb_print_diagnostics(mrc_ccontext *cc, const char *cmdline, picorb_bool verb
 }
 
 #if defined(PICORB_VM_MRUBY)
+/* The program has ended raising `vm->exc`: report it unless it is a
+   SystemExit, and answer the exit status. `vm->exc` is left set, so that
+   the Kernel#at_exit blocks, which run as the state is closed, see it as
+   `$!`. */
+static int
+program_end(mrb_state *vm)
+{
+  if (MRB_EXC_EXIT_P(vm->exc)) {
+    return MRB_EXC_EXIT_STATUS(vm, vm->exc);
+  }
+  picorb_print_error(vm);
+  return EXIT_FAILURE;
+}
+
 static int /* macro needs `mrb` */
 mrb_lib_run(mrc_ccontext *cc, mrc_irep *irep)
 {
@@ -409,7 +619,12 @@ mrb_lib_run(mrc_ccontext *cc, mrc_irep *irep)
   }
   mrb_value v = mrb_top_run(mrb, proc, mrb_top_self(mrb), 1);
   if (mrb->exc) {
-    MRB_EXC_CHECK_EXIT(mrb, mrb->exc);
+    if (MRB_EXC_EXIT_P(mrb->exc)) {
+      /* closing the state runs the at_exit blocks */
+      int status = MRB_EXC_EXIT_STATUS(mrb, mrb->exc);
+      mrb_close(mrb);
+      exit(status);
+    }
     if (!mrb_undef_p(v)) {
       picorb_print_error(mrb);
     }
@@ -436,8 +651,116 @@ mrbc_lib_run(mrbc_vm *vm, uint8_t *vm_code)
   }
   mrbc_vm_begin(vm);
   mrbc_vm_run(vm);
-  mrbc_vm_end(vm);
-  return EXIT_SUCCESS;
+  int status = mrbc_israised(vm) ? EXIT_FAILURE : EXIT_SUCCESS;
+  mrbc_vm_end(vm);   /* prints the exception, if any */
+  return status;
+}
+#endif
+
+/* Whether path names a regular file: -r loads such a path as it is */
+static picorb_bool
+regular_file_p(const char *path)
+{
+  struct stat st;
+  return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+/* `require "name"` as source, the name escaped for a double-quoted
+ * literal; the caller frees it */
+static char *
+require_source(void *vm, const char *name)
+{
+  static const char head[] = "require \"";
+  size_t len = strlen(name);
+  char *src = (char*)picorb_alloc(vm, sizeof(head) + len * 2 + 2);
+  char *q = src;
+  memcpy(q, head, sizeof(head) - 1);
+  q += sizeof(head) - 1;
+  for (size_t i = 0; i < len; i++) {
+    char c = name[i];
+    if (c == '"' || c == '\\' || c == '#') *q++ = '\\';
+    *q++ = c;
+  }
+  *q++ = '"';
+  *q = '\0';
+  return src;
+}
+
+#if defined(PICORB_VM_MRUBYC)
+/* The file require would load for name, searched as picoruby-require's
+ * require searches: name itself when absolute, the working directory for
+ * ./ and ../, else each $LOAD_PATH directory, with .mrb then .rb unless
+ * name has one. A buffer for the caller to free, or NULL. On mruby/c a
+ * file run before the scheduler starts cannot require from the load path
+ * itself, so -r finds the file here and loads it as a file. */
+static char *
+load_path_find(mrbc_vm *vm, const char *name)
+{
+  static const char *const both[] = { ".mrb", ".rb", NULL };
+  static const char *const none[] = { "", NULL };
+  size_t len = strlen(name);
+  const char *const *exts = both;
+  if ((4 <= len && strcmp(name + len - 3, ".rb") == 0) ||
+      (5 <= len && strcmp(name + len - 4, ".mrb") == 0)) {
+    exts = none;
+  }
+  mrbc_value *lp = NULL;
+  int dirc = 1;
+  if (name[0] != '/' && strncmp(name, "./", 2) != 0 && strncmp(name, "../", 3) != 0) {
+    lp = mrbc_get_global(mrbc_str_to_symid("$LOAD_PATH"));
+    if (lp == NULL || lp->tt != MRBC_TT_ARRAY) return NULL;
+    dirc = (int)mrbc_array_size(lp);
+  }
+  for (int d = 0; d < dirc; d++) {
+    const char *dir = "";
+    if (lp) {
+      mrbc_value *v = &lp->array->data[d];
+      if (v->tt != MRBC_TT_STRING) continue;
+      dir = (const char *)v->string->data;
+    }
+    for (int e = 0; exts[e]; e++) {
+      size_t size = strlen(dir) + 1 + len + strlen(exts[e]) + 1;
+      char *path = (char *)picorb_alloc(vm, size);
+      if (dir[0]) {
+        snprintf(path, size, "%s/%s%s", dir, name, exts[e]);
+      }
+      else {
+        snprintf(path, size, "%s%s", name, exts[e]);
+      }
+      if (regular_file_p(path)) return path;
+      picorb_free(vm, path);
+    }
+  }
+  return NULL;
+}
+
+/* Record a file -r loaded in $LOADED_FEATURES under the absolute path
+ * require on mruby/c records (File.expand_path's: links kept), so that a
+ * later require of it does not load it again */
+static void
+loaded_features_push(mrbc_vm *vm, const char *path)
+{
+  mrbc_value *lf = mrbc_get_global(mrbc_str_to_symid("$LOADED_FEATURES"));
+  if (lf == NULL || lf->tt != MRBC_TT_ARRAY) return;
+  char *expanded = NULL;
+#if !defined(_WIN32) && !defined(_WIN64)
+  if (path[0] == '/') {
+    expanded = expand_include_dir(vm, path);
+  }
+  else {
+    char cwd[PATH_MAX];
+    if (getcwd(cwd, sizeof(cwd))) {
+      size_t size = strlen(cwd) + 1 + strlen(path) + 1;
+      char *joined = (char *)picorb_alloc(vm, size);
+      snprintf(joined, size, "%s/%s", cwd, path);
+      expanded = expand_include_dir(vm, joined);
+      picorb_free(vm, joined);
+    }
+  }
+#endif
+  mrbc_value str = mrbc_string_new_cstr(vm, expanded ? expanded : path);
+  mrbc_array_push(lf, &str);
+  if (expanded) picorb_free(vm, expanded);
 }
 #endif
 
@@ -470,7 +793,9 @@ main(int argc, char **argv)
     atexit(restore_termios);
   }
 #endif
-  picorb_vm_init();
+  size_t vm_heap_size;
+  uint8_t *vm_heap = vm_heap_alloc(&vm_heap_size);
+  picorb_vm_init(vm_heap, vm_heap_size);
 
   int n = -1;
   struct _args args;
@@ -497,6 +822,8 @@ main(int argc, char **argv)
   picorb_define_const(vm, "ARGV", ARGV);
   picorb_value debug = picorb_bool_value(args.debug);
   picorb_define_global_const(vm, "$DEBUG", debug);
+
+  load_path_setup(vm, &args);
 
   /* Set $0 */
   const char *cmdline;
@@ -525,32 +852,78 @@ main(int argc, char **argv)
     cc->no_exec = TRUE;
 
 #if defined(PICORB_VM_MRUBYC)
-  picoruby_load_model_by_name("machine"); // Includes Kernel.puts etc. for PicoRuby
+  /* Kernel#puts, #gets etc. for PicoRuby. Required, not only loaded: the C
+   * methods that #gets calls come with it, and `require "machine"` in a
+   * script does not load the Ruby part again. */
+  picoruby_require(vm, "machine");
 #endif
 
   for (int i = 0; i < args.libc; i++) {
+    const char *lib = args.libv[i];
+    irep = NULL;
+    uint8_t *vm_code = NULL;
+    /* As ruby(1) has it, -r name is `require "name"`, so that -I, RUBYLIB
+     * and the built-in libraries answer it; an argument that names a file
+     * here is loaded from that file, as before */
 #if defined(PICORB_VM_MRUBY)
+    picorb_bool by_require = !regular_file_p(lib);
+    /* Whether lib came by require's search: an error in it stops the
+     * program. On mruby/c, a file found on $LOAD_PATH is loaded as a file
+     * (by_require is FALSE there), and it counts too. */
+    picorb_bool required = by_require;
 #elif defined(PICORB_VM_MRUBYC)
-    if (picoruby_load_model_by_name(args.libv[i])) {
+    if (picoruby_require(vm, lib)) {
       /* built-in library */
       continue;
-    } else
+    }
+    picorb_bool by_require = FALSE;
+    picorb_bool required = FALSE;
+    char *found = NULL;
+    if (!regular_file_p(lib)) {
+      found = load_path_find(vm, lib);
+      if (found == NULL) {
+        fprintf(stderr, "%s: cannot load such file -- %s (LoadError)\n", *argv, lib);
+        mrc_ccontext_free(cc);
+        cleanup(vm, &args);
+        exit(EXIT_FAILURE);
+      }
+      lib = found;
+      required = TRUE;
+    }
 #endif
-    if (access(args.libv[i], R_OK) != 0) {
-      fprintf(stderr, "%s: Cannot open library file: %s\n", *argv, args.libv[i]);
+
+    if (by_require) {
+      char *src = require_source(vm, lib);
+      const uint8_t *p = (const uint8_t *)src;
+      mrc_ccontext_filename(cc, "-r");
+      irep = mrc_load_string_cxt(cc, &p, strlen(src));
+      /* the irep's names point into the source until it has run: freed
+       * with a file's source below */
+      source = (uint8_t *)src;
+      if (irep == NULL) {
+        picorb_print_diagnostics(cc, "-r", args.verbose);
+        mrc_ccontext_free(cc);
+        cleanup(vm, &args);
+        exit(EXIT_FAILURE);
+      }
+    }
+    else if (access(lib, R_OK) != 0) {
+      fprintf(stderr, "%s: Cannot open library file: %s\n", *argv, lib);
       mrc_ccontext_free(cc);
       cleanup(vm, &args);
       exit(EXIT_FAILURE);
     }
+    else {
+      mrc_ccontext_filename(cc, lib);
+    }
 
-    mrc_ccontext_filename(cc, args.libv[i]);
-    irep = NULL;
-    uint8_t *vm_code = NULL;
-
-    if (picorb_mrb_p(args.libv[i])) {
-      FILE *fp = fopen(args.libv[i], "rb");
+    if (by_require) {
+      /* compiled above */
+    }
+    else if (picorb_mrb_p(lib)) {
+      FILE *fp = fopen(lib, "rb");
       if (fp == NULL) {
-        fprintf(stderr, "%s: Cannot open file: %s\n", *argv, args.libv[i]);
+        fprintf(stderr, "%s: Cannot open file: %s\n", *argv, lib);
         mrc_ccontext_free(cc);
         cleanup(vm, &args);
         exit(EXIT_FAILURE);
@@ -560,13 +933,13 @@ main(int argc, char **argv)
       fseek(fp, 0, SEEK_SET);
       vm_code = (uint8_t *)picorb_alloc(vm, size);
       if (fread(vm_code, 1, size, fp) != size) {
-        fprintf(stderr, "cannot read file: %s\n", args.libv[i]);
+        fprintf(stderr, "cannot read file: %s\n", lib);
         exit(EXIT_FAILURE);
       }
       fclose(fp);
     }
     else {
-      irep = picorb_load_rb_file_cxt(cc, args.libv[i], &source, args.verbose);
+      irep = picorb_load_rb_file_cxt(cc, lib, &source, args.verbose);
     }
 
     if (irep) {
@@ -590,7 +963,20 @@ main(int argc, char **argv)
       if (irep) mrc_irep_free(cc, irep);
 #endif
       mrc_ccontext_cleanup_local_variables(cc);
+      /* a library that cannot be required stops the program, as in ruby(1);
+       * the error is printed already */
+      if (required && n != EXIT_SUCCESS) {
+        mrc_ccontext_free(cc);
+        cleanup(vm, &args);
+        exit(EXIT_FAILURE);
+      }
     }
+#if defined(PICORB_VM_MRUBYC)
+    if (found) {
+      loaded_features_push(vm, found);
+      picorb_free(vm, found);
+    }
+#endif
     if (source) {
       // TODO refactor
       picorb_free(vm, source);
@@ -722,6 +1108,9 @@ main(int argc, char **argv)
       exit(EXIT_FAILURE);
     }
     tcb_list[tcb_list_size++] = task;
+    /* The task's proc holds the irep now; mrc_irep_free() would free it
+       while procs made from it still run, as at_exit blocks do. */
+    mrb_irep_decref(vm, (mrb_irep *)irep);
 #elif defined(PICORB_VM_MRUBYC)
     if (!vm_code) {
       int result;
@@ -759,20 +1148,15 @@ main(int argc, char **argv)
     mrb_vm_ci_env_clear(vm, vm->c->cibase);
     n = EXIT_SUCCESS;
     if (vm->exc) {
-      MRB_EXC_CHECK_EXIT(vm, vm->exc);
-      picorb_print_error(vm);
-      n = EXIT_FAILURE;
+      n = program_end(vm);
     }
-    for (int i = 0; i < tcb_list_size; i++) {
+    for (int i = 0; i < tcb_list_size && !(vm->exc && MRB_EXC_EXIT_P(vm->exc)); i++) {
       mrb_value result = mrb_task_value(vm, tcb_list[i]);
       if (mrb_exception_p(result)) {
         vm->exc = mrb_obj_ptr(result);
-        MRB_EXC_CHECK_EXIT(vm, vm->exc);
-        picorb_print_error(vm);
-        n = EXIT_FAILURE;
+        n = program_end(vm);
       }
     }
-    mrc_irep_free(cc, irep);
     if (source) mrc_free(cc, source);
 #elif defined(PICORB_VM_MRUBYC)
     if (mrbc_run() != 0) {

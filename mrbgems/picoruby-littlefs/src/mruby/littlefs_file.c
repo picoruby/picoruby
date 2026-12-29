@@ -3,6 +3,7 @@
 #include "mruby/string.h"
 #include "mruby/class.h"
 #include "mruby/data.h"
+#include "picoruby/nocopy.h"
 
 static void
 mrb_lfs_file_free(mrb_state *mrb, void *ptr)
@@ -76,7 +77,7 @@ mrb_s_new(mrb_state *mrb, mrb_value klass)
 static mrb_value
 mrb_sector_size(mrb_state *mrb, mrb_value self)
 {
-  return mrb_fixnum_value(littlefs_get_config()->block_size);
+  return mrb_int_value(mrb, littlefs_get_config()->block_size);
 }
 
 static mrb_value
@@ -87,7 +88,7 @@ mrb_tell(mrb_state *mrb, mrb_value self)
   if (pos < 0) {
     mrb_raise_iff_lfs_error(mrb, (int)pos, "lfs_file_tell");
   }
-  return mrb_fixnum_value(pos);
+  return mrb_int_value(mrb, pos);
 }
 
 static mrb_value
@@ -114,7 +115,7 @@ mrb_seek(mrb_state *mrb, mrb_value self)
   if (new_pos < 0) {
     mrb_raise_iff_lfs_error(mrb, (int)new_pos, "lfs_file_seek");
   }
-  return mrb_fixnum_value(0);
+  return mrb_int_value(mrb, 0);
 }
 
 static mrb_value
@@ -165,7 +166,7 @@ mrb_getbyte(mrb_state *mrb, mrb_value self)
   char buff[1];
   lfs_ssize_t br = lfs_file_read(littlefs_get_lfs(), &fd->file, buff, 1);
   if (br == 1) {
-    return mrb_fixnum_value((unsigned char)buff[0]);
+    return mrb_int_value(mrb, (unsigned char)buff[0]);
   }
   return mrb_nil_value();
 }
@@ -183,7 +184,7 @@ mrb_write(mrb_state *mrb, mrb_value self)
   }
   int err = lfs_file_sync(littlefs_get_lfs(), &fd->file);
   mrb_raise_iff_lfs_error(mrb, err, "lfs_file_sync");
-  return mrb_fixnum_value(bw);
+  return mrb_int_value(mrb, bw);
 }
 
 static mrb_value
@@ -212,7 +213,7 @@ mrb_expand(mrb_state *mrb, mrb_value self)
   /* no-op: littlefs does not support pre-allocation */
   mrb_int size;
   mrb_get_args(mrb, "i", &size);
-  return mrb_fixnum_value(size);
+  return mrb_int_value(mrb, size);
 }
 
 static mrb_value
@@ -221,12 +222,13 @@ mrb_fsync(mrb_state *mrb, mrb_value self)
   lfs_file_data_t *fd = (lfs_file_data_t *)mrb_data_get_ptr(mrb, self, &mrb_lfs_file_type);
   int err = lfs_file_sync(littlefs_get_lfs(), &fd->file);
   mrb_raise_iff_lfs_error(mrb, err, "lfs_file_sync");
-  return mrb_fixnum_value(0);
+  return mrb_int_value(mrb, 0);
 }
 
 static void
 mrb_vfs_methods_free(mrb_state *mrb, void *ptr)
 {
+  mrb_free(mrb, ptr);
 }
 
 struct mrb_data_type mrb_vfs_methods_type = {
@@ -251,8 +253,10 @@ mrb_s_vfs_methods(mrb_state *mrb, mrb_value klass)
   };
   prb_vfs_methods *mm = (prb_vfs_methods *)mrb_malloc(mrb, sizeof(prb_vfs_methods));
   memcpy(mm, &m, sizeof(prb_vfs_methods));
+  struct RClass *class_LFS_VFSMethods = mrb_class_get_under_id(
+    mrb, mrb_class_ptr(klass), MRB_SYM(VFSMethods));
   mrb_value methods = mrb_obj_value(
-    Data_Wrap_Struct(mrb, mrb_class(mrb, klass), &mrb_vfs_methods_type, mm));
+    Data_Wrap_Struct(mrb, class_LFS_VFSMethods, &mrb_vfs_methods_type, mm));
   return methods;
 }
 
@@ -262,10 +266,14 @@ mrb_init_class_Littlefs_File(mrb_state *mrb, struct RClass *class_LFS)
   struct RClass *class_LFS_File = mrb_define_class_under_id(
     mrb, class_LFS, MRB_SYM(File), mrb->object_class);
   MRB_SET_INSTANCE_TT(class_LFS_File, MRB_TT_CDATA);
+  /* littlefs cannot copy an open file */
+  picorb_define_nocopy(mrb, class_LFS_File);
 
   struct RClass *class_LFS_VFSMethods = mrb_define_class_under_id(
     mrb, class_LFS, MRB_SYM(VFSMethods), mrb->object_class);
   MRB_SET_INSTANCE_TT(class_LFS_VFSMethods, MRB_TT_CDATA);
+  /* an internal table of C functions */
+  picorb_define_nocopy(mrb, class_LFS_VFSMethods);
 
   mrb_define_class_method_id(mrb, class_LFS_File, MRB_SYM(new), mrb_s_new, MRB_ARGS_REQ(2));
   mrb_define_class_method_id(mrb, class_LFS_File, MRB_SYM(open), mrb_s_new, MRB_ARGS_REQ(2));

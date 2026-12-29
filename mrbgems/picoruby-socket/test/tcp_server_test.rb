@@ -56,6 +56,54 @@ class TCPServerTest < Picotest::Test
     server.close
   end
 
+  # A server that is an IO dups its descriptor, as in CRuby. A server
+  # that keeps its socket in C cannot be copied (issue #614).
+  def test_tcp_server_dup
+    server = TCPServer.new("127.0.0.1", 18137)
+    if Object.const_defined?(:IO) && server.is_a?(IO)
+      copy = server.dup
+      assert_true(copy.fileno != server.fileno)
+      copy.close
+      assert_false(server.closed?)
+    else
+      assert_raise(TypeError) { server.dup }
+      assert_raise(TypeError) { server.clone } if server.respond_to?(:clone)
+    end
+    server.close
+  end
+
+  # A port another server listens on cannot be taken, as in CRuby
+  def test_tcp_server_on_a_port_in_use_raises
+    server = TCPServer.new(nil, 18094)
+    begin
+      assert_raise(RuntimeError) { TCPServer.new(nil, 18094) }
+    ensure
+      server.close
+    end
+  end
+
+  # The host given is where the server listens: a loopback server takes a
+  # loopback client, and a host that does not resolve is refused
+  def test_tcp_server_listens_on_the_host_given
+    server = TCPServer.new("127.0.0.1", 18095)
+    begin
+      client = TCPSocket.new("127.0.0.1", 18095)
+      accepted = nil
+      i = 0
+      while accepted.nil? && i < 100
+        accepted = server.accept_nonblock
+        i += 1
+      end
+      assert_false accepted.nil?
+      accepted&.close
+      client.close
+    ensure
+      server.close
+    end
+    TCPServer.new("localhost", 18096).close
+    assert_raise(RuntimeError) { TCPServer.new("no-such-host.invalid", 18097) }
+  end
+
   # Test 5: TCPServer.close works
   def test_tcp_server_close
     server = TCPServer.new(nil, 18084)

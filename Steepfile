@@ -9,7 +9,10 @@ target :mrbgems do
   Dir.glob("**/sig/").each do |dir|
     # Exclude vendor/ because gems installed there (e.g. on GHA) have sig/ dirs
     # that cause duplicate RBS declaration errors.
-    unless dir.include?("lib/prism") || dir.include?("build/repos") || dir.include?(MRUBYC_SIG) || dir.include?("task-ext") || dir.include?("vendor/")
+    # build/ holds the RBS the picoruby-aot generator gathers per gem
+    # (build/aot-analyze/sig, build/<target>/aot-workspace/sig): copies of
+    # these same files. The Spinel submodule carries RBS of its own.
+    unless dir.include?("lib/prism") || dir.start_with?("build/") || dir.include?(MRUBYC_SIG) || dir.include?("task-ext") || dir.include?("vendor/") || dir.include?("picoruby-aot/lib/spinel/")
       signature dir
     end
   end
@@ -17,6 +20,7 @@ target :mrbgems do
   check "mrblib"
   Dir.glob([
     "**/mrblib/",
+    "mrbgems/picoruby-socket/mrblib_io/",
     "mrbgems/picoruby-shell/shell_executables/",
     "**/task/"
   ]).each { |dir| check dir }
@@ -37,6 +41,10 @@ target :mrbgems do
   ignore "mrbgems/picoruby-shell/shell_executables/sl.rb"
   # R2P2 uses IO.new without arguments (embedded environment)
   ignore "mrbgems/picoruby-r2p2/mrblib/main_task.rb"
+
+  # CRuby's time.rb (time gem 0.5.0) copied as it is; its RBS is in
+  # mrbgems/picoruby-date/sig/time.rbs
+  ignore "mrbgems/picoruby-date/mrblib/time.rb"
 
   # mrubyc submodule files that cannot be modified
   ignore "mrbgems/picoruby-mrubyc/lib/mrubyc/mrblib/object.rb"

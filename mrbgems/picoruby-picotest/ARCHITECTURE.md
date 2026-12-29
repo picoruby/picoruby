@@ -34,6 +34,11 @@ CRuby (Rake)                          Target VM (FemtoRuby / PicoRuby)
 5. Runner parses stdout    <--------  (stdout with JSON after separator)
    - Collects results
    - Summarizes pass/fail
+   |
+   v
+6. print_failed_gems()
+   - Repeats the failures of
+     all gems at the bottom
 ```
 
 ## File Roles
@@ -59,6 +64,7 @@ Conditionally requires files based on `RUBY_ENGINE`:
 - Generates a temporary Ruby script for the target VM
 - Spawns the target VM as a subprocess (`IO.popen`)
 - Parses JSON output and prints summary
+- Prints only the failures again on request (`print_errors`)
 
 ### `double.rb` — Stub/mock support (target VM only)
 
@@ -86,7 +92,7 @@ skip "WASM only" unless wasm?
 | Variable | Description |
 |---|---|
 | `RUBY` | Path to target VM binary |
-| `PICORB_TEST_TARGET_VM` | Set by test.rake to `./build/host/bin/{vm_type}` |
+| `PICORB_TEST_TARGET_VM` | Set by test.rake to `./build/{vm_type}-test/bin/{vm_type}` (`./build/picoruby32-test/bin/picoruby` for the 32-bit build) |
 | `SKIP_BUILD` | Skip building the target binary |
 | `PICORB_DEBUG` | Enable debug build |
 | `MRUBY_CONFIG` | Build config path |

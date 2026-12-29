@@ -2,7 +2,7 @@ MRuby::Gem::Specification.new('picoruby-socket') do |spec|
   spec.license = 'MIT'
   spec.author  = 'HASUMI Hitoshi'
   spec.summary = 'CRuby-compatible Socket implementation for PicoRuby'
-  spec.description = 'Provides TCPSocket, UDPSocket, and TCPServer classes compatible with CRuby'
+  spec.description = 'Provides TCPSocket, UDPSocket, TCPServer and, on POSIX, UNIXSocket and UNIXServer, compatible with CRuby'
 
   spec.require_name = 'socket'
 
@@ -14,6 +14,22 @@ MRuby::Gem::Specification.new('picoruby-socket') do |spec|
   spec.add_dependency 'picoruby-metaprog' if build.femtoruby?
   if build.picoruby? && !build.posix? && !build.platform?(:esp32)
     spec.add_dependency 'mruby-task'
+  end
+  # With mruby-io in the build the sockets are IO objects: BasicSocket sits
+  # under IO and a socket is a stream made from its descriptor (src/mruby/
+  # socket_io.c). mruby-errno gives shutdown and the non-blocking reads
+  # their Errno classes.
+  if build.posix? && build.picoruby?
+    spec.cc.defines << "PICORB_SOCKET_IO"
+    mruby_gems = "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems"
+    spec.add_dependency 'mruby-io', gemdir: "#{mruby_gems}/mruby-io"
+    spec.add_dependency 'mruby-errno', gemdir: "#{mruby_gems}/mruby-errno"
+    # The Ruby side of the IO build. It is kept out of mrblib/ so that the
+    # other builds leave it out: the device builds would carry it in flash,
+    # and mruby/c would allocate its ireps in RAM at require.
+    spec.rbfiles += Dir.glob("#{dir}/mrblib_io/*.rb").sort
+    # mrblib_io gives what CRuby's io/wait and io/nonblock add to IO
+    spec.require_features = ["io/wait", "io/nonblock"]
   end
 
   # Add include directory

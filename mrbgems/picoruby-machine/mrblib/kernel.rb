@@ -57,6 +57,10 @@ end
 STDIN  = IO.open(0, "r")
 STDOUT = IO.open(1, "w")
 STDERR = IO.open(2, "w")
+# the console's read_nonblock (picoruby-io-console) is STDIN's; a stream's
+# own stays the stream's (mruby/c has no singleton methods: there the IO
+# class has it)
+STDIN.extend(IO::ConsoleRead) if RUBY_ENGINE == "mruby" && IO.const_defined?(:ConsoleRead)
 
 $stdin = STDIN
 $stdout = STDOUT

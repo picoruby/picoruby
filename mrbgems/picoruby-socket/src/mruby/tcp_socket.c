@@ -5,6 +5,7 @@
 #include "mruby/class.h"
 #include "mruby/data.h"
 #include "mruby/variable.h"
+#include "picoruby/nocopy.h"
 #ifdef PICO_CYW43_ARCH_POLL
 #include "task.h"
 #endif
@@ -63,7 +64,7 @@ mrb_tcp_socket_connection_state(mrb_state *mrb, mrb_value self)
   if (!sock) {
     mrb_raise(mrb, E_RUNTIME_ERROR, "socket is not initialized");
   }
-  return mrb_fixnum_value(TCPSocket_connection_state(mrb, sock));
+  return mrb_int_value(mrb, TCPSocket_connection_state(mrb, sock));
 }
 
 static mrb_value
@@ -99,7 +100,7 @@ mrb_tcp_socket_send(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_RUNTIME_ERROR, "send failed");
   }
 
-  return mrb_fixnum_value(sent);
+  return mrb_int_value(mrb, sent);
 }
 
 /* socket.readpartial(maxlen) */
@@ -272,7 +273,7 @@ mrb_tcp_socket_remote_port(mrb_state *mrb, mrb_value self)
     return mrb_nil_value();
   }
 
-  return mrb_fixnum_value(port);
+  return mrb_int_value(mrb, port);
 }
 
 /* socket.ready? */
@@ -296,6 +297,8 @@ tcp_socket_init(mrb_state *mrb, struct RClass *basic_socket_class)
 
   tcp_socket_class = mrb_define_class_id(mrb, MRB_SYM(TCPSocket), basic_socket_class);
   MRB_SET_INSTANCE_TT(tcp_socket_class, MRB_TT_DATA);
+  /* a copy would share the connection; the IO build dups the descriptor */
+  picorb_define_nocopy(mrb, tcp_socket_class);
 
 #ifdef PICO_CYW43_ARCH_POLL
   mrb_define_private_method_id(mrb, tcp_socket_class, MRB_SYM(__initialize_poll), mrb_tcp_socket_initialize, MRB_ARGS_REQ(2));

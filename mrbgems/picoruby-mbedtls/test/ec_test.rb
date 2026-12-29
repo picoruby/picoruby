@@ -141,4 +141,12 @@ FHDrv+rNF1KkSkk2IFvT9FkiWcFpoefpDbvKf1MF7e+3bFGgFEu0A8E3pg==\n\
 
     assert_equal(true, ec.verify(digest, signature, data))
   end
+
+  # mbedtls has no copy of a pk context: no copy (issue #614)
+  def test_ec_cannot_be_copied
+    ec = MbedTLS::PKey::EC.generate("secp256r1")
+    assert_raise(TypeError) { ec.dup }
+    assert_raise(TypeError) { ec.clone } if ec.respond_to?(:clone)
+    assert_equal(true, ec.private?)
+  end
 end

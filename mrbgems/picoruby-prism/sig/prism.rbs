@@ -1,22 +1,87 @@
-class Prism
+# The Ruby files of the prism gem are not part of this gem. They come from
+# the load path. Only the parts of them that mrblib/prism.rb uses are
+# declared here.
+module Prism
+  VERSION: String
+  RUBY_FILES: Array[String]
+  ERRORS_FORMAT_TYPES: Hash[Symbol, Integer]
+  DUMP_OPTIONS_KEYS: Array[Symbol]
 
-  # @sidebar error
-  class ParseError
-    @message: String
-    @location: Prism::Location
+  self.@ruby_files_required: bool
+
+  class CurrentVersionError < ArgumentError
+    def initialize: (String version) -> void
   end
 
-  class Location
-    def inspect: () -> String
+  # The C part of this gem. Each method takes the packed options of
+  # Prism.dump_options and answers a serialized binary string.
+  module LibRubyParser
+    def self.parse: (String source, String options) -> String
+    def self.lex: (String source, String options) -> String
+    def self.parse_lex: (String source, String options) -> String
+    def self.parse_comments: (String source, String options) -> String
+    def self.parse_success?: (String source, String options) -> bool
+    def self.parse_errors_format: (String source, String options, Integer format_type) -> [Integer, String]
   end
 
-  class ParseResult
-    @errors: [Prism::ParseError]
+  # From prism/parse_result.rb of the prism gem
+  class Scope
+    attr_reader locals: Array[Symbol]
+    attr_reader forwarding: Array[Symbol]
   end
 
-  def parse: (String script) -> String # TODO: Prism::ParseResult
-end
+  # From prism/lex_compat.rb of the prism gem
+  class LexCompat
+    def initialize: (String source, **untyped options) -> void
+    def result: () -> untyped
+  end
 
-class String
-  def prettyprint: () -> nil
+  # From prism/serialize.rb of the prism gem
+  module Serialize
+    def self.load_parse: (String input, String serialized, bool freeze) -> untyped
+    def self.load_lex: (String input, String serialized, bool freeze) -> untyped
+    def self.load_parse_comments: (String input, String serialized, bool freeze) -> untyped
+    def self.load_parse_lex: (String input, String serialized, bool freeze) -> untyped
+  end
+
+  # From prism/node_find.rb of the prism gem
+  module NodeFind
+    def self.find: (untyped callable) -> untyped
+  end
+
+  private def self.require_ruby_files: () -> bool
+  def self.const_missing: (Symbol name) -> untyped
+  def self.lex_compat: (String source, **untyped options) -> untyped
+  def self.load: (String source, String serialized, ?bool freeze) -> untyped
+  def self.find: (untyped callable) -> untyped
+
+  def self.dump: (String source, **untyped options) -> String
+  def self.dump_file: (String filepath, **untyped options) -> String
+  def self.lex: (String code, **untyped options) -> untyped
+  def self.lex_file: (String filepath, **untyped options) -> untyped
+  def self.parse: (String code, **untyped options) -> untyped
+  def self.parse_file: (String filepath, **untyped options) -> untyped
+  def self.parse_comments: (String code, **untyped options) -> untyped
+  def self.parse_file_comments: (String filepath, **untyped options) -> untyped
+  def self.parse_lex: (String code, **untyped options) -> untyped
+  def self.parse_lex_file: (String filepath, **untyped options) -> untyped
+  def self.parse_success?: (String code, **untyped options) -> bool
+  def self.parse_failure?: (String code, **untyped options) -> bool
+  def self.parse_file_success?: (String filepath, **untyped options) -> bool
+  def self.parse_file_failure?: (String filepath, **untyped options) -> bool
+  def self.profile: (String source, **untyped options) -> nil
+  def self.profile_file: (String filepath, **untyped options) -> nil
+
+  private def self.dump_common: (String code, Hash[Symbol, untyped] options) -> String
+  private def self.lex_common: (String code, Hash[Symbol, untyped] options) -> untyped
+  private def self.parse_common: (String code, Hash[Symbol, untyped] options) -> untyped
+  private def self.parse_comments_common: (String code, Hash[Symbol, untyped] options) -> untyped
+  private def self.parse_lex_common: (String code, Hash[Symbol, untyped] options) -> untyped
+  private def self.parse_success_common: (String code, Hash[Symbol, untyped] options) -> bool
+  private def self.raise_error_format_type: (Hash[Symbol, untyped] options) -> Symbol?
+  private def self.raise_error: (String code, Hash[Symbol, untyped] options, Symbol format_type) -> nil
+  private def self.dump_options_command_line: (Hash[Symbol, untyped] options) -> Integer
+  private def self.dump_options_version: (String? version) -> Integer?
+  private def self.version_string_to_number: (String version) -> Integer?
+  private def self.dump_options: (Hash[Symbol, untyped] options) -> String
 end

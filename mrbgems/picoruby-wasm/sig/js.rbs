@@ -40,7 +40,7 @@ module JS
     def confirm: (String message) -> bool
 
     # Event Handling
-    def addEventListener: (String event_type, ?sync: bool, ?capture: bool, ?once: bool, ?passive: bool?) { (JS::Event event) -> void } -> Integer
+    def addEventListener: (String event_type, ?sync: bool, ?capture: bool, ?once: bool, ?passive: bool?, ?stop_propagation: bool) { (JS::Event event) -> void } -> Integer
     def self.removeEventListener: (Integer callback_id) -> bool
     def self._dispatch_sync: (Integer callback_id, JS::Event event, bool once) -> void
     def self.register_callback: (String name) { (*untyped args) -> untyped } -> Integer
@@ -108,7 +108,7 @@ module JS
     def _removeEventListener: (Integer callback_id) -> bool
 
     private def method_missing: (Symbol method_name, *untyped args) -> untyped
-    private def _add_event_listener: (Integer callback_id, String event_type, bool sync, bool capture, bool once, Integer passive) -> nil
+    private def _add_event_listener: (Integer callback_id, String event_type, bool sync, bool capture, bool once, Integer passive, bool stop_propagation) -> nil
     private def self._register_callback: (Integer callback_id, String name) -> nil
     private def _fetch_and_suspend: (String url, Integer callback_id) -> nil
     private def _fetch_with_options_and_suspend: (String url, String options_json, Integer callback_id) -> nil

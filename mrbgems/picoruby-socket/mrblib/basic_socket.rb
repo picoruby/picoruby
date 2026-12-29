@@ -56,8 +56,15 @@ class BasicSocket
       while !closed?
         result = yield
         return result if result
+        # a SIGINT the process caught runs its handler here (ours closes
+        # this socket); see Signal.__dispatch_pending
+        Signal.__dispatch_pending
         if event_queue = @event_queue
           event_queue.pop
+        elsif is_a?(IO)
+          # until readable, but 100 ms at most, so that a caught SIGINT
+          # still gets dispatched above
+          wait_readable(0.1)
         else
           sleep_ms 10
         end
@@ -115,8 +122,13 @@ class BasicSocket
     Signal.trap(:INT, current) unless current.object_id == handler.object_id
   end
 
-  # IO-compatible methods
+end
 
+# The IO-like methods written in Ruby over readpartial and send. BasicSocket
+# takes them where a socket is not an IO object (the lwIP ports, mruby/c);
+# where the sockets are IO (BasicSocket < IO, the POSIX port with mruby-io)
+# IO's own methods do this and only SSLSocket, no IO as in CRuby, takes them.
+module BasicSocket::IOCompat
   def read(maxlen = nil)
     raise TypeError, "no implicit conversion into Integer" unless maxlen.nil? || maxlen.is_a?(Integer)
     if maxlen.nil?
@@ -217,12 +229,15 @@ class BasicSocket
   end
 
   def remote_address
-    # Returns simplified Addrinfo
-    "#{remote_host}:#{remote_port}"
+    Addrinfo.tcp(remote_host, remote_port)
   end
 
+  # The ports here do not tell the local address (addr is a placeholder)
   def local_address
-    # Not implemented yet
     nil
   end
+end
+
+unless Object.const_defined?(:IO) && BasicSocket.ancestors.include?(IO)
+  BasicSocket.include(BasicSocket::IOCompat)
 end

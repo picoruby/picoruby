@@ -1,3 +1,5 @@
+#include "picoruby/nocopy.h"
+
 /* Simple glob pattern match supporting '*' and '?' */
 static int
 simple_match(const char *pat, const char *str)
@@ -124,6 +126,8 @@ mrbc_init_class_Littlefs_Dir(mrbc_vm *vm, mrbc_class *class_LFS)
 {
   mrbc_class *class_LFS_Dir = mrbc_define_class_under(vm, class_LFS, "Dir", mrbc_class_object);
   mrbc_define_destructor(class_LFS_Dir, dir_destructor);
+  /* littlefs cannot copy an open directory */
+  picorb_define_nocopy(vm, class_LFS_Dir);
 
   mrbc_define_method(vm, class_LFS_Dir, "new", c_new);
   mrbc_define_method(vm, class_LFS_Dir, "close", c_close);

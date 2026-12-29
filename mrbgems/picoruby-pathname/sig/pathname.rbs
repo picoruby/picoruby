@@ -1,0 +1,70 @@
+# What core/pathname.rbs of rbs leaves out
+class Pathname
+  VERSION: String
+
+  @path: String
+
+  def initialize: (untyped path) -> void | ...
+
+  def mkpath: (?mode: Integer?) -> self | ...
+
+  def ascend: () -> Enumerator[Pathname, nil] | ...
+
+  def descend: () -> Enumerator[Pathname, nil] | ...
+
+  def each_filename: () -> Enumerator[String, nil] | ...
+
+  def each_entry: () -> Enumerator[Pathname, nil] | ...
+
+  def each_child: (?boolish with_directory) -> Enumerator[Pathname, Array[Pathname]] | ...
+
+  def relative_path_from: (untyped base_directory) -> Pathname | ...
+
+  def join: (*untyped args) -> Pathname | ...
+
+  def sub: (Regexp | string pattern) { (String) -> untyped } -> Pathname | ...
+
+  def each_line: (*untyped, **untyped) ?{ (String) -> untyped } -> untyped | ...
+
+  def read: (*untyped, **untyped) -> String | ...
+
+  def binread: (*untyped) -> String | ...
+
+  def readlines: (*untyped, **untyped) -> Array[String] | ...
+
+  def sysopen: (*untyped) -> Integer | ...
+
+  def write: (*untyped, **untyped) -> Integer | ...
+
+  def binwrite: (*untyped, **untyped) -> Integer | ...
+
+  def open: (*untyped, **untyped) ?{ (File) -> untyped } -> untyped | ...
+
+  def opendir: () ?{ (Dir) -> untyped } -> untyped | ...
+
+  def glob: (*untyped, **untyped) { (Pathname) -> void } -> nil | ...
+
+  def self.glob: (*untyped, **untyped) { (Pathname) -> void } -> nil | ...
+
+  # protected, which RBS cannot say
+  def path: () -> String
+
+  private
+
+  def same_paths?: (String a, String b) -> bool
+
+  def has_separator?: (String path) -> bool
+
+  def ascend_list: () -> Array[Pathname]
+end
+
+# What pathname.rb of CRuby's standard library adds
+class Pathname
+  def find: (?ignore_error: boolish) { (Pathname) -> untyped } -> nil
+          | (?ignore_error: boolish) -> Enumerator[Pathname, nil]
+
+  def rmtree: (?noop: boolish, ?verbose: boolish, ?secure: boolish) -> self
+
+  def self.mktmpdir: [T] () { (Pathname) -> T } -> T
+                   | () -> Pathname
+end

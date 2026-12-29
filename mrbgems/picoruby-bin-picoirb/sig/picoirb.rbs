@@ -1,0 +1,11 @@
+module PicoIRB
+  # the Gemfile.lock of this gem, from a file that mrbgem.rake writes
+  LOCKFILE: String
+
+  def self.gem_path: () -> Array[String]
+  def self.setup: () -> void
+end
+
+class Binding
+  def irb: (?show_code: bool) -> untyped
+end

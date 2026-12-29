@@ -29,6 +29,9 @@ module Machine
   def self.reboot: (?Integer wait_ms) -> nil
   def self.check_signal: () -> void
   def self.poll_signal: () -> Symbol?
+  def self.__trap_sigint: (bool | Symbol mode, ?Proc? runner) -> bool
+  def self.__sigint_pending?: () -> bool
+  def self.__host_terminal: (bool to_host) -> nil
   def self.signal_self_manage: () -> void
   def self.pop_signal_self_manage: () -> bool
   def self.wifi_available?: () -> bool

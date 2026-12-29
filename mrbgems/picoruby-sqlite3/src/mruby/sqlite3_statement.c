@@ -1,9 +1,11 @@
 #include <mruby/array.h>
 #include <mruby/class.h>
 #include <mruby/data.h>
+#include <mruby/numeric.h>
 #include <mruby/presym.h>
 #include <mruby/string.h>
 #include <mruby/variable.h>
+#include "picoruby/nocopy.h"
 
 static void
 mrb_sqlite3_statement_free(mrb_state *mrb, void *ptr)
@@ -131,7 +133,7 @@ mrb_step(mrb_state *mrb, mrb_value self)
     mrb_value value;
     switch (sqlite3_column_type(cxt->st, i)) {
       case SQLITE_INTEGER:
-        value = mrb_int_value(mrb, (mrb_int)sqlite3_column_int64(cxt->st, i));
+        value = mrb_int64_value(mrb, sqlite3_column_int64(cxt->st, i));
         break;
       case SQLITE_FLOAT:
         value = mrb_float_value(mrb, sqlite3_column_double(cxt->st, i));
@@ -194,7 +196,7 @@ mrb_Statement_readonly_p(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_column_count(mrb_state *mrb, mrb_value self)
 {
-  return mrb_fixnum_value(sqlite3_column_count(open_statement(mrb, self)->st));
+  return mrb_int_value(mrb, sqlite3_column_count(open_statement(mrb, self)->st));
 }
 
 /*
@@ -288,6 +290,8 @@ mrb_init_class_SQLite3_Statement(mrb_state *mrb, struct RClass *class_SQLite3)
   struct RClass *class_SQLite3_Statement = mrb_define_class_under_id(
     mrb, class_SQLite3, MRB_SYM(Statement), mrb->object_class);
   MRB_SET_INSTANCE_TT(class_SQLite3_Statement, MRB_TT_CDATA);
+  /* a copy would share the prepared statement */
+  picorb_define_nocopy(mrb, class_SQLite3_Statement);
 
   mrb_define_class_method_id(mrb, class_SQLite3_Statement, MRB_SYM(new), mrb_s_new, MRB_ARGS_REQ(2));
   mrb_define_method_id(mrb, class_SQLite3_Statement, MRB_SYM(close), mrb_Statement_close, MRB_ARGS_NONE());

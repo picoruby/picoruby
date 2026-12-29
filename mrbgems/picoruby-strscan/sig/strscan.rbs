@@ -1,0 +1,74 @@
+class StringScanner
+  class Error < StandardError
+  end
+
+  Version: String
+  Id: String
+
+  type pattern = Regexp | String
+
+  @string: String
+  @pos: Integer
+  @fixed_anchor: bool
+  @prev_pos: Integer
+  @md: MatchData?
+  @mbeg: Integer?
+  @mend: Integer?
+  @failed_re: Regexp?
+
+  def self.__bindex: (String str, String pattern, Integer byte_pos) -> Integer?
+
+  def initialize: (String string, ?bool dup, ?fixed_anchor: bool) -> void
+  attr_reader string: String
+  def string=: (String string) -> String
+  def concat: (String str) -> self
+  def <<: (String str) -> self
+  def pos: () -> Integer
+  def pointer: () -> Integer
+  def pos=: (Integer n) -> Integer
+  def pointer=: (Integer n) -> Integer
+  def charpos: () -> Integer
+  def fixed_anchor?: () -> bool
+  def reset: () -> self
+  def terminate: () -> self
+  def eos?: () -> bool
+  def rest?: () -> bool
+  def rest: () -> String
+  def rest_size: () -> Integer
+  def beginning_of_line?: () -> bool
+  def bol?: () -> bool
+  def scan: (pattern pattern) -> String?
+  def skip: (pattern pattern) -> Integer?
+  def match?: (pattern pattern) -> Integer?
+  def check: (pattern pattern) -> String?
+  def scan_full: (pattern pattern, bool advance, bool return_string) -> (String | Integer | nil)
+  def scan_until: (pattern pattern) -> String?
+  def skip_until: (pattern pattern) -> Integer?
+  def exist?: (pattern pattern) -> Integer?
+  def check_until: (pattern pattern) -> String?
+  def search_full: (pattern pattern, bool advance, bool return_string) -> (String | Integer | nil)
+  def getch: () -> String?
+  def get_byte: () -> String?
+  def scan_byte: () -> Integer?
+  def peek: (Integer len) -> String
+  def peek_byte: () -> Integer?
+  def unscan: () -> self
+  def scan_integer: (?base: Integer) -> Integer?
+  def matched?: () -> bool
+  def matched: () -> String?
+  def matched_size: () -> Integer?
+  def pre_match: () -> String?
+  def post_match: () -> String?
+  def []: (Integer | String | Symbol i) -> String?
+  def size: () -> Integer?
+  def captures: () -> Array[String?]?
+  def values_at: (*Integer | String | Symbol indexes) -> Array[String?]?
+  def named_captures: () -> Hash[String, String?]
+  def inspect: () -> String
+
+  private def __scan: (pattern pattern, bool advance, bool return_string, bool anchored) -> (String | Integer | nil)
+  private def __set: (Integer mbeg, Integer mend) -> void
+  private def __clear: () -> nil
+  private def __check_string: (untyped string) -> void
+  private def __char_len: (String string, Integer pos, Integer size) -> Integer
+end
