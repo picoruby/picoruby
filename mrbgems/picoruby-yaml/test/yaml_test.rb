@@ -284,6 +284,14 @@ class YAMLTest < Picotest::Test
     assert_true(nan != nan)
   end
 
+  # A number past the Integers of the VM is no other number
+  def test_load_large_integers
+    assert_equal([1234567890, -1234567890, 12, 0], YAML.load("[1234567890, -1234567890, +0000000012, 0000000000]\n"))
+    ["819012345678", "-819012345678"].each do |s|
+      assert_equal(s, YAML.load("a: #{s}\n")["a"].to_s)
+    end
+  end
+
   def test_load_strings_like_numbers
     ["-", "+", ".", "-.", "1.-5", "-1.+5", "1.2.3", "1..2", "1e3", "1.5e3", "1.5e+", "1.5e+x", "-.nan", "inf"].each do |s|
       assert_equal(s, YAML.load("a: #{s}\n")["a"])

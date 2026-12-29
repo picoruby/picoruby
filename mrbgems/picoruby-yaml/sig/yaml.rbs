@@ -85,6 +85,7 @@ module YAML
   private def self.parse_list_item: (String) -> [nil, (String|nil)]
   private def self.parse_list_items: (String) -> Array[Object]
   private def self.skip_digits: (String, Integer) -> Integer
+  private def self.parse_integer: (String) -> (Integer | String)
   private def self.special_float: (String) -> Float?
   private def self.serialize_float: (Float) -> String
   private def self.is_integer?: (String) -> bool

@@ -720,7 +720,7 @@ module YAML
       return value.byteslice(1, value.bytesize - 1).to_s.to_sym
     end
     if is_integer?(value)
-      value.to_i
+      parse_integer(value)
     elsif is_float?(value)
       value.to_f
     elsif is_boolean?(value)
@@ -1067,6 +1067,22 @@ module YAML
     i = c == 43 || c == 45 ? 1 : 0
     e = skip_digits(string, i)
     i < e && e == string.bytesize
+  end
+
+  # The Integer, or the String as it is when mruby/c has no such Integer: its
+  # to_i gives another number then.
+  def self.parse_integer(string)
+    integer = string.to_i
+    n = string.bytesize
+    return integer if n < 10
+    c = string.getbyte(0)
+    i = c == 43 || c == 45 ? 1 : 0
+    while string.getbyte(i) == 48 && i < n - 1
+      i += 1
+    end
+    digits = string.byteslice(i, n - i).to_s
+    digits = "-#{digits}" if integer < 0
+    integer.to_s == digits && (integer < 0) == (c == 45 && integer != 0) ? integer : string
   end
 
   # digits with a point before, in or after them, then an exponent or not.
