@@ -80,7 +80,7 @@ module Marshal
   private def self.no_ivar_state?: (untyped obj) -> bool
   private def self.dump_plain_object: (untyped obj, Array[untyped] objs, Hash[Integer, Integer] ids) -> String
   private def self.load_typed_symbol: (source data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [String, Integer]
-  private def self.load_class_or_module: (source data, Integer pos, String type) -> [Module, Integer]
+  private def self.load_class_or_module: (source data, Integer pos, Integer type) -> [Module, Integer]
   private def self.path_to_class: (String name) -> untyped
   private def self.allocate: (untyped klass) -> untyped
   private def self.load_plain_object: (source data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [untyped, Integer]
