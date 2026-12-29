@@ -5,6 +5,7 @@
 #include "mruby/presym.h"
 #include "mruby/data.h"
 #include "mruby/variable.h"
+#include "picoruby/nocopy.h"
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -274,6 +275,8 @@ mrb_picoruby_vram_gem_init(mrb_state* mrb)
 {
   struct RClass *class_VRAM = mrb_define_class_id(mrb, MRB_SYM(VRAM), mrb->object_class);
   MRB_SET_INSTANCE_TT(class_VRAM, MRB_TT_CDATA);
+  /* a copy would need a second set of page buffers */
+  picorb_define_nocopy(mrb, class_VRAM);
 
   mrb_define_class_method_id(mrb, class_VRAM, MRB_SYM(new), mrb_vram_s_new, MRB_ARGS_KEY(4, 3));
   mrb_define_method_id(mrb, class_VRAM, MRB_SYM(pages), mrb_vram_pages, MRB_ARGS_OPT(1));

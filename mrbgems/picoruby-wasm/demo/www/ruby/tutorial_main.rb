@@ -3,6 +3,7 @@ require 'js'
 doc    = JS.document
 output = doc.getElementById('output-box')
 
+# The block runs in a task, so binding.irb can wait for the panel
 doc.getElementById('btn-tutorial').addEventListener('click') do |_e|
   output.innerText = 'Tutorial running - follow the steps in the PicoRuby panel...'
 
@@ -22,8 +23,7 @@ doc.getElementById('btn-tutorial').addEventListener('click') do |_e|
     results << "#{i}: #{upper}"
   end
 
-  # --- Pause 5: step & next demo ---
-  binding.irb
+  # --- Pause 5: inside double() ---
   total  = double(count)
   answer = "#{name} v#{total}"
 

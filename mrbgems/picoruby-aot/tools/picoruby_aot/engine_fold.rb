@@ -101,10 +101,22 @@ module PicorubyAot
 
       # A modifier (`x if RUBY_ENGINE == "y"`) has its statement before the
       # keyword: a dead one goes whole, a live one keeps the statement alone.
+      #
+      # A ternary (`RUBY_ENGINE == "y" ? a : b`) has no keyword, and its
+      # value alone is left: the predicate and `?` go with `: b`, or with
+      # `? a :`. Blanking `: b` alone would leave `true ? a`.
       def fold_branches(node, keyword, rest, live)
         return if live.nil?
         st = node.statements
-        if node.end_keyword_loc.nil? && st && keyword && st.location.start_offset < keyword.start_offset
+        if keyword.nil? && node.is_a?(Prism::IfNode) && node.then_keyword_loc && rest.is_a?(Prism::ElseNode)
+          pred = node.predicate.location.start_offset
+          if live
+            @blanks << (pred...node.then_keyword_loc.end_offset)
+            @blanks << range_of(rest.location)
+          else
+            @blanks << (pred...rest.else_keyword_loc.end_offset)
+          end
+        elsif node.end_keyword_loc.nil? && st && keyword && st.location.start_offset < keyword.start_offset
           @blanks << (live ? (keyword.start_offset...node.location.end_offset) : range_of(node.location))
         elsif live
           @blanks << branch_range(rest) if rest

@@ -301,4 +301,41 @@ class AOTProbeTest < Picotest::Test
     assert_equal(200, clock.observe((1 << 31) + 100))
     assert_equal((1 << 31) + 100, clock.last_us)
   end
+
+  def test_while_loop_keeps_a_local_through_thousands_of_turns
+    assert_equal("turn 0", AOTProbe.churn(3000))
+  end
+
+  def test_while_loop_keeps_a_parameter_written_in_the_loop
+    assert_equal("turn 0", AOTProbe.churn_param("none", 3000))
+  end
+
+  # The turns of a while loop make Strings and drop them: the count of the
+  # objects alive after the last turn must not grow with the turns.
+  def test_while_loop_lets_go_of_what_its_turns_made
+    live_after_turns(30)
+    few = live_after_turns(30)
+    many = live_after_turns(3000)
+    assert_equal(few, many)
+  end
+
+  # Counts the live objects when the loop calls it. A full GC runs first,
+  # so the count has only what the loop and its callers keep alive.
+  class LiveGauge
+    attr_reader :live
+
+    def measure
+      GC.start
+      @live = GC.stat[:live]
+    end
+  end
+
+  # The count of the live objects after n turns of the loop, while the
+  # method that runs the loop has not returned. The count does not change
+  # with the pages of the heap, as the memory in use does.
+  def live_after_turns(n)
+    gauge = LiveGauge.new
+    AOTProbe.churn_then(n, gauge)
+    gauge.live
+  end
 end

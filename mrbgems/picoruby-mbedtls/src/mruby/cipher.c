@@ -5,10 +5,13 @@
 #include "mruby/data.h"
 #include "mruby/class.h"
 #include "picoruby/debug.h"
+#include "picoruby/nocopy.h"
+#include "binary_str.h"
 
 static void
 mrb_cipher_free(mrb_state *mrb, void *ptr)
 {
+  MbedTLS_cipher_free(ptr);
   mrb_free(mrb, ptr);
 }
 
@@ -165,7 +168,7 @@ mrb_mbedtls_cipher_update(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_RUNTIME_ERROR, "mbedtls_cipher_update failed");
   }
 
-  mrb_value ret_value = mrb_str_new(mrb, (const char *)output, (mrb_int)out_len);
+  mrb_value ret_value = mbedtls_binary_str(mrb, output, out_len);
   mrb_free(mrb, output);
   return ret_value;
 }
@@ -185,7 +188,7 @@ mrb_mbedtls_cipher_finish(mrb_state *mrb, mrb_value self)
     snprintf(error_buf + strlen(error_buf), 100, " (error code: %d)", mbedtls_err);
     mrb_raise(mrb, E_RUNTIME_ERROR, error_buf);
   }
-  mrb_value ret_value = mrb_str_new(mrb, (const char *)output, (mrb_int)out_len);
+  mrb_value ret_value = mbedtls_binary_str(mrb, output, out_len);
   return ret_value;
 }
 
@@ -200,14 +203,14 @@ mrb_mbedtls_cipher_write_tag(mrb_state *mrb, mrb_value self)
 
   if (ret == CIPHER_NOT_AEAD) {
     mrb_free(mrb, tag);
-    return mrb_str_new_cstr(mrb, "");
+    return mbedtls_binary_str(mrb, NULL, 0);
   }
   if (ret != CIPHER_SUCCESS) {
     mrb_free(mrb, tag);
     mrb_raise(mrb, E_RUNTIME_ERROR, "mbedtls_cipher_write_tag failed");
   }
 
-  mrb_value ret_value = mrb_str_new(mrb, (const char *)tag, (mrb_int)tag_len);
+  mrb_value ret_value = mbedtls_binary_str(mrb, tag, tag_len);
   mrb_free(mrb, tag);
   return ret_value;
 }
@@ -237,6 +240,8 @@ gem_mbedtls_cipher_init(mrb_state *mrb, struct RClass *module_MbedTLS)
   struct RClass *class_MbedTLS_Cipher = mrb_define_class_under_id(mrb, module_MbedTLS, MRB_SYM(Cipher), mrb->object_class);
 
   MRB_SET_INSTANCE_TT(class_MbedTLS_Cipher, MRB_TT_CDATA);
+  /* mbedtls has no clone of a cipher context */
+  picorb_define_nocopy(mrb, class_MbedTLS_Cipher);
 
   mrb_define_class_method_id(mrb, class_MbedTLS_Cipher, MRB_SYM(ciphers), mrb_mbedtls_cipher_ciphers, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MbedTLS_Cipher, MRB_SYM(initialize), mrb_mbedtls_cipher_initialize, MRB_ARGS_REQ(1));

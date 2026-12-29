@@ -7,29 +7,272 @@
 # License: MIT
 #
 
+# for the !binary tag; mruby has String#unpack for it
+require "base64" if RUBY_ENGINE == "mruby/c"
+
 module YAML
-  def self.load(yaml_string)
-    parse(yaml_string)
+  # The errors of CRuby's YAML (Psych)
+  class Exception < ::RuntimeError; end
+  class SyntaxError < Exception; end
+  class BadAlias < Exception; end
+  class AliasesNotEnabled < BadAlias; end
+  class AnchorNotDefined < BadAlias; end
+  class DisallowedClass < Exception; end
+
+  ALIASES_NOT_ENABLED = "Alias parsing was not enabled. To enable it, pass `aliases: true` to `Psych::load` or `Psych::safe_load`."
+
+  # load, safe_load and unsafe_load, and their _file forms, as CRuby's:
+  # load takes a Symbol, safe_load only what permitted_classes names, and
+  # both take an alias only with aliases: true. filename: is taken for
+  # CRuby's sake; no error here names the file.
+  def self.load(yaml, permitted_classes: [Symbol], permitted_symbols: [], aliases: false,
+                filename: nil, fallback: nil, symbolize_names: false, freeze: false)
+    safe_load(yaml, permitted_classes: permitted_classes, permitted_symbols: permitted_symbols,
+              aliases: aliases, filename: filename, fallback: fallback,
+              symbolize_names: symbolize_names, freeze: freeze)
   end
 
-  def self.load_file(file_path)
-    File.open(file_path, "r") do |file|
-      parse(file.read)
+  def self.safe_load(yaml, permitted_classes: [], permitted_symbols: [], aliases: false,
+                     filename: nil, fallback: nil, symbolize_names: false, freeze: false)
+    doc = parse(read_text(yaml), aliases)
+    # nil: there is no document
+    return fallback if doc.nil?
+    doc = doc[0]
+    check_classes(doc, false, permitted_classes, permitted_symbols, true, false)
+    finish(doc, symbolize_names, freeze)
+  end
+
+  def self.unsafe_load(yaml, filename: nil, fallback: false, symbolize_names: false, freeze: false)
+    doc = parse(read_text(yaml), true)
+    return fallback if doc.nil?
+    doc = doc[0]
+    finish(doc, symbolize_names, freeze)
+  end
+
+  def self.load_file(filename, permitted_classes: [Symbol], permitted_symbols: [], aliases: false,
+                     fallback: nil, symbolize_names: false, freeze: false)
+    load(read_file(filename), permitted_classes: permitted_classes,
+         permitted_symbols: permitted_symbols, aliases: aliases, filename: filename,
+         fallback: fallback, symbolize_names: symbolize_names, freeze: freeze)
+  end
+
+  def self.safe_load_file(filename, permitted_classes: [], permitted_symbols: [], aliases: false,
+                          fallback: nil, symbolize_names: false, freeze: false)
+    safe_load(read_file(filename), permitted_classes: permitted_classes,
+              permitted_symbols: permitted_symbols, aliases: aliases, filename: filename,
+              fallback: fallback, symbolize_names: symbolize_names, freeze: freeze)
+  end
+
+  def self.unsafe_load_file(filename, fallback: false, symbolize_names: false, freeze: false)
+    unsafe_load(read_file(filename), filename: filename, fallback: fallback,
+                symbolize_names: symbolize_names, freeze: freeze)
+  end
+
+  # dump(o, io = nil, options = {}), as CRuby's: written to io, if one is
+  # given, and io returned. The options (in place of io, too) are taken
+  # and not used.
+  def self.dump(o, io = nil, options = nil)
+    io = nil if io.is_a?(Hash)
+    yaml = serialize(o)
+    return yaml unless io
+    io.write(yaml)
+    io
+  end
+
+  # dump, except that it dumps no class but what YAML has (Hash, Array,
+  # String, Integer, Float, true, false, nil) and permitted_classes:, and
+  # no object twice unless aliases: true
+  def self.safe_dump(o, io = nil, options = nil)
+    if io.is_a?(Hash)
+      options = io
+      io = nil
+    end
+    options ||= {} #: Hash[Symbol, untyped]
+    check_classes(o, true, options[:permitted_classes] || [], options[:permitted_symbols] || [],
+                  options[:aliases] || false, options[:stringify_names] || false)
+    # A Symbol key is dumped as its name, which is what stringify_names: asks
+    dump(o, io)
+  end
+
+  # The tag tables of CRuby's YAML, for code that registers its classes in
+  # them. No tag in a document is looked up here, and none but !binary is
+  # read, so the block of a domain type is never called. Constants, as a
+  # module of mruby/c holds no instance variable.
+  LOAD_TAGS = {} #: Hash[String, String]
+  DUMP_TAGS = {} #: Hash[untyped, String]
+  DOMAIN_TYPES = {} #: Hash[String, [String, Proc?]]
+
+  def self.load_tags
+    LOAD_TAGS
+  end
+
+  def self.dump_tags
+    DUMP_TAGS
+  end
+
+  def self.add_tag(tag, klass)
+    load_tags[tag] = klass.to_s
+    dump_tags[klass] = tag
+  end
+
+  def self.domain_types
+    DOMAIN_TYPES
+  end
+
+  def self.add_domain_type(domain, type_tag, &block)
+    key = "tag:#{domain}:#{type_tag}"
+    domain_types[key] = [key, block]
+    domain_types["tag:#{type_tag}"] = [key, block]
+  end
+
+  def self.add_builtin_type(type_tag, &block)
+    key = "tag:yaml.org,2002:#{type_tag}"
+    domain_types[key] = [key, block]
+  end
+
+  # Removes a domain type, not a tag of load_tags
+  def self.remove_type(type_tag)
+    domain_types.delete(type_tag)
+  end
+
+  # The text of a String, or of what an IO-like object reads
+  def self.read_text(yaml)
+    case yaml
+    when String
+      yaml
+    else
+      yaml.read
     end
   end
 
-  def self.dump(ruby_object)
-    serialize(ruby_object)
+  def self.read_file(filename)
+    File.open(filename, "r") do |file|
+      file.read
+    end
+  end
+
+  # Raises DisallowedClass for an object that safe_load (dumping false) or
+  # safe_dump (dumping true) does not take, and, dumping without aliases,
+  # BadAlias for a Hash or an Array met twice. A Hash or an Array met again
+  # is not looked into again: an alias can make a document a cycle.
+  def self.check_classes(root, dumping, permitted_classes, permitted_symbols, aliases, stringify_names)
+    seen = {} #: Hash[Integer, bool]
+    stack = [root] #: Array[untyped]
+    while !stack.empty?
+      obj = stack.pop
+      if obj.is_a?(Hash) || obj.is_a?(Array)
+        id = obj.object_id
+        if seen[id]
+          raise BadAlias, "Tried to dump an aliased object" if dumping && !aliases
+          next
+        end
+        seen[id] = true
+        if obj.is_a?(Hash)
+          keys = obj.keys
+          keys_size = keys.size
+          i = 0
+          while i < keys_size
+            key = keys[i]
+            stack.push(key) unless stringify_names && key.is_a?(Symbol)
+            stack.push(obj[key])
+            i += 1
+          end
+        else
+          obj_size = obj.size
+          i = 0
+          while i < obj_size
+            stack.push(obj[i])
+            i += 1
+          end
+        end
+      elsif obj.is_a?(Symbol)
+        unless permitted_classes.include?(Symbol) &&
+               (permitted_symbols.empty? || permitted_symbols.include?(obj))
+          raise DisallowedClass, dumping ? "Tried to dump unspecified class: Symbol(#{obj.inspect})" :
+                                           "Tried to load unspecified class: Symbol"
+        end
+      elsif dumping
+        unless obj.is_a?(String) || obj.is_a?(Integer) || obj.is_a?(Float) ||
+               obj == true || obj == false || obj.nil? || permitted_classes.include?(obj.class)
+          raise DisallowedClass, "Tried to dump unspecified class: #{obj.class}"
+        end
+      end
+    end
+  end
+
+  # symbolize_names: turns the String keys of each Hash into Symbols, in
+  # place and in order; freeze: freezes every Hash, Array and String (mruby/c
+  # has no frozen objects, so there it leaves them as they are)
+  def self.finish(doc, symbolize_names, freeze)
+    return doc unless symbolize_names || freeze
+    seen = {} #: Hash[Integer, bool]
+    stack = [doc] #: Array[untyped]
+    while !stack.empty?
+      obj = stack.pop
+      if obj.is_a?(Hash)
+        next if seen[obj.object_id]
+        seen[obj.object_id] = true
+        keys = obj.keys
+        values = obj.values
+        size = keys.size
+        if symbolize_names
+          obj.clear
+          i = 0
+          while i < size
+            key = keys[i]
+            key = key.to_sym if key.is_a?(String)
+            obj[key] = values[i]
+            i += 1
+          end
+          keys = obj.keys
+        end
+        i = 0
+        while i < size
+          stack.push(values[i])
+          key = keys[i]
+          key.freeze if freeze && key.is_a?(String) && key.respond_to?(:freeze)
+          i += 1
+        end
+        obj.freeze if freeze && obj.respond_to?(:freeze)
+      elsif obj.is_a?(Array)
+        next if seen[obj.object_id]
+        seen[obj.object_id] = true
+        size = obj.size
+        i = 0
+        while i < size
+          stack.push(obj[i])
+          i += 1
+        end
+        obj.freeze if freeze && obj.respond_to?(:freeze)
+      elsif freeze && obj.is_a?(String) && obj.respond_to?(:freeze)
+        obj.freeze
+      end
+    end
+    doc
   end
 
 #  private
 
-  def self.parse(yaml_string)
-    lines = yaml_string.split("\n")
+  # [the first document], or nil when there is none. With aliases false, an
+  # alias raises AliasesNotEnabled.
+  def self.parse(yaml_string, aliases = true)
+    # &name: the node each anchor names, for *name and << to refer to
+    anchors = {} #: Hash[String, untyped]
+    # -1 keeps the empty lines at the end, which a |+ block has as its own
+    lines = yaml_string.split("\n", -1)
     root = {} #: Hash[untyped, untyped]
     stack = [root] #: Array[untyped]
     indent_stack = [-1]
-    prev_indent = -1
+    # whether a key opened the container, and not a dash: its list may be at
+    # the column of the key
+    by_key = [false]
+    # whether a line of the container was read; it is nil without one
+    filled = [true]
+    # the key of each container in the one it is in; nil in a list
+    keys = [nil] #: Array[untyped]
+    empty = true    # no document yet
+    started = false # whether a line of its node was read
+    tag = nil       # !binary on the line of the ---, for the lines below
 
     li = 0
     while li < lines.size
@@ -37,84 +280,445 @@ module YAML
       li += 1
       line_strip = line.strip
       next if line_strip.empty? || line_strip.start_with?('#')
+      if document_marker?(line, "...")
+        break unless empty
+        next
+      elsif document_marker?(line, "---")
+        break unless empty
+        empty = false
+        node = line_strip.byteslice(3, line_strip.bytesize - 3).to_s.strip
+        next if node.empty? || node.start_with?('#')
+        anchor = anchor_only(node)
+        if anchor
+          anchors[anchor] = root
+          next
+        end
+        # a tag alone is of the node on the lines below
+        if node.start_with?('!')
+          node = strip_comment(node)
+          if !node.include?(" ")
+            tag = node if binary_tag?(node)
+            next
+          end
+        end
+        node, li = parse_node(node, lines, li, -1, anchors, aliases)
+        return [node]
+      elsif empty && line.start_with?('%') # a directive
+        next
+      end
+      empty = false
 
       indent = count_leading_spaces(line)
-      is_list_item = line_strip.start_with?('-')
+      is_list_item = line_strip == "-" || line_strip.start_with?("- ")
+
+      if !started
+        anchor = anchor_only(line_strip)
+        if anchor # of the node on the lines below
+          anchors[anchor] = root
+          next
+        end
+        started = true
+        if !is_list_item && !mapping_line?(line_strip)
+          line_strip = "#{tag} #{line_strip}" if tag
+          node, li = parse_node(line_strip, lines, li, -1, anchors, aliases)
+          return [node]
+        end
+      end
 
       if is_list_item
         key, value = parse_list_item(line_strip)
       else
         key, value = split_key_value(line_strip)
       end
+      value = nil if value&.start_with?("#") # a comment, and no value yet
 
       while indent <= indent_stack.last && 1 < stack.size
+        break if is_list_item && by_key.last && indent == indent_stack.last
+        replace_container(stack, keys, anchors, nil) unless filled.last
         indent_stack.pop
+        by_key.pop
+        filled.pop
+        keys.pop
         stack.pop
       end
 
       current_object = stack.last
 
+      # The container was opened as an empty Hash before its first line. That
+      # line is its value when it is no key and no list item.
+      if !is_list_item && 1 < stack.size && current_object.is_a?(Hash) &&
+         current_object.empty? && !mapping_line?(line_strip)
+        anchor = anchor_only(line_strip)
+        if anchor
+          anchors[anchor] = current_object
+          next
+        end
+        node, li = parse_node(line_strip, lines, li, indent_stack.last, anchors, aliases)
+        replace_container(stack, keys, anchors, node)
+        parent = stack[-2]
+        if parent.is_a?(Hash) && parent.has_key?("<<") && parent["<<"].object_id == node.object_id
+          parent.delete("<<")
+          assign(parent, "<<", node)
+        end
+        indent_stack.pop
+        by_key.pop
+        filled.pop
+        keys.pop
+        stack.pop
+        next
+      end
+      filled[-1] = true
+
       if is_list_item
         if !current_object.is_a?(Array)
-          # The container was opened as an empty Hash before its first
-          # line showed it is a list. Replace it where its parent holds it.
+          # or that line shows the container is a list
           new_array = [] #: Array[untyped]
-          if 1 < stack.size
-            parent = stack[-2]
-            if parent.is_a?(Hash)
-              last_key = parent.keys.last
-              parent[last_key] = new_array
-            elsif parent.is_a?(Array)
-              parent[parent.size - 1] = new_array
-            end
-          end
-          stack[-1] = new_array
+          replace_container(stack, keys, anchors, new_array)
           current_object = new_array
         end
-        if value.nil? || value.empty?
+        anchor = anchor_only(value)
+        if value.nil? || value.empty? || anchor
+          new_item = {} #: Hash[untyped, untyped]
+          current_object << new_item
+          anchors[anchor] = new_item if anchor
+          stack.push(new_item)
+          indent_stack.push(indent)
+          by_key.push(false)
+          filled.push(false)
+          keys.push(nil)
+        elsif value == "-" || value.start_with?("- ")
+          # `- - value` opens a list in the list. Read the rest of the line
+          # again, as a line of that list at the column of its dash.
           new_item = {} #: Hash[untyped, untyped]
           current_object << new_item
           stack.push(new_item)
           indent_stack.push(indent)
-        elsif value.include?(': ') || value.end_with?(':')
+          by_key.push(false)
+          filled.push(false)
+          keys.push(nil)
+          li -= 1
+          lines[li] = " " * (indent + line_strip.length - value.length) + value
+        elsif block_header(value).nil? && mapping_item?(value)
           # `- key: value` opens a Hash item. Its other keys follow at
           # the column of this key, so the item stays on the stack at the
           # dash's indent and a key of a nested value at its own column.
           item_key, item_value = split_key_value(value)
+          item_value = nil if item_value&.start_with?("#")
           new_item = {} #: Hash[untyped, untyped]
           current_object << new_item
           stack.push(new_item)
           indent_stack.push(indent)
-          if item_value.nil? || item_value.empty?
+          by_key.push(false)
+          filled.push(true)
+          keys.push(nil)
+          anchor = anchor_only(item_value)
+          if item_value.nil? || item_value.empty? || anchor
             nested = {} #: Hash[untyped, untyped]
             new_item[item_key] = nested
+            anchors[anchor] = nested if anchor
             stack.push(nested)
             indent_stack.push(indent + line_strip.length - value.length)
+            by_key.push(true)
+            filled.push(false)
+            keys.push(item_key)
           else
-            new_item[item_key] = parse_value(item_value)
+            key_indent = indent + line_strip.length - value.length
+            node, li = parse_node(item_value, lines, li, key_indent, anchors, aliases)
+            assign(new_item, item_key, node)
           end
         else
-          current_object << parse_value(value)
+          node, li = parse_node(value, lines, li, indent, anchors, aliases)
+          current_object << node
         end
       else
-        if value.nil? || value.empty?
+        anchor = anchor_only(value)
+        if value.nil? || value.empty? || anchor
           new_item = {} #: Hash[untyped, untyped]
           current_object[key] = new_item
+          anchors[anchor] = new_item if anchor
           stack.push(new_item)
           indent_stack.push(indent)
+          by_key.push(true)
+          filled.push(false)
+          keys.push(key)
         else
-          current_object[key] = parse_value(value)
+          node, li = parse_node(value, lines, li, indent, anchors, aliases)
+          assign(current_object, key, node)
         end
       end
-
-      prev_indent = indent
     end
 
+    return nil if empty
+    while 1 < stack.size
+      replace_container(stack, keys, anchors, nil) unless filled.last
+      filled.pop
+      keys.pop
+      stack.pop
+    end
     # A document whose first line is a list item replaced the root Hash.
-    stack[0]
+    [started ? stack[0] : nil]
   end
 
-  def self.parse_value(value)
+  # whether line is mark, --- or ..., alone or with something after a space
+  def self.document_marker?(line, mark)
+    return false unless line.start_with?(mark)
+    c = line.getbyte(3)
+    c.nil? || c == 32 || c == 9 || c == 13
+  end
+
+  # whether the first line of a document is a `key: value` or `key:` of a
+  # mapping; if not, it is a scalar or a flow collection
+  def self.mapping_line?(string)
+    first = string.getbyte(0)
+    while first == 38 # &anchor
+      string = string.split(" ", 2)[1].to_s.strip
+      first = string.getbyte(0)
+    end
+    if first == 91 || first == 123 # [ {
+      # with no anchors, an alias in it is not looked up
+      return parse_flow(string, first == 91 ? 93 : 125, nil, true).nil?
+    end
+    mapping_item?(string)
+  end
+
+  # The node that value starts, and the index of the line after it: a block
+  # scalar goes on from lines[li], and any other value ends on its own line.
+  # indent is the column of the key or the dash the node belongs to.
+  def self.parse_node(value, lines, li, indent, anchors, aliases)
+    header = block_header(value)
+    return [parse_value(value, anchors, aliases), li] unless header
+    text, li = parse_block_scalar(header[2], lines, li, indent)
+    text = decode_binary(text) if binary_tag?(header[1])
+    anchor = header[0]
+    anchors[anchor] = text if anchor
+    [text, li]
+  end
+
+  # [anchor, tag, indicators] of the header of a block scalar, as in
+  # `&name !tag |2-`, where the anchor and the tag may be nil. nil for any
+  # other value.
+  def self.block_header(value)
+    anchor = nil
+    tag = nil
+    rest = value
+    first = rest.getbyte(0)
+    while first == 38 || first == 33 # & !
+      parts = rest.split(" ", 2)
+      if first == 38
+        anchor = parts[0].byteslice(1, parts[0].bytesize - 1).to_s
+      else
+        tag = parts[0]
+      end
+      rest = parts[1].to_s.strip
+      first = rest.getbyte(0)
+    end
+    return nil unless first == 124 || first == 62 # | >
+    rest = strip_comment(rest)
+    n = rest.bytesize
+    return nil if 3 < n
+    i = 1
+    while i < n
+      c = rest.getbyte(i).to_i
+      return nil unless c == 43 || c == 45 || (49 <= c && c <= 57) # + - 1..9
+      i += 1
+    end
+    [anchor, tag, rest]
+  end
+
+  # The text of the block scalar on the lines from lines[li], and the index
+  # of the line after it. It takes the lines deeper than indent, less the
+  # indentation of its first line, or less the one the indicators give.
+  # | keeps the line breaks, and > makes a space of a break between two
+  # lines at that indentation. The breaks at the end come down to one, to
+  # none with -, and stay with +.
+  def self.parse_block_scalar(indicators, lines, li, indent)
+    folded = indicators.getbyte(0) == 62
+    chomping = 0
+    block_indent = -1 # not known yet
+    i = 1
+    n = indicators.bytesize
+    while i < n
+      c = indicators.getbyte(i).to_i
+      if c == 43 || c == 45
+        chomping = c
+      else
+        block_indent = (indent < 0 ? 0 : indent) + c - 48
+      end
+      i += 1
+    end
+
+    out = ""
+    breaks = 0          # the empty lines since the last line of text
+    started = false     # whether a line of text was read
+    prev_deeper = false # whether that line starts with a space
+    ended = false       # whether a line break ends that line
+    last = lines.size - 1
+    while li <= last
+      line = lines[li]
+      break if indent < 0 && (document_marker?(line, "---") || document_marker?(line, "..."))
+      size = line.bytesize
+      size -= 1 if 0 < size && line.getbyte(size - 1) == 13 # CRLF
+      spaces = 0
+      while spaces < size && line.getbyte(spaces) == 32
+        spaces += 1
+      end
+      if spaces == size && (block_indent < 0 || size <= block_indent)
+        # nothing ends the last one, which is what follows the last line break
+        breaks += 1 if li < last
+      else
+        if block_indent < 0
+          break if spaces <= indent
+          block_indent = spaces
+        end
+        break if spaces < block_indent
+        c = line.getbyte(block_indent)
+        deeper = c == 32 || c == 9
+        if !started
+          out << "\n" * breaks
+        elsif !folded || deeper || prev_deeper
+          out << "\n" * (breaks + 1)
+        elsif breaks == 0
+          out << " "
+        else
+          out << "\n" * breaks
+        end
+        out << line.byteslice(block_indent, size - block_indent).to_s
+        breaks = 0
+        started = true
+        prev_deeper = deeper
+        ended = li < last
+      end
+      li += 1
+    end
+
+    out << "\n" if ended && chomping != 45
+    out << "\n" * breaks if chomping == 43
+    [out, li]
+  end
+
+  def self.binary_tag?(tag)
+    tag == "!binary" || tag == "!!binary"
+  end
+
+  # The bytes that the Base64 text of a !binary value stands for
+  def self.decode_binary(text)
+    return Base64.decode64(text) if RUBY_ENGINE == "mruby/c"
+    text.unpack("m")[0].to_s
+  end
+
+  # "&name" with nothing after it: the anchor of the block collection on
+  # the lines below. nil for anything else.
+  def self.anchor_only(value)
+    return nil unless value && value.getbyte(0) == 38 # &
+    value = strip_comment(value)
+    return nil if value.include?(" ") || value.include?("\t")
+    value.byteslice(1, value.bytesize - 1).to_s
+  end
+
+  # The Hash on top of the stack turned out to be node: put node there, and
+  # where its parent and its anchor hold it.
+  def self.replace_container(stack, keys, anchors, node)
+    if 1 < stack.size
+      parent = stack[-2]
+      if parent.is_a?(Hash)
+        parent[keys[-1]] = node
+      elsif parent.is_a?(Array)
+        parent[parent.size - 1] = node
+      end
+    end
+    replace_anchor(anchors, stack[-1], node)
+    stack[-1] = node
+  end
+
+  # A Hash opened for a block collection turned out to be another object; an
+  # anchor on it names that one.
+  def self.replace_anchor(anchors, old_object, new_object)
+    # object_id, as mruby/c has no equal?: the very object, not an equal one
+    old_id = old_object.object_id
+    names = anchors.keys
+    names_size = names.size
+    i = 0
+    while i < names_size
+      name = names[i]
+      anchors[name] = new_object if anchors[name].object_id == old_id
+      i += 1
+    end
+  end
+
+  # hash[key] = value, except that a << key merges the Hash it is given,
+  # or each Hash of a list of them, the first one winning, into hash
+  def self.assign(hash, key, value)
+    if key == "<<" && value.is_a?(Hash)
+      hash.merge!(value)
+    elsif key == "<<" && value.is_a?(Array)
+      i = value.size - 1
+      while 0 <= i
+        item = value[i]
+        hash.merge!(item) if item.is_a?(Hash)
+        i -= 1
+      end
+    else
+      hash[key] = value
+    end
+  end
+
+  # A scalar, a quoted string ("..." with escapes, '...' with ''), a flow
+  # sequence or mapping, ~ (nil), a :symbol or !binary, as Psych reads them; a
+  # # comment after a plain value is not part of it. `anchors` holds the
+  # nodes *name and &name refer to, while a document is parsed; with
+  # aliases false, *name raises AliasesNotEnabled.
+  def self.parse_value(value, anchors = nil, aliases = true)
+    value = value.strip
+    first = value.getbyte(0)
+    if first == 42 && anchors # *alias: the very node the anchor names
+      raise AliasesNotEnabled, ALIASES_NOT_ENABLED unless aliases
+      name = strip_comment(value)
+      name = name.byteslice(1, name.bytesize - 1).to_s
+      unless anchors.has_key?(name)
+        raise AnchorNotDefined, "An alias referenced an unknown anchor: #{name}"
+      end
+      return anchors[name]
+    elsif first == 38 && anchors # &anchor value
+      parts = value.split(" ", 2)
+      name = parts[0].byteslice(1, parts[0].bytesize - 1).to_s
+      rest = parts[1]
+      node = rest.nil? || rest.empty? ? nil : parse_value(rest, anchors, aliases)
+      anchors[name] = node
+      return node
+    elsif first == 33 # !tag value
+      parts = value.split(" ", 2)
+      if binary_tag?(parts[0])
+        text = parts[1].to_s.strip
+        if text.getbyte(0) == 38 && anchors # !binary &anchor value
+          rest = text.split(" ", 2)
+          return parse_value("#{rest[0]} #{parts[0]} #{rest[1]}", anchors, aliases)
+        end
+        # Base64 is text, whatever a plain value of it reads as
+        text = quoted?(text) ? parse_value(text) : strip_comment(" " + text).strip
+        return decode_binary(text)
+      end
+    end
+    if first == 34 # "
+      r = parse_double_quoted(value)
+      return r if r
+    elsif first == 39 # '
+      r = parse_single_quoted(value)
+      return r if r
+    elsif first == 91 # [
+      r = parse_flow(value, 93, anchors, aliases)
+      return r if r
+    elsif first == 123 # {
+      r = parse_flow(value, 125, anchors, aliases)
+      return r if r
+    end
+    value = strip_comment(value)
+    return nil if value == "~"
+    # :name is a Symbol; :8080 and ::1 stay Strings
+    second = value.getbyte(1)
+    if first == 58 && second && !value.include?(" ") &&
+       (second == 95 || (65 <= second && second <= 90) || (97 <= second && second <= 122))
+      return value.byteslice(1, value.bytesize - 1).to_s.to_sym
+    end
     if is_integer?(value)
       value.to_i
     elsif is_float?(value)
@@ -131,16 +735,18 @@ module YAML
   def self.serialize(object, indent = 0)
     case object
     when Hash
+      return "{}" if object.empty?
       yaml = ""
       keys = object.keys
       ki = 0
       while ki < keys.size
         key = keys[ki]
         value = object[key]
+        key = quote(key) if key.is_a?(String) && !plain_key?(key)
         yaml << "#{' ' * indent}#{key}:"
         if value.nil?
           yaml << " null\n"
-        elsif value.is_a?(Hash) || value.is_a?(Array)
+        elsif (value.is_a?(Hash) || value.is_a?(Array)) && !value.empty?
           yaml << "\n" + serialize(value, indent + 2)
         else
           yaml << " #{serialize(value)}\n"
@@ -149,6 +755,7 @@ module YAML
       end
       yaml
     when Array
+      return "[]" if object.empty?
       yaml = ""
       # @type var object: Array
       ai = 0
@@ -158,7 +765,7 @@ module YAML
         yaml << "#{' ' * indent}- "
         if item.nil?
           yaml << "null\n"
-        elsif item.is_a?(Hash) || item.is_a?(Array)
+        elsif (item.is_a?(Hash) || item.is_a?(Array)) && !item.empty?
           yaml << "\n" + serialize(item, indent + 2)
         else
           yaml << "#{serialize(item)}\n"
@@ -166,9 +773,68 @@ module YAML
         ai += 1
       end
       yaml
+    when String
+      plain?(object) ? object : quote(object)
     else
       object.to_s
     end
+  end
+
+  # The first characters that make a plain value something else
+  INDICATORS = "[]{}*&:~\"'#!|>%@`,"
+
+  # whether the String s, written as it is, loads back as itself
+  def self.plain?(s)
+    return false if s.empty? || s != s.strip
+    return false if INDICATORS.include?(s.byteslice(0, 1).to_s)
+    return false if (s.start_with?("- ") || s.start_with?("? ") || s == "-" || s == "?")
+    return false if s.include?(" #") || s.include?(": ") || s.end_with?(":")
+    return false if other_value_in_psych?(s)
+    i = 0
+    n = s.bytesize
+    while i < n
+      return false if s.getbyte(i).to_i < 32
+      i += 1
+    end
+    parse_value(s) == s
+  end
+
+  # whether Psych (YAML 1.1) may read s as a value other than a String, so
+  # that a dumped file loads the same on a host. A number, a date or a time
+  # starts with a digit, a sign or a dot, and yes, no, on and off are
+  # booleans there. A String quoted without need still loads as itself.
+  def self.other_value_in_psych?(s)
+    first = s.getbyte(0).to_i
+    return true if (48 <= first && first <= 57) || first == 43 || first == 45 || first == 46
+    word = s.downcase
+    word == "yes" || word == "no" || word == "on" || word == "off"
+  end
+
+  # a key is read up to its first : and a line starting with - is a list item
+  def self.plain_key?(s)
+    plain?(s) && !s.include?(":") && !s.start_with?("-")
+  end
+
+  HEX_DIGITS = "0123456789abcdef"
+
+  # s as a "..." scalar that parse_double_quoted reads back
+  def self.quote(s)
+    out = '"'
+    i = 0
+    n = s.bytesize
+    while i < n
+      c = s.getbyte(i).to_i
+      if c == 34 then out << '\\"'
+      elsif c == 92 then out << '\\\\'
+      elsif c == 10 then out << '\\n'
+      elsif c == 9 then out << '\\t'
+      elsif c == 13 then out << '\\r'
+      elsif c < 32 then out << '\\x' << HEX_DIGITS[c >> 4].to_s << HEX_DIGITS[c & 15].to_s
+      else out << s.byteslice(i, 1).to_s
+      end
+      i += 1
+    end
+    out << '"'
   end
 
   def self.count_leading_spaces(string)
@@ -176,8 +842,207 @@ module YAML
   end
 
   def self.split_key_value(string)
+    if quoted?(string)
+      e = quote_end(string)
+      if e && string.getbyte(e + 1) == 58 # a quoted key may hold a :
+        key = parse_value(string.byteslice(0, e + 1).to_s).to_s
+        return [key, string.byteslice(e + 2, string.bytesize - e - 2).to_s.strip]
+      end
+    end
     parts = string.split(':', 2)
-    [parts[0].strip, parts[1]&.strip]
+    key = parts[0].strip
+    key = parse_value(key).to_s if quoted?(key)
+    [key, parts[1]&.strip]
+  end
+
+  def self.quoted?(string)
+    first = string.getbyte(0)
+    first == 34 || first == 39
+  end
+
+  # the index of the quote that closes the quoted scalar string starts
+  # with; nil when none does
+  def self.quote_end(string)
+    q = string.getbyte(0)
+    i = 1
+    n = string.bytesize
+    while i < n
+      c = string.getbyte(i)
+      if c == 92 && q == 34 # an escape in "..."
+        i += 2
+      elsif c == q
+        return i unless q == 39 && string.getbyte(i + 1) == 39 # '' in '...'
+        i += 2
+      else
+        i += 1
+      end
+    end
+    nil
+  end
+
+  # whether the text of a list item is a `key: value` or `key:` mapping
+  # item; a quoted key is one when a : follows its closing quote
+  def self.mapping_item?(value)
+    if quoted?(value)
+      e = quote_end(value)
+      return false unless e && value.getbyte(e + 1) == 58 # :
+      c = value.getbyte(e + 2)
+      c.nil? || c == 32 || c == 9
+    else
+      value = strip_comment(value)
+      value.include?(': ') || value.include?(":\t") || value.end_with?(':')
+    end
+  end
+
+  # plain text up to a # after a space or a tab, which starts a comment
+  def self.strip_comment(value)
+    i = 1
+    n = value.bytesize
+    while i < n
+      if value.getbyte(i) == 35 # "#"
+        c = value.getbyte(i - 1)
+        return value.byteslice(0, i - 1).to_s.strip if c == 32 || c == 9
+      end
+      i += 1
+    end
+    value
+  end
+
+  # "..." with its escapes; nil when no quote closes it
+  def self.parse_double_quoted(value)
+    out = ""
+    i = 1
+    n = value.bytesize
+    while i < n
+      c = value.getbyte(i)
+      return out if c == 34
+      if c == 92 # backslash
+        i += 1
+        e = value.getbyte(i)
+        if e == 110 then out << "\n"
+        elsif e == 116 then out << "\t"
+        elsif e == 114 then out << "\r"
+        elsif e == 48 then out << "\0"
+        elsif e == 101 then out << "\e"
+        elsif e == 97 then out << "\a"
+        elsif e == 98 then out << "\b"
+        elsif e == 102 then out << "\f"
+        elsif e == 118 then out << "\v"
+        elsif e == 120 || e == 117 || e == 85 # \xXX \uXXXX \UXXXXXXXX
+          len = e == 120 ? 2 : (e == 117 ? 4 : 8)
+          hex = value.byteslice(i + 1, len).to_s
+          out << utf8_char(hex.to_i(16))
+          i += len
+        else
+          out << value.byteslice(i, 1).to_s
+        end
+      else
+        out << value.byteslice(i, 1).to_s
+      end
+      i += 1
+    end
+    nil
+  end
+
+  # '...' where '' stands for '; nil when no quote closes it
+  def self.parse_single_quoted(value)
+    out = ""
+    i = 1
+    n = value.bytesize
+    while i < n
+      c = value.getbyte(i)
+      if c == 39
+        return out unless value.getbyte(i + 1) == 39
+        out << "'"
+        i += 2
+        next
+      end
+      out << value.byteslice(i, 1).to_s
+      i += 1
+    end
+    nil
+  end
+
+  # [a, b] or {k: v}, items split at commas outside quotes and brackets;
+  # nil when nothing closes it
+  def self.parse_flow(value, close, anchors, aliases = true)
+    items = [] #: Array[String]
+    depth = 0
+    quote = 0
+    start = 1
+    i = 1
+    n = value.bytesize
+    while i < n
+      c = value.getbyte(i)
+      if quote != 0
+        if c == 92 && quote == 34
+          i += 1
+        elsif c == quote
+          quote = 0
+        end
+      elsif c == 34 || c == 39
+        quote = c
+      elsif c == 91 || c == 123
+        depth += 1
+      elsif (c == 93 || c == 125) && 0 < depth
+        depth -= 1
+      elsif c == close && depth == 0
+        items << value.byteslice(start, i - start).to_s
+        break
+      elsif c == 44 && depth == 0 # ,
+        items << value.byteslice(start, i - start).to_s
+        start = i + 1
+      end
+      i += 1
+    end
+    return nil if n <= i
+    # text after the closing bracket: a plain value, not a flow collection
+    rest = value.byteslice(i + 1, n - i - 1).to_s
+    return nil unless strip_comment(rest).strip.empty?
+    if close == 93
+      list = [] #: Array[untyped]
+      j = 0
+      while j < items.size
+        item = items[j].strip
+        # [] and the empty item after a trailing comma are no item
+        list << parse_value(item, anchors, aliases) unless item.empty? && j == items.size - 1
+        j += 1
+      end
+      list
+    else
+      hash = {} #: Hash[untyped, untyped]
+      j = 0
+      while j < items.size
+        item = items[j].strip
+        unless item.empty?
+          k, v = split_key_value(item)
+          assign(hash, k, v.nil? || v.empty? ? nil : parse_value(v, anchors, aliases))
+        end
+        j += 1
+      end
+      hash
+    end
+  end
+
+  # The UTF-8 character of codepoint cp. On mruby, Integer#chr gives a binary
+  # string from 0x80 on, which makes the string it is appended to binary too,
+  # so an escaped U+3042 would count 3 characters. mruby/c has no pack('U')
+  # and no encodings.
+  def self.utf8_char(cp)
+    if 0x10ffff < cp || (0xd800 <= cp && cp <= 0xdfff)
+      raise ArgumentError, "found invalid Unicode character escape code"
+    end
+    return [cp].pack('U') unless RUBY_ENGINE == "mruby/c"
+    if cp < 0x80
+      cp.chr
+    elsif cp < 0x800
+      (0xc0 | (cp >> 6)).chr + (0x80 | (cp & 0x3f)).chr
+    elsif cp < 0x10000
+      (0xe0 | (cp >> 12)).chr + (0x80 | ((cp >> 6) & 0x3f)).chr + (0x80 | (cp & 0x3f)).chr
+    else
+      (0xf0 | (cp >> 18)).chr + (0x80 | ((cp >> 12) & 0x3f)).chr +
+        (0x80 | ((cp >> 6) & 0x3f)).chr + (0x80 | (cp & 0x3f)).chr
+    end
   end
 
   def self.parse_list_item(string)
@@ -216,5 +1081,16 @@ module YAML
 
   def self.is_null?(string)
     string.downcase == 'null'
+  end
+end
+
+class Object
+  def self.yaml_tag(url)
+    YAML.add_tag(url, self)
+  end
+
+  # YAML.dump(self); the options are taken and not used, as dump's
+  def to_yaml(options = nil)
+    YAML.dump(self)
   end
 end

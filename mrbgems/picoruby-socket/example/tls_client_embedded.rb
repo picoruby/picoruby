@@ -5,6 +5,8 @@ require 'socket'
 
 HOST = 'api.example.com'
 PORT = 443
+# PEM file of the CA that signs the certificate of HOST
+CA_FILE = '/etc/ssl/ca.pem'
 
 puts "TLS client for embedded platforms"
 puts "Connecting to #{HOST}:#{PORT}..."
@@ -13,29 +15,15 @@ begin
   # Create SSL context
   ctx = SSLContext.new
 
-  # For embedded platforms, CA certificate must be loaded from memory
-  # Example: CA certificate embedded in flash memory
-  #
-  # In your code, define the CA certificate like this:
-  #   CA_CERT = <<~CERT
-  #     -----BEGIN CERTIFICATE-----
-  #     MIIDdzCCAl+gAwIBAgIEAgAAuTANBgkqhkiG9w0BAQUFADBaMQswCQYDVQQGEwJJ
-  #     ...
-  #     -----END CERTIFICATE-----
-  #   CERT
-  #
-  # Then get its address and size:
-  #   ca_addr = CA_CERT.object_id
-  #   ca_size = CA_CERT.bytesize
-  #   ctx.set_ca(ca_addr, ca_size)
+  # ca_file= reads the whole file into RAM.
+  # Use a file that contains only the necessary CA certificates.
+  # On RP2040 and RP2350, VERIFY_PEER does not verify the server
+  # certificate when no CA certificate is set.
+  ctx.ca_file = CA_FILE
+  ctx.verify_mode = SSLContext::VERIFY_PEER
 
-  # For testing without certificate validation:
-  ctx.verify_mode = SSLContext::VERIFY_NONE
-  puts "Warning: Certificate verification disabled"
-
-  # For production with certificate validation:
-  # ctx.verify_mode = SSLContext::VERIFY_PEER
-  # ctx.set_ca(ca_addr, ca_size)
+  # For a test without certificate verification, replace the two lines above:
+  # ctx.verify_mode = SSLContext::VERIFY_NONE
 
   # Create TCP connection
   tcp_sock = TCPSocket.new(HOST, PORT)

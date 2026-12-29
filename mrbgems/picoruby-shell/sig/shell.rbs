@@ -13,6 +13,7 @@ class Shell
 
   type device_t = GPIO | ADC | I2C | SPI | UART | PWM | CYW43::GPIO
   DeviceInstances: Hash[String, device_t | nil]
+  SYSTEM_ROOT: Array[String]
   def self.get_device: (:gpio, String | Symbol name) -> GPIO?
                      | (:adc,  String | Symbol name) -> ADC?
                      | (:i2c,  String | Symbol name) -> I2C?
@@ -62,6 +63,7 @@ class Shell
   private def _exit: (*untyped args) -> void
   private def _quit: (*untyped args) -> void
   private def _reboot: (*untyped args) -> void
+  private def _bootsel: (*untyped args) -> void
   private def _jobs: (*untyped args) -> void
   private def _fg: (*untyped args) -> void
   private def _bg: (*untyped args) -> void

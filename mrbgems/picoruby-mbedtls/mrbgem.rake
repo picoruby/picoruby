@@ -3,7 +3,7 @@ MRuby::Gem::Specification.new('picoruby-mbedtls') do |spec|
   spec.authors = ['HASUMI Hitoshi', 'Ryo Kajiwara']
   spec.summary = 'Mbed-TLS porting for PicoRuby'
 
-  spec.add_dependency 'picoruby-rng'
+  spec.add_dependency 'picoruby-random'
   spec.add_dependency 'picoruby-base64'
 
   MBEDTLS_VERSION = "v3.6.2"
@@ -18,8 +18,8 @@ MRuby::Gem::Specification.new('picoruby-mbedtls') do |spec|
       pico_sdk_dir = File.join(MRUBY_ROOT, pico_sdk_path)
 
       puts "Mbed TLS submodule is not initialized. Initializing it..."
-      sh "git", "-C", MRUBY_ROOT, "submodule", "update", "--init", pico_sdk_path
-      sh "git", "-C", pico_sdk_dir, "submodule", "update", "--init", "lib/mbedtls"
+      sh "git", "-C", MRUBY_ROOT, "submodule", "update", "--init", "--depth", "1", pico_sdk_path
+      sh "git", "-C", pico_sdk_dir, "submodule", "update", "--init", "--depth", "1", "lib/mbedtls"
     end
 
     unless File.file?(mbedtls_header)
@@ -40,11 +40,11 @@ MRuby::Gem::Specification.new('picoruby-mbedtls') do |spec|
       # Directory exists but not a git repo, remove and clone
       puts "mbedtls directory exists but is not a git repository. Removing and cloning..."
       FileUtils.rm_rf(mbedtls_dir)
-      sh "git clone -b #{MBEDTLS_VERSION} #{MBEDTLS_REPO} #{mbedtls_dir}"
+      sh "git clone --depth 1 -b #{MBEDTLS_VERSION} #{MBEDTLS_REPO} #{mbedtls_dir}"
     end
   else
     # Directory doesn't exist, clone it
-    sh "git clone -b #{MBEDTLS_VERSION} #{MBEDTLS_REPO} #{mbedtls_dir}"
+    sh "git clone --depth 1 -b #{MBEDTLS_VERSION} #{MBEDTLS_REPO} #{mbedtls_dir}"
   end
 
   # Helper method to create symlinks in our include directory

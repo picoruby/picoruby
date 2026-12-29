@@ -33,7 +33,10 @@ ROUTES = {
   "/#{js_filename}" => [js_filename, 'application/javascript', DIST],
   '/init.iife.js' => ['init.iife.js', 'application/javascript', DIST],
   "/#{wasm_filename}" => [wasm_filename, 'application/wasm', DIST],
-  "/#{wasm_map_filename}" => [wasm_map_filename, 'application/json', DIST]
+  "/#{wasm_map_filename}" => [wasm_map_filename, 'application/json', DIST],
+  # The gems of IRB that binding.irb of the debug build fetches
+  # (`rake wasm:irb_gems` makes the file)
+  '/irb-gems.json' => ['irb-gems.json', 'application/json', DIST]
 }
 
 ROUTES.each do |path, (filename, content_type, dir)|

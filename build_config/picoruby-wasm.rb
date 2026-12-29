@@ -22,10 +22,21 @@ MRuby::CrossBuild.new("picoruby-wasm#{ENV['PICORB_DEBUG'] ? '-debug' : ''}") do 
   conf.cc.defines << "MRB_INT32"
   conf.cc.defines << "MRB_WORD_BOXING"
   conf.cc.defines << "MRB_UTF8_STRING"
+  # No String length limit. mruby limits a String to 1 MiB on a platform
+  # that is not Linux, macOS or a BSD, and Emscripten is such a platform:
+  # an HTTP response body past 1 MiB raised ArgumentError. The wasm memory
+  # grows on demand, as on those hosts.
+  conf.cc.defines << "MRB_STR_LENGTH_MAX=0"
   # The method cache: mruby's default of 256 entries thrashes under a
   # browser app's class count (a VDOM diff spent a tenth of its time in
   # mrb_vm_find_method). Build-wide: the cache sits in mrb_state.
   conf.cc.defines << "MRB_METHOD_CACHE_SIZE=1024"
+  # No cap of 4096 dynamic symbols, and so no symbol GC, and no cap of
+  # 131072 elements on an Array, as the host build has: a large Ruby
+  # library (IRB and Prism in the debug build) needs both, and the wasm
+  # memory grows on demand
+  conf.cc.defines << "MRB_SYMBOL_MAX=0"
+  conf.cc.defines << "MRB_ARY_LENGTH_MAX=0"
 
   conf.cc.command = 'emcc'
   conf.linker.command = 'emcc'
@@ -38,6 +49,12 @@ MRuby::CrossBuild.new("picoruby-wasm#{ENV['PICORB_DEBUG'] ? '-debug' : ''}") do 
   # matching -sSUPPORT_LONGJMP=wasm.
   conf.cc.flags << "-fwasm-exceptions"
 
+  if ENV['PICORB_DEBUG']
+    # The defines that irb.gembox (below) needs, before any gem
+    conf.cc.defines << "MRB_USE_REFINEMENTS"
+    conf.cc.defines << "MRC_PRISM_SERIALIZATION"
+  end
+
   conf.picoruby(alloc_estalloc: false)
   # picoruby-aot: the gems that declare spec.aot (funicular's VDOM path
   # among them) compile their typed defs to C
@@ -46,12 +63,17 @@ MRuby::CrossBuild.new("picoruby-wasm#{ENV['PICORB_DEBUG'] ? '-debug' : ''}") do 
   conf.gembox "stdlib"
 
   if ENV['PICORB_DEBUG']
-    conf.cc.defines << "MRB_USE_DEBUG_HOOK"
     conf.gem gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-binding"
+    # CRuby's IRB, in the debug build only
+    conf.gembox "irb"
   end
   conf.gem gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-math"
   conf.gem gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-bigint"
   conf.gem core: 'picoruby-wasm'
+  if ENV['PICORB_DEBUG']
+    # Binding#irb: CRuby's IRB in the DevTools panel of the debugger
+    conf.gem core: 'picoruby-wasm-irb'
+  end
   conf.gem core: 'picoruby-indexeddb'
   conf.gem core: 'picoruby-funicular'
   conf.gem core: 'picoruby-markdown'

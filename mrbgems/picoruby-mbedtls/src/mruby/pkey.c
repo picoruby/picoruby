@@ -8,9 +8,11 @@
 #include "mruby/data.h"
 #include "mruby/variable.h"
 #include "mruby/error.h"
+#include "picoruby/nocopy.h"
 
 #include "pkey.h"
 #include "md_context.h" // for mrb_md_context_type
+#include "binary_str.h"
 
 static void
 mrb_pkey_free(mrb_state *mrb, void *ptr)
@@ -234,7 +236,7 @@ mrb_mbedtls_pkey_pkeybase_sign(mrb_state *mrb, mrb_value self)
     raise_pkey_error(mrb, ret);
   }
 
-  return mrb_str_new(mrb, (const char *)sig, sig_len);
+  return mbedtls_binary_str(mrb, sig, sig_len);
 }
 
 
@@ -243,6 +245,8 @@ gem_mbedtls_pkey_init(mrb_state *mrb, struct RClass *module_MbedTLS)
 {
   struct RClass *module_MbedTLS_PKey = mrb_define_module_under_id(mrb, module_MbedTLS, MRB_SYM(PKey));
   struct RClass *class_MbedTLS_PKey_PKeyBase = mrb_define_class_under_id(mrb, module_MbedTLS_PKey, MRB_SYM(PKeyBase), mrb->object_class);
+  /* mbedtls has no copy of a pk context; RSA and EC inherit this */
+  picorb_define_nocopy(mrb, class_MbedTLS_PKey_PKeyBase);
   mrb_define_method_id(mrb, class_MbedTLS_PKey_PKeyBase, MRB_SYM(sign),   mrb_mbedtls_pkey_pkeybase_sign, MRB_ARGS_REQ(2));
   mrb_define_method_id(mrb, class_MbedTLS_PKey_PKeyBase, MRB_SYM(verify), mrb_mbedtls_pkey_pkeybase_verify, MRB_ARGS_REQ(3));
 

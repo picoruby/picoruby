@@ -23,7 +23,14 @@ A gem declares in its `mrbgem.rake` that it is to be compiled:
 spec.aot = true                 # the typed methods
 spec.aot_include_widened = true # the widened ones as well
 spec.aot_exclude = %w[PSG::Driver#debug_dump]   # these stay in the irep
+spec.aot_procs_do_not_wait = %w[Keyboard#handle_mt_key]   # its Procs never wait
 ```
+
+A method that runs a Proc it did not write (`yield`, `@callback.call`)
+stays in the irep: a wait in the Proc cannot give the CPU away under a
+C frame. The same holds for a method that calls a method of the
+application behind `respond_to?` (a lifecycle hook).
+`aot_procs_do_not_wait` compiles the named methods anyway.
 
 A target turns the machinery on. Without `conf.aot` a declaration
 changes nothing:
@@ -32,6 +39,7 @@ changes nothing:
 conf.aot                                     # the Spinel submodule, built in place
 conf.aot path: "/path/to/spinel"             # an explicit binary
 conf.gem(core: 'picoruby-json') { |g| g.aot = false }   # opt out
+conf.gem(github: "someone/picoruby-foo") { |g| g.aot = true }   # a gem outside mrbgems/
 ```
 
 Spinel is the submodule `lib/spinel` of this gem. Initialize it once:

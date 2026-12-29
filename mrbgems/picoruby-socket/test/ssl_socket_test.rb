@@ -17,6 +17,26 @@ class SSLSocketTest < Picotest::Test
     assert_true(methods.include?(:verify_mode))
   end
 
+  # The TLS library context has no copy (issue #614)
+  def test_ssl_context_cannot_be_copied
+    ctx = SSLContext.new
+    assert_raise(TypeError) { ctx.dup }
+    assert_raise(TypeError) { ctx.clone } if ctx.respond_to?(:clone)
+    assert_equal(SSLContext::VERIFY_PEER, ctx.verify_mode)
+  end
+
+  # A copy would share the TLS session (issue #614). SSLSocket.new does
+  # no handshake, so a plain server is enough.
+  def test_ssl_socket_cannot_be_copied
+    server = TCPServer.new("127.0.0.1", 18138)
+    client = TCPSocket.new("127.0.0.1", 18138)
+    ssl = SSLSocket.new(client, SSLContext.new)
+    assert_raise(TypeError) { ssl.dup }
+    assert_raise(TypeError) { ssl.clone } if ssl.respond_to?(:clone)
+    assert_equal(18138, ssl.remote_port)
+    server.close
+  end
+
   def test_ssl_socket_methods_exist
     # Ruby-defined methods should be visible
     methods = SSLSocket.instance_methods
@@ -32,9 +52,10 @@ class SSLSocketTest < Picotest::Test
     assert_true(methods.include?(:ssl_context))
   end
 
-  def test_ssl_socket_inherits_from_basic_socket
-    # SSLSocket should inherit from BasicSocket
-    assert_true(SSLSocket.ancestors.include?(BasicSocket))
+  def test_ssl_socket_has_the_io_compatible_methods
+    # BasicSocket::IOCompat holds read/write/gets/puts; SSLSocket takes it
+    # whether or not it inherits BasicSocket (it does not where sockets are IO)
+    assert_true(SSLSocket.ancestors.include?(BasicSocket::IOCompat))
   end
 
   def test_ssl_socket_io_compatible_methods_exist

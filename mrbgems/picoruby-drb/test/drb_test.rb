@@ -18,6 +18,11 @@ class DRbTest < Picotest::Test
     end
   end
 
+  # DRbError descends from RuntimeError, as CRuby's does
+  def test_drb_error_is_a_runtime_error
+    assert_equal RuntimeError, DRb::DRbError.superclass
+  end
+
   def test_drb_uri_parsing
     skip "DRbServer is not available on WASM" if wasm?
     uri = "druby://localhost:8787"
@@ -54,5 +59,49 @@ class DRbTest < Picotest::Test
 
     assert_equal obj1, obj2
     assert obj1 != obj3
+  end
+
+  class Pipe
+    attr_reader :data
+
+    def initialize
+      @data = ""
+    end
+
+    def write(str)
+      @data << str
+      str.bytesize
+    end
+  end
+
+  # The server sends an error in its place, which has to be all there is
+  def test_reply_that_cannot_be_dumped_sends_nothing
+    skip "mruby/c raises another error" if RUBY_ENGINE == "mruby/c"
+    pipe = Pipe.new
+    message = DRb::DRbMessage.new(pipe)
+    assert_raise(TypeError) { message.send_reply(true, Proc.new {}) }
+    assert_equal "", pipe.data
+    message.send_reply(false, "x")
+    assert_equal false, Marshal.load(pipe.data.byteslice(4, pipe.data.getbyte(3)))
+  end
+
+  # The connection of a browser stays open for the next request
+  def test_request_that_cannot_be_dumped_sends_nothing
+    skip "mruby/c raises another error" if RUBY_ENGINE == "mruby/c"
+    pipe = Pipe.new
+    message = DRb::DRbMessage.new(pipe)
+    assert_raise(TypeError) { message.send_request(nil, :echo, [1, Proc.new {}]) }
+    assert_equal "", pipe.data
+  end
+
+  def test_request_fields
+    pipe = Pipe.new
+    DRb::DRbMessage.new(pipe).send_request(:ref, :add, [1, "b"])
+    expected = ""
+    [:ref, "add", 2, 1, "b", nil].each do |field|
+      data = Marshal.dump(field)
+      expected << [data.bytesize].pack("N") << data
+    end
+    assert_equal expected.bytes, pipe.data.bytes
   end
 end

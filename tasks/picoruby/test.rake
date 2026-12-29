@@ -19,7 +19,7 @@ namespace :test do
   end
 
   desc "run all tests"
-  task :all => ["gems:steep", "gems:picoruby", "gems:femtoruby", "gems:wasm"]
+  task :all => ["gems:steep", "gems:picoruby", "gems:host", "gems:femtoruby", "gems:wasm"]
 
   task :build_femtoruby_test do
     puts "Building test runner with femtoruby-test.rb..."
@@ -55,6 +55,13 @@ namespace :test do
     desc "run test for a gem on PicoRuby"
     task :picoruby, [:specified_gem] do |t, args|
       unless run_test_for_gems('picoruby', specified_gems(args))
+        exit 1
+      end
+    end
+
+    desc "run test for a gem on the host build (build_config/default.rb, without picoruby-vfs)"
+    task :host, [:specified_gem] do |t, args|
+      unless run_test_for_gems('host', specified_gems(args))
         exit 1
       end
     end
@@ -175,7 +182,6 @@ def run_aot_twin(gems, vm_type = 'picoruby')
 end
 
 def run_test_for_gems(vm_type, specified_gem)
-  all_success = true
   gems = collect_gems(vm_type, specified_gem)
   if gems.empty?
     puts "No gems found for testing."
@@ -189,6 +195,9 @@ def run_test_for_gems(vm_type, specified_gem)
   elsif vm_type == 'picoruby32'
     # A cross build of the host (picoruby32-test.rb) lands under its own name
     ENV['PICORB_TEST_TARGET_VM'] = File.expand_path("./build/picoruby32-test/bin/picoruby")
+  elsif vm_type == 'host'
+    # default.rb renamed to host-test (create_temp_build_config)
+    ENV['PICORB_TEST_TARGET_VM'] = File.expand_path("./build/host-test/bin/picoruby")
   else
     # The test configs are named builds (picoruby-test.rb, femtoruby-test.rb)
     # and land under their own names, apart from build/host.
@@ -203,25 +212,41 @@ def run_test_for_gems(vm_type, specified_gem)
   # gem whose mrbgem.rake needs that binary's gem set (picoruby-vfs orders
   # itself after mruby-dir and mruby-io). TEST_TASK cannot serve: it is set
   # in every process of a test run, the gem collection included.
+  # The host binary is built without TEST_TASK: under it a gem adds its
+  # test-only dependencies (picoruby-sqlite3 adds picoruby-vfs), and the
+  # binary would no longer be the host build.
+  env_prefix = vm_type == 'host' ? "env -u TEST_TASK " : ""
   unless ENV['SKIP_BUILD']
-    sh "PICORB_DEBUG=1 PICORB_TEST_BINARY=1 MRUBY_CONFIG=#{config_path} rake clean"
-    sh "PICORB_DEBUG=1 PICORB_TEST_BINARY=1 MRUBY_CONFIG=#{config_path} rake all"
+    sh "#{env_prefix}PICORB_DEBUG=1 PICORB_TEST_BINARY=1 MRUBY_CONFIG=#{config_path} rake clean"
+    sh "#{env_prefix}PICORB_DEBUG=1 PICORB_TEST_BINARY=1 MRUBY_CONFIG=#{config_path} rake all"
   end
+  failed = {}
   gems.each do |gem|
-    unless run_picotest_runner(gem, [])
-      all_success = false
-    end
-  rescue
-    all_success = false
+    runner = run_picotest_runner(gem, [])
+    failed[gem[:name]] = runner if runner
+  rescue => e
+    failed[gem[:name]] = e
   end
-  unless all_success
-    print Picotest::RED
-    puts "Some tests failed. Please check the output above."
-    print Picotest::RESET
-  end
-  return all_success
+  print_failed_gems(failed) unless failed.empty?
+  return failed.empty?
 ensure
   File.unlink(config_path) if config_path && File.exist?(config_path)
+end
+
+# Repeat the failures at the bottom: a gem's own summary is far above, with
+# the output of the gems after it in between. failed: gem name => its runner,
+# or the exception that stopped it.
+def print_failed_gems(failed)
+  puts "#{Picotest::RED}Some tests failed:#{Picotest::RESET}"
+  failed.each do |name, cause|
+    puts
+    puts "#{Picotest::RED}#{name}#{Picotest::RESET}"
+    if cause.is_a?(Picotest::Runner)
+      cause.print_errors
+    else
+      puts "#{Picotest::RED}  #{cause.class}: #{cause.message}#{Picotest::RESET}"
+    end
+  end
 end
 
 def collect_gems(vm_type, specified_gem = nil)
@@ -233,7 +258,7 @@ def collect_gems(vm_type, specified_gem = nil)
   build = create_test_collection_build(vm_type)
   gems_dir = File.expand_path("#{MRUBY_ROOT}/mrbgems/")
   gems = []
-  Dir.glob(["#{gems_dir}/picoruby-*", "#{gems_dir}/mruby-*"]).map do |gem_path|
+  Dir.glob(["#{gems_dir}/picoruby-*", "#{gems_dir}/mruby-*", "#{gems_dir}/picoruby-aot/fixtures/picoruby-*"]).map do |gem_path|
     next unless Dir.exist?("#{gem_path}/test")
     # Upstream mruby gems vendored as git submodules (e.g. mruby-compiler)
     # are used as-is; their test/ directories hold mrbtest-style tests, not
@@ -251,12 +276,13 @@ def collect_gems(vm_type, specified_gem = nil)
     else
       next
     end
-    spec = load_test_gem_spec(build, name)
+    dir = File.dirname(gem_path) == gems_dir ? nil : gem_path
+    spec = load_test_gem_spec(build, name, dir)
     next unless spec
     next unless gem_supported_for_test_target?(spec, vm_type)
     test_rbfiles = collect_test_rbfiles(spec, gem_path, vm_type)
     next if test_rbfiles.empty?
-    gems << {name: name, require_name: spec.require_name, test_rbfiles: test_rbfiles, spec: spec}
+    gems << {name: name, require_name: spec.require_name, test_rbfiles: test_rbfiles, spec: spec, dir: dir}
   end
   resolve_gem_conflicts_for_test_target(build, gems, vm_type, specified_gem)
 end
@@ -298,10 +324,10 @@ def configure_test_collection_build(conf, vm_type)
   end
 end
 
-def load_test_gem_spec(build, name)
+def load_test_gem_spec(build, name, dir = nil)
   return build.gems[name] if build.gems[name]
 
-  spec = build.gem core: name
+  spec = build.gem(dir ? { gemdir: dir } : { core: name })
   spec&.setup
   spec
 rescue => e
@@ -430,6 +456,40 @@ def wasm_build_config_gem_names
   end
 end
 
+# The gems of build_config/default.rb, transitive dependencies included.
+# The config declares the build "host", which the config this rake process
+# loaded may have declared already, so a copy under another name is
+# evaluated. Without TEST_TASK, as the host binary is built.
+def host_build_config_gem_names
+  @host_build_config_gem_names ||= begin
+    config_path = File.expand_path("#{MRUBY_ROOT}/build_config/default.rb")
+    target_name = "host-test-collection"
+    content = host_config_renamed(File.read(config_path), target_name)
+    saved_test_task = ENV.delete('TEST_TASK')
+    MRuby.targets.delete(target_name)
+    begin
+      eval(content, TOPLEVEL_BINDING, config_path)
+      build = MRuby.targets[target_name]
+      if build
+        build.gems.setup(build)
+        build.gems.map(&:name)
+      else
+        []
+      end
+    ensure
+      ENV['TEST_TASK'] = saved_test_task if saved_test_task
+      MRuby.targets.delete(target_name)
+    end
+  end
+end
+
+# default.rb with its build "host" named name instead
+def host_config_renamed(content, name)
+  renamed = content.sub(/^MRuby::Build\.new do \|conf\|$/, "MRuby::Build.new('#{name}') do |conf|")
+  raise "build_config/default.rb: no `MRuby::Build.new do |conf|` line to rename" if renamed == content
+  renamed
+end
+
 def gem_supported_for_test_target?(spec, vm_type)
   return false if vm_type != 'wasm' && depends_on_gem?(spec.build, spec, 'picoruby-wasm')
   return false if vm_type == 'femtoruby' && depends_on_gem?(spec.build, spec, 'picoruby-mruby')
@@ -446,6 +506,11 @@ def gem_supported_for_test_target?(spec, vm_type)
   # dependencies included), so hardware gems (uart, gpio, ...) that never build
   # for WASM are skipped instead of being compiled into one big emcc binary.
   return false if vm_type == 'wasm' && !wasm_build_config_gem_names.include?(spec.name)
+  # host tests the gems of build_config/default.rb as that config has them.
+  # A gem whose suite runs over picoruby-vfs (picoruby-sqlite3 adds it under
+  # TEST_TASK) is left to test:gems:picoruby: the host build has no vfs.
+  return false if vm_type == 'host' && !host_build_config_gem_names.include?(spec.name)
+  return false if vm_type == 'host' && depends_on_gem?(spec.build, spec, 'picoruby-vfs')
 
   true
 end
@@ -519,6 +584,8 @@ def create_temp_build_config(base_config_name, gems, vm_type = nil)
   # Handle wasm-test specially since it uses a different base config
   if vm_type == 'wasm'
     base_config_name = 'picoruby-wasm-test.rb'
+  elsif vm_type == 'host'
+    base_config_name = 'default.rb'
   end
 
   base_config_path = File.expand_path("#{MRUBY_ROOT}/build_config/#{base_config_name}")
@@ -529,7 +596,8 @@ def create_temp_build_config(base_config_name, gems, vm_type = nil)
   aot = ENV['PICORB_AOT'] && vm_type != 'femtoruby'
   # PICORB_AOT_WIDENED=1 also compiles the defs Spinel widened to untyped.
   aot_flags = ENV['PICORB_AOT_WIDENED'] ? "g.aot = true; g.aot_include_widened = true" : "g.aot = true"
-  gem_line = ->(gem) { aot ? "conf.gem(core: '#{gem[:name]}') { |g| #{aot_flags} }" : "conf.gem core: '#{gem[:name]}'" }
+  source = ->(gem) { gem[:dir] ? "gemdir: '#{gem[:dir]}'" : "core: '#{gem[:name]}'" }
+  gem_line = ->(gem) { aot ? "conf.gem(#{source.call(gem)}) { |g| #{aot_flags} }" : "conf.gem #{source.call(gem)}" }
   if vm_type == 'wasm'
     # The gems under test go in after the wasm config's own gems and
     # gemboxes: a gem added before conf.picoruby initializes before the
@@ -544,6 +612,13 @@ def create_temp_build_config(base_config_name, gems, vm_type = nil)
       injection_text += "  conf.gems.each do |g|\n    next unless #{names.inspect}.include?(g.name)\n    #{aot_flags}\n  end\n"
     end
     config_content.sub!(/^end$/, injection_text + "end")
+  elsif vm_type == 'host'
+    # The gems under test are the host build's own
+    # (gem_supported_for_test_target?), so only the runner's gem goes in. A
+    # build of its own name, so that the rake clean of a test run leaves
+    # build/host alone.
+    config_content = host_config_renamed(config_content, "host-test")
+    config_content.sub!(/^end$/, "  conf.gem core: 'picoruby-picotest'\nend")
   else
     injection_point = /conf\.(femtoruby|picoruby)/
     injection_text = gems.map { |gem| gem_line.call(gem) }.join("\n  ") + "\n  "
@@ -556,14 +631,15 @@ def create_temp_build_config(base_config_name, gems, vm_type = nil)
   config_file.path
 end
 
+# The runner when a test of the gem failed, nil otherwise
 def run_picotest_runner(gem, load_files)
   gem_name = gem[:name]
-  gem_dir = File.expand_path("#{MRUBY_ROOT}/mrbgems/#{gem_name}")
+  gem_dir = gem[:dir] || File.expand_path("#{MRUBY_ROOT}/mrbgems/#{gem_name}")
   test_dir = File.join(gem_dir, 'test')
 
   unless Dir.exist?(test_dir)
     puts "WARNING: Test directory not found for #{gem_name}. Skipping."
-    return true
+    return nil
   end
 
   lib_name = gem[:require_name] || gem_name.sub(/^picoruby-/, '')
@@ -578,5 +654,5 @@ def run_picotest_runner(gem, load_files)
 
   runner = Picotest::Runner.new(test_dir, tmpdir: "/tmp", require_name: lib_name, load_files: load_files, load_path: gem_dir, entries: gem[:test_rbfiles])
   error_count = runner.run
-  return error_count == 0
+  return 0 < error_count ? runner : nil
 end

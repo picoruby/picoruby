@@ -154,7 +154,8 @@ class Rapicco
       raise "Slides must be more than 2 pages"
     end
     # @type var config: Hash[String, String]
-    config = YAML.load(yaml)
+    # No front matter loads as nil
+    config = YAML.load(yaml) || {}
     sprite_author = config["sprite"] || "hasumikin"
     @rapiko = Rapicco::Sprite.new(:rapiko, sprite_author)
     came_pos = @camerlengo&.pos

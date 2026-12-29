@@ -2,7 +2,7 @@ require 'marshal'
 
 module DRb
   # Errors
-  class DRbError < StandardError; end
+  class DRbError < RuntimeError; end
   class DRbConnError < DRbError; end
   class DRbBadURI < DRbError; end
   class DRbUnknownError < DRbError

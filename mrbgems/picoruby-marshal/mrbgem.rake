@@ -13,5 +13,7 @@ MRuby::Gem::Specification.new('picoruby-marshal') do |spec|
     spec.add_dependency 'mruby-pack', gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-pack"
   elsif build.femtoruby?
     spec.add_dependency 'picoruby-pack'
+    # Object#object_id, which dump tells an Array or a Hash by
+    spec.add_dependency 'picoruby-metaprog'
   end
 end

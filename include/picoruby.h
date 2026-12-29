@@ -33,9 +33,9 @@
 #define PICORB_ESTALLOC_MRUBYC_INIT(heap, size) ((void)0)
 #endif
 
-#define picorb_vm_init()  do { \
-  PICORB_ESTALLOC_MRUBYC_INIT(vm_heap, HEAP_SIZE); \
-  mrbc_init(vm_heap, HEAP_SIZE); \
+#define picorb_vm_init(heap, size)  do { \
+  PICORB_ESTALLOC_MRUBYC_INIT(heap, size); \
+  mrbc_init(heap, size); \
   vm = mrbc_vm_open(NULL); \
   picoruby_init_require(vm); \
 } while(0)
@@ -84,6 +84,7 @@ static inline void picorb_free(mrbc_vm *vm, void *ptr)
 
 void picoruby_init_require(mrbc_vm *vm);
 bool picoruby_load_model_by_name(const char *gem);
+bool picoruby_require(mrbc_vm *vm, const char *gem);
 
 #elif defined(PICORB_VM_MRUBY)
 
@@ -120,8 +121,8 @@ bool picoruby_load_model_by_name(const char *gem);
 #endif
 
 #if defined(PICORB_ALLOC_ESTALLOC)
-#define picorb_vm_init()  do { \
-  vm = mrb_open_with_custom_alloc(vm_heap, HEAP_SIZE); \
+#define picorb_vm_init(heap, size)  do { \
+  vm = mrb_open_with_custom_alloc(heap, size); \
   if (MRB_OPEN_FAILURE(vm)) { \
     fprintf(stderr, "%s: Invalid mrb_state, exiting mruby\n", *argv); \
     mrb_print_error(vm); /* a gem init raised; handles NULL */ \
@@ -131,7 +132,8 @@ bool picoruby_load_model_by_name(const char *gem);
   global_mrb = vm; \
 } while(0)
 #else
-#define picorb_vm_init()  do { \
+#define picorb_vm_init(heap, size)  do { \
+  (void)(heap); (void)(size); \
   vm = mrb_open(); \
   if (MRB_OPEN_FAILURE(vm)) { \
     fprintf(stderr, "%s: Invalid mrb_state, exiting mruby\n", *argv); \
@@ -173,6 +175,8 @@ bool picoruby_load_model_by_name(const char *gem);
 
 // created in mruby/src/load.c
 mrb_irep *mrb_read_irep(mrb_state *mrb, const uint8_t *bin);
+// in mruby/src/state.c; mruby/irep.h is not included (see MRUBY_IREP_H above)
+void mrb_irep_decref(mrb_state *mrb, mrb_irep *irep);
 
 mrb_value mrb_task_run(mrb_state *mrb);
 

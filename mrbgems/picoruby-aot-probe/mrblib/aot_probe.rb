@@ -358,4 +358,46 @@ module AOTProbe
       delta
     end
   end
+
+# A loop of n turns, each making a String it drops, with a String the
+# first turn made kept in a local to the end. The generated C must let
+# the dropped Strings go while the loop runs (the GC arena is restored
+# at each turn) and keep the local through the turns after.
+  def self.churn(n)
+    i = 0
+    kept = "none"
+    while i < n
+      s = "turn #{i}"
+      kept = s if i == 0
+      i += 1
+    end
+    kept
+  end
+
+  # As churn, and calls gauge.measure one time after the last turn, before
+  # the method returns: the gauge sees what the loop still keeps alive.
+  # (A def that yields, or calls a `call`, stays in the irep.)
+  def self.churn_then(n, gauge)
+    i = 0
+    kept = "none"
+    while i < n
+      s = "turn #{i}"
+      kept = s if i == 0
+      i += 1
+    end
+    gauge.measure
+    kept
+  end
+
+  # As churn, keeping the first turn's String in a parameter: a write in
+  # the loop goes to the parameter's own C variable.
+  def self.churn_param(s, n)
+    i = 0
+    while i < n
+      t = "turn #{i}"
+      s = t if i == 0
+      i += 1
+    end
+    s
+  end
 end

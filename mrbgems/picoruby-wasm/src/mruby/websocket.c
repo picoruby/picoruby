@@ -7,6 +7,7 @@
 #include "mruby/string.h"
 #include "mruby/variable.h"
 #include "mruby/hash.h"
+#include "picoruby/nocopy.h"
 
 #include "task.h"
 
@@ -376,6 +377,8 @@ mrb_websocket_init(mrb_state *mrb)
   struct RClass *module_JS = mrb_define_module_id(mrb, MRB_SYM(JS));
   class_WebSocket = mrb_define_class_under_id(mrb, module_JS, MRB_SYM(WebSocket), mrb->object_class);
   MRB_SET_INSTANCE_TT(class_WebSocket, MRB_TT_DATA);
+  /* a copy would share the connection */
+  picorb_define_nocopy(mrb, class_WebSocket);
 
   mrb_define_method_id(mrb, class_WebSocket, MRB_SYM(initialize), mrb_websocket_initialize, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_WebSocket, MRB_SYM(send), mrb_websocket_send, MRB_ARGS_REQ(1));

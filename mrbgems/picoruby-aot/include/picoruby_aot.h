@@ -117,8 +117,16 @@ aot_method_is(mrb_state *mrb, mrb_value recv, mrb_sym mid, mrb_func_t f)
    value whose owner may let go of it (an element shift or pop removed,
    an instance variable a later write replaces) is pushed to the arena at
    the read, which protects it until the outermost cfunc returns to the
-   VM. An immediate (Integer, Symbol, nil, true, false) needs nothing. */
-static inline mrb_value
+   VM. An immediate (Integer, Symbol, nil, true, false) needs nothing.
+   A while loop protects its locals at every turn, and -Os left this a
+   call: always inline, so an immediate costs one test. */
+#if defined(__GNUC__) || defined(__clang__)
+#define AOT_ALWAYS_INLINE inline __attribute__((always_inline))
+#else
+#define AOT_ALWAYS_INLINE inline
+#endif
+
+static AOT_ALWAYS_INLINE mrb_value
 aot_protect(mrb_state *mrb, mrb_value v)
 {
   if (!mrb_immediate_p(v)) mrb_gc_protect(mrb, v);

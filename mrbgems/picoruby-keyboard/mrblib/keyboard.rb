@@ -35,6 +35,7 @@ class Keyboard
     @repush_threshold_ms = 200  # Repush threshold for double-tap-hold
     @keys_pressed = {}          # Track physically pressed keys: {[row, col] => true}
     @active_keys = {}           # Track active keys with their resolved keycode/modifier: {[row, col] => {keycode:, modifier:}}
+    @press_keycodes = {}        # Keycode resolved at press, reused on release: {[row, col] => keycode}
 
     # Combo key management
     @combos = []                # [{keycodes: [...], action: keycode_or_symbol}, ...]
@@ -207,8 +208,20 @@ class Keyboard
       mark_other_key_pressed
     end
 
-    # Resolve keycode AND modifier from layers
-    keycode, modifier = resolve_key(row, col)
+    # Resolve keycode AND modifier from layers on press, and release the
+    # same key on release. Resolving again on release would pick up a key
+    # from another layer if the layer changed while the key was held, and
+    # the key resolved at press would never be released (stuck modifier
+    # or a key repeating on the host).
+    # The release does not use the modifier: @active_keys is cleared by
+    # position and the event carries current_modifier.
+    if pressed
+      keycode, modifier = resolve_key(row, col)
+      @press_keycodes[key_pos] = keycode
+    else
+      keycode = @press_keycodes.delete(key_pos) || resolve_keycode(row, col)
+      modifier = 0
+    end
 
     # Handle special layer keycodes
     # Note: MT must be checked before LT because MT_BASE is within LT range
@@ -241,7 +254,9 @@ class Keyboard
     end
 
     # Combo handling (before normal key processing)
-    # Resolve keycode for combo detection (may use reference layer)
+    # Resolve keycode for combo detection (may use reference layer).
+    # Unlike keycode above, this is resolved again on release, but the
+    # release is matched by position (combo_buffer_has?), not by keycode.
     combo_keycode = resolve_keycode_for_combo(row, col)
 
     if pressed && is_combo_keycode?(combo_keycode)

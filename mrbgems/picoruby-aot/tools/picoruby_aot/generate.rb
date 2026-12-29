@@ -14,16 +14,21 @@ module PicorubyAot
   class Generator
     Entry = Struct.new(:file, :scope, :name, :singleton, :private, :node, :strip_node, :status, :reason, :cfunc)
 
-    # `deps` are the PicoRuby gems this gem depends on (GemInfo, the
+    # `deps` are the other gems of the build (GemInfo, else the
     # transitive closure): their defs take part in the wait search, so a
     # call into a dependency that suspends the task (JS::Promise#await in
     # picoruby-wasm) keeps the caller in the irep.
-    def initialize(gem, typemap, exclude: [], include_widened: false, deps: [])
+    # `procs_do_not_wait` names the defs whose Procs the gem knows not to
+    # wait (see exclude_proc_runners).
+    def initialize(gem, typemap, exclude: [], include_widened: false, deps: [], procs_do_not_wait: [])
       @gem = gem
       @types = typemap
       @exclude = exclude
+      @procs_do_not_wait = procs_do_not_wait
       @include_widened = include_widened
       @depth_cuts = 0    # how often declared_type hit its depth bound (see its cache)
+      @declared_open = {}.compare_by_identity # declared_type's nodes in progress -> their depth in the search
+      @declared_low = 0  # the outermost node in progress that the current answer met again
       @entries = []
       @aliased = []   # [name, singleton, scopes] named when the irep loads
       # Every class and module the gem and its dependencies define, with
@@ -200,11 +205,33 @@ module PicorubyAot
       # value, each value for its receiver... and the same nodes come up
       # again from every read. An answer cut short by the depth bound is
       # not kept; a full one asked from another depth would differ.
+      #
+      # A node asked again while its own answer is being worked out is a
+      # cycle (`x = x + 1` reads x through its own write): it declares
+      # nothing there. An answer that met a node further out holds only
+      # inside that node's search and is not kept either; the node the
+      # cycle started from keeps its answer. Without that, every node of
+      # a cycle ran to the depth bound again from every read, and the wait
+      # search over a build's gems took 18 s per gem.
       @declared_cache ||= {}.compare_by_identity
       return @declared_cache[node] if @declared_cache.key?(node)
+      if (at = @declared_open[node])
+        @declared_low = at if at < @declared_low
+        return nil
+      end
+      at = @declared_open.size
+      @declared_open[node] = at
+      outer_low = @declared_low
+      @declared_low = at
       cut = @depth_cuts
-      t = declared_type_uncached(node, def_node, self_singleton, scope, depth)
-      @declared_cache[node] = t if @depth_cuts == cut
+      begin
+        t = declared_type_uncached(node, def_node, self_singleton, scope, depth)
+      ensure
+        @declared_open.delete(node)
+        low = @declared_low
+        @declared_low = low < outer_low ? low : outer_low
+      end
+      @declared_cache[node] = t if @depth_cuts == cut && low >= at
       t
     end
 
@@ -789,48 +816,208 @@ module PicorubyAot
       wrappers = @dep_entries.select { |e| calls[e].any? { |c| direct_wait?(e, c) } }
       # Each call is resolved once, to :direct or to the defs whose wait it
       # inherits; the fixpoint below then reads only `waits`. (Resolving
-      # inside the fixpoint cost 14 s on funicular.)
+      # inside the fixpoint cost 14 s on funicular.) The third element
+      # says whether the target is known (a bare call to a def of this
+      # class, or a receiver the source settles), for exclude_proc_runners.
       @by_name = Hash.new { |h, k| h[k] = [] }
       all.each { |o| @by_name[o.name] << o }
       resolved = {}.compare_by_identity
       all.each do |e|
         resolved[e] = calls[e].map do |call|
-          next [call, :direct] if direct_wait?(e, call)
+          next [call, :direct, false] if direct_wait?(e, call)
           name = call.name.to_s
           recv = call.receiver
           argc = call_argc(call)
           # A bare call to a def of this class goes there and nowhere else.
           if recv.nil? || recv.is_a?(Prism::SelfNode)
             target = by_label["#{e.scope}#{e.singleton ? '.' : '#'}#{name}"]
-            next [call, [target]] if target
+            next [call, [target], true] if target
           end
           # Otherwise every def the call can reach: if one waits, assume
           # this call does too.
           singleton, scopes = resolve_receiver(e.file, recv, e.singleton, e.scope, e.node)
           if e.status == :foreign && scopes.nil?
-            next [call, wrappers.select { |o| o.name == name && accepts?(o, argc) }]
+            next [call, wrappers.select { |o| o.name == name && accepts?(o, argc) }, false]
           end
-          [call, reachable_defs(name, singleton, scopes, argc)]
+          [call, reachable_defs(name, singleton, scopes, argc), !scopes.nil?]
         end
       end
       loop do
         changed = false
         all.each do |e|
           next if waits[e]
-          hit = resolved[e].find { |_, deps| deps == :direct || deps.any? { |o| waits[o] } }
+          hit = resolved[e].find { |_, deps, _| deps == :direct || deps.any? { |o| waits[o] } }
           next unless hit
           waits[e] = hit[0]
           changed = true
         end
         break unless changed
       end
-      @by_name = nil
-      @search_entries = nil
       waits.each do |e, call|
         next unless e.status == :candidate
         e.status = :irep
         e.reason = "waits for the scheduler (#{call.name} at line #{call.location.start_line}); a cfunc cannot yield to other tasks"
       end
+      @by_name = nil
+      @search_entries = nil
+      exclude_proc_runners(all, resolved)
+    end
+
+    # A Proc that a cfunc calls runs under the cfunc's C frame, and a wait
+    # in it cannot give the CPU to other tasks. The wait search sees the
+    # code of the gem and its dependencies only, so a def that runs a Proc
+    # it did not write stays in the irep:
+    #
+    # - the Proc its caller gives (`yield`, a call on its &block or on a
+    #   parameter, its &block passed on). A caller that writes the block
+    #   has the block searched as part of its own body, so the callers do
+    #   not follow.
+    # - any other value's `call` (`@callback.call`): a Proc stored by
+    #   someone the search does not see. Every def that reaches it stays in
+    #   the irep too, through a call whose target is known (a bare or self
+    #   call, or a receiver the source settles); a call on an unknown
+    #   receiver does not follow, or a search by name would take in most
+    #   of the gem (`gsub`, `+`).
+    #
+    # A method that the application defines is the same case: the gem
+    # calls it, and the build does not have its code (see
+    # application_method_call). A def that calls one stays in the irep, and
+    # so does every def that reaches it, as for a stored Proc.
+    #
+    # The defs the gem names in `aot_procs_do_not_wait` run their Procs
+    # and call the application's methods as cfuncs: the gem knows that
+    # the code given there does not wait.
+    #
+    # `resolved` is the wait search's: def -> [call, targets, known].
+    def exclude_proc_runners(all, resolved)
+      def_names = {}
+      all.each { |e| def_names[e.name] = true }
+      runs = {}.compare_by_identity
+      all.each do |e|
+        next if @procs_do_not_wait.include?(label_of(e))
+        found = proc_run(e)
+        unless found && found[0] == :stored
+          app = application_method_call(resolved[e], def_names)
+          found = [:application, app] if app
+        end
+        runs[e] = found if found
+      end
+      # def -> [the call, true when the def makes the call itself]
+      stored = {}.compare_by_identity
+      runs.each { |e, (kind, node)| stored[e] = [node, true, kind] if kind == :stored || kind == :application }
+      loop do
+        changed = false
+        all.each do |e|
+          next if stored[e]
+          hit = resolved[e].find { |_, deps, known| known && deps.any? { |o| stored[o] } }
+          next unless hit
+          stored[e] = [hit[0], false, stored[hit[1].find { |o| stored[o] }][2]]
+          changed = true
+        end
+        break unless changed
+      end
+      @entries.each do |e|
+        next unless e.status == :candidate
+        kind, node = runs[e]
+        if kind == :caller
+          e.status = :irep
+          e.reason = "runs its caller's block (#{proc_call_name(node)} at line #{node.location.start_line}); a block that a cfunc calls cannot yield to other tasks"
+        elsif (s = stored[e])
+          node, direct, kind = s
+          e.status = :irep
+          e.reason =
+            if kind == :application
+              "#{direct ? 'calls' : 'reaches'} a method of the application (#{proc_call_name(node)} at line #{node.location.start_line}); a method that a cfunc calls cannot yield to other tasks"
+            else
+              "#{direct ? 'runs' : 'reaches'} a Proc it did not write (#{proc_call_name(node)} at line #{node.location.start_line}); a Proc that a cfunc calls cannot yield to other tasks"
+            end
+        end
+      end
+    end
+
+    # The first call in a def to a method that the application defines,
+    # else nil. The gem calls such a method (a lifecycle hook) but the
+    # build has no code for it, so the wait search cannot tell whether it
+    # waits. Three things name one:
+    #
+    # - the def asks the same receiver `respond_to?(:name)`: the method
+    #   may be absent, so the gem does not define it;
+    # - the RBS of the build declares a `def name`: the gem expects it;
+    # - no def of the build has this name.
+    #
+    # A duck test of a core method (`list.include?` behind
+    # `list.respond_to?(:include?)`) has no declaration in the RBS of the
+    # build, and a method of a dependency has a def.
+    #
+    # `calls` are the def's calls as the wait search resolved them
+    # ([call, targets, known]); `def_names` has the name of every def of
+    # the gem and its dependencies.
+    def application_method_call(calls, def_names)
+      asked = {}
+      calls.each do |call, _, _|
+        next unless call.name == :respond_to?
+        arg = call.arguments&.arguments&.first
+        next unless arg.is_a?(Prism::SymbolNode)
+        name = arg.unescaped
+        next if def_names[name] || !@rbs.declares_def?(name)
+        asked[[receiver_key(call.receiver), name]] = true
+      end
+      return nil if asked.empty?
+      found = calls.find { |call, _, _| asked[[receiver_key(call.receiver), call.name.to_s]] }
+      found && found[0]
+    end
+
+    # A receiver as a key: nil for a bare call and for self.
+    def receiver_key(recv)
+      recv.nil? || recv.is_a?(Prism::SelfNode) ? nil : recv.slice
+    end
+
+    def label_of(e)
+      "#{e.scope}#{e.singleton ? '.' : '#'}#{e.name}"
+    end
+
+    def proc_call_name(node)
+      node.is_a?(Prism::YieldNode) ? "yield" : node.name.to_s
+    end
+
+    # The first place where def `e` runs a Proc it did not write:
+    # [:caller, node] for the Proc its caller gives, [:stored, node] for
+    # another value's `call`, else nil.
+    def proc_run(e)
+      params = param_names(e.node)
+      blk = e.node.parameters&.block&.name
+      stack = [e.node.body]
+      until stack.empty?
+        n = stack.pop
+        next unless n
+        case n
+        when Prism::YieldNode
+          return [:caller, n]
+        when Prism::CallNode
+          r = n.receiver
+          local = r.is_a?(Prism::LocalVariableReadNode) ? r.name : nil
+          if local && blk && local == blk && %i[call [] yield].include?(n.name)
+            return [:caller, n]
+          elsif n.name == :call && local && params.include?(local)
+            return [:caller, n]
+          elsif n.name == :call && r && !r.is_a?(Prism::SelfNode)
+            return [:stored, n]
+          end
+          if n.block.is_a?(Prism::BlockArgumentNode)
+            x = n.block.expression
+            return [:caller, n] if x.nil? || (blk && x.is_a?(Prism::LocalVariableReadNode) && x.name == blk)
+          end
+        end
+        stack.concat(n.compact_child_nodes.reverse)
+      end
+      nil
+    end
+
+    def param_names(def_node)
+      ps = def_node.parameters
+      return [] unless ps
+      (ps.requireds + ps.optionals + [ps.rest] + ps.posts + ps.keywords + [ps.keyword_rest, ps.block])
+        .compact.filter_map { |p| p.respond_to?(:name) ? p.name : nil }
     end
 
     def collect_calls(node, acc)

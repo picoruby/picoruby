@@ -34,6 +34,11 @@ CRuby (Rake)                          Target VM (FemtoRuby / PicoRuby)
 5. Runner parses stdout    <--------  (stdout with JSON after separator)
    - Collects results
    - Summarizes pass/fail
+   |
+   v
+6. print_failed_gems()
+   - Repeats the failures of
+     all gems at the bottom
 ```
 
 ## File Roles
@@ -59,6 +64,7 @@ Conditionally requires files based on `RUBY_ENGINE`:
 - Generates a temporary Ruby script for the target VM
 - Spawns the target VM as a subprocess (`IO.popen`)
 - Parses JSON output and prints summary
+- Prints only the failures again on request (`print_errors`)
 
 ### `double.rb` — Stub/mock support (target VM only)
 

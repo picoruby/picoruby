@@ -138,7 +138,7 @@ class QuectelCellular
 
     def send(host, port, data)
       command!("AT+QIOPEN=1,0,\"UDP\",\"#{host}\",#{port},0,0", 'OK', nil, 150)
-      command!("AT+QISEND=0,#{data.length}", '>')
+      command!("AT+QISEND=0,#{data.bytesize}", '>')
       command!(data, 'SEND OK')
     end
   end
@@ -182,14 +182,14 @@ class QuectelCellular
     def post(domain, path, body, headers = {})
       url = "https://#{domain}#{path}"
       command!("AT+QIACT?", '+QIACT: 1,1,1,', nil, 10)
-      command!("AT+QHTTPURL=#{url.length},80", '>')
+      command!("AT+QHTTPURL=#{url.bytesize},80", '>')
       command!(url, 'OK', nil, 10)
       postdata = [
         "POST #{path} HTTP/1.1\r\n",
         "Host: #{domain}\r\n",
         "User-Agent: #{@user_agent}\r\n",
         "Accept: */*\r\n",
-        "Content-Length: #{body.length}\r\n",
+        "Content-Length: #{body.bytesize}\r\n",
       ]
       header_keys = headers.keys
       hi = 0
@@ -200,11 +200,11 @@ class QuectelCellular
       end
       postdata << "\r\n"
       postdata << body
-      # Calculate length of postdata
+      # The module counts bytes, not characters
       data_length = 0
       li = 0
       while li < postdata.size
-        data_length += postdata[li].length
+        data_length += postdata[li].bytesize
         li += 1
       end
       command!("AT+QHTTPPOST=#{data_length},80,80", 'CONNECT')
@@ -218,8 +218,15 @@ class QuectelCellular
       if res.include?("NO CARRIER") || res.include?("CME ERROR")
         raise "Post error: #{res}"
       end
-      command!('AT+QHTTPREAD=80', 'OK')
-      (log = @log.last) ? log[:res] : ""
+      # The answer is CONNECT, the response, OK and then "+QHTTPREAD: <err>".
+      # Do not wait for "OK": the status line "HTTP/1.1 200 OK" has it too,
+      # and the body would be cut.
+      command!('AT+QHTTPREAD=80', '+QHTTPREAD:', '+CME ERROR')
+      res = (log = @log.last) ? log[:res] : ""
+      unless res.include?('+QHTTPREAD: 0')
+        raise "Read error: #{res}"
+      end
+      res
     end
   end
 end

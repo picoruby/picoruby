@@ -1,0 +1,4 @@
+# The constants of Encoding hold names in this form on the mruby VM
+class Encoding::Name < String
+  def name: () -> String
+end

@@ -274,7 +274,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   # before the submodule's include directory, which may hold older generated
   # headers of its own.
   ${PICORUBY_ROOT}/build/prism/include
-  ${PICORUBY_ROOT}/mrbgems/mruby-compiler/lib/prism/include
+  ${PICORUBY_ROOT}/mrbgems/mruby-compiler/vendor/prism/include
   ${PICORUBY_ROOT}/build/${MRUBY_CONFIG}/include
   ${PICORUBY_ROOT}/mrbgems/picoruby-socket/include
 

@@ -1,0 +1,17 @@
+# The parsers of CRuby's time.rb (mrblib/time.rb). The public ones are
+# declared in picoruby-time's sig, where their stubs are.
+class Time
+  VERSION: String
+  ZoneOffset: Hash[String, Integer]
+  LeapYearMonthDays: Array[Integer]
+  CommonYearMonthDays: Array[Integer]
+  MonthValue: Hash[String, Integer]
+
+  # private
+  def self.zone_utc?: (String zone) -> bool
+  def self.force_zone!: (Time t, String? zone, ?Integer? offset) -> void
+  def self.month_days: (Integer y, Integer m) -> Integer
+  def self.apply_offset: (Integer year, Integer mon, Integer day, Integer hour, Integer min, Integer sec, Integer off) -> [Integer, Integer, Integer, Integer, Integer, Integer]
+  def self.make_time: (String date, Integer? year, Integer? yday, Integer? mon, Integer? day, Integer? hour, Integer? min, Integer? sec, Rational? sec_fraction, String? zone, Time? now) -> Time
+  def self._xmlschema: (Regexp pattern, String time) -> Time?
+end

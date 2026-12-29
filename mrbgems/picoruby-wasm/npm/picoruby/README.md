@@ -19,7 +19,7 @@ The `@debug` tag points to the latest versioned debug build. The `@head-debug` t
 
 All published packages expose the runtime from the `dist/` path. For `@latest`, `@head`, and versioned production packages, `dist/` contains the production build. For `@X.Y.Z-debug`, `@debug`, and `@head-debug`, `dist/` contains the debug build.
 
-Maintainers build local artifacts with `rake wasm:prod` and `rake wasm:debug`. These tasks write to `npm/picoruby/dist` and `npm/picoruby/debug`. Use `rake wasm:npm:publish` to publish the versioned production and debug packages. Use `rake wasm:npm:publish_head` to publish the HEAD production and debug packages.
+Maintainers build local artifacts with `rake wasm:build_prod` and `rake wasm:build_debug`. These tasks write to `npm/picoruby/dist` and `npm/picoruby/debug`. For a release, run `rake wasm:build_release_binaries`, and then use `rake wasm:npm:publish` to publish the versioned production and debug packages. `rake wasm:npm:publish` does not build: it stops when the artifacts are not of the current version and commit. Use `rake wasm:npm:publish_head` to build and publish the HEAD production and debug packages.
 
 ## Quick Start
 

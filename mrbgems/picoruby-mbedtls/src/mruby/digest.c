@@ -7,6 +7,7 @@
 #include "digest.h"
 #include "md.h"
 #include "md_context.h"
+#include "binary_str.h"
 
 struct mrb_data_type mrb_md_context_type = {
   "MdContext", mrb_md_context_free,
@@ -68,9 +69,39 @@ mrb_mbedtls_digest_finish(mrb_state *mrb, mrb_value self)
     mrb_free(mrb, output);
     mrb_raise(mrb, E_RUNTIME_ERROR, "mbedtls_digest_finish failed");
   }
-  mrb_value ret_value = mrb_str_new(mrb, (const char *)output, (mrb_int)out_len);
+  mrb_value ret_value = mbedtls_binary_str(mrb, output, out_len);
   mrb_free(mrb, output);
   return ret_value;
+}
+
+/* dup and clone: the copy takes a context of its own with the input so
+ * far, so a digest of the copy leaves the original going (Digest#digest
+ * of picoruby-digest) */
+static mrb_value
+mrb_mbedtls_digest_init_copy(mrb_state *mrb, mrb_value copy)
+{
+  mrb_value src;
+  mrb_get_args(mrb, "o", &src);
+  if (mrb_obj_equal(mrb, copy, src)) return copy;
+  if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
+    mrb_raise(mrb, E_TYPE_ERROR, "initialize_copy should take same class object");
+  }
+  unsigned char *from = (unsigned char *)mrb_data_get_ptr(mrb, src, &mrb_md_context_type);
+  if (from == NULL) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "uninitialized MbedTLS::Digest");
+  }
+  unsigned char *old = (unsigned char *)DATA_PTR(copy);
+  if (old != NULL) {
+    mrb_md_context_free(mrb, old);
+    DATA_PTR(copy) = NULL;
+  }
+  unsigned char *ctx = (unsigned char *)mrb_malloc(mrb, MbedTLS_digest_instance_size());
+  if (MbedTLS_digest_clone(ctx, from) != DIGEST_SUCCESS) {
+    mrb_free(mrb, ctx);
+    mrb_raise(mrb, E_RUNTIME_ERROR, "mbedtls_md_clone failed");
+  }
+  mrb_data_init(copy, ctx, &mrb_md_context_type);
+  return copy;
 }
 
 void
@@ -83,4 +114,5 @@ gem_mbedtls_digest_init(mrb_state *mrb, struct RClass *module_MbedTLS)
   mrb_define_method_id(mrb, class_MbedTLS_Digest, MRB_SYM(initialize),  mrb_mbedtls_digest_initialize, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MbedTLS_Digest, MRB_SYM(update),      mrb_mbedtls_digest_update, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MbedTLS_Digest, MRB_SYM(finish),      mrb_mbedtls_digest_finish, MRB_ARGS_NONE());
+  mrb_define_private_method_id(mrb, class_MbedTLS_Digest, MRB_SYM(initialize_copy), mrb_mbedtls_digest_init_copy, MRB_ARGS_REQ(1));
 }

@@ -128,9 +128,15 @@ mrb_stop_scan(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_gap_connect(mrb_state *mrb, mrb_value self)
 {
+  /* The address is 6 bytes of binary, which may hold 0x00: "s", not "z"
+   * (that raised "string contains null byte" for such an address) */
   const char *addr;
+  mrb_int addr_len;
   mrb_int addr_type;
-  mrb_get_args(mrb, "zi", &addr, &addr_type);
+  mrb_get_args(mrb, "si", &addr, &addr_len, &addr_type);
+  if (addr_len != 6) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "address must be 6 bytes");
+  }
   uint8_t res = BLE_central_gap_connect((const uint8_t *)addr, (uint8_t)addr_type);
   return mrb_int_value(mrb, res);
 }
