@@ -37,6 +37,8 @@ end
 class MatchData
   # the match ran by byte: begin, end and offset are byte offsets
   def __bytes?: () -> bool
+  # a sub or gsub with a String pattern made it: no named group
+  def __literal?: () -> bool
   # the C method behind [] for a group number or name, typed as the core
   # signature of MatchData#[] types it
   def __aref_group: (MatchData::capture group) -> String

@@ -59,11 +59,28 @@ module MRuby
       set_build_info
     end
 
+    # The commit the source is of: [timestamp, branch, hash]. A tarball of
+    # `rake rbenv:tarball` has no .git, and has a REVISION file in its
+    # place. The file comes first: git would answer for an outer repository
+    # that the tarball was unpacked in. The file is not in the repository.
+    def commit_info
+      revision_file = "#{MRUBY_ROOT}/REVISION"
+      if File.file?(revision_file)
+        info = File.read(revision_file).scan(/^(\w+)=(.*)$/).to_h
+        seconds = info["timestamp"].to_i
+        branch = info["branch"].to_s
+        commit_hash = info["hash"].to_s
+      else
+        seconds = `git log -1 --format=%ct`.to_i
+        branch = `git branch --show-current`.strip
+        commit_hash = `git log -1 --format=%h`.strip
+      end
+      [Time.at(seconds).utc.strftime('%Y-%m-%dT%H:%M:%SZ'), branch, commit_hash]
+    end
+
     def set_build_info
       return if cc.defines.any? { _1.start_with?("MRC_COMMIT_TIMESTAMP=") }
-      timestamp = Time.at(`git log -1 --format=%ct`.to_i).utc.strftime('%Y-%m-%dT%H:%M:%SZ')
-      branch = `git branch --show-current`.strip
-      commit_hash = `git log -1 --format=%h`.strip
+      timestamp, branch, commit_hash = commit_info
       cc.defines << "MRC_COMMIT_TIMESTAMP=\\\"#{timestamp}\\\""
       cc.defines << "MRC_COMMIT_BRANCH=\\\"#{branch}\\\""
       cc.defines << "MRC_COMMIT_HASH=\\\"#{commit_hash}\\\""
@@ -179,8 +196,7 @@ module MRuby
       cc.defines << "PICORB_VM_MRUBY"
       cc.defines << "MRB_USE_TASK_SCHEDULER"
 
-      timestamp = Time.at(`git log -1 --format=%ct`.to_i).utc.strftime('%Y-%m-%dT%H:%M:%SZ')
-      commit_hash = `git log -1 --format=%h`.strip
+      timestamp, _branch, commit_hash = commit_info
       build_date = Time.now.utc.strftime("%Y-%m-%d")
 
       File.write(
@@ -220,8 +236,7 @@ module MRuby
         cc.defines << define if cc.defines.none? { _1.start_with? key }
       end
 
-      timestamp = Time.at(`git log -1 --format=%ct`.to_i).utc.strftime('%Y-%m-%dT%H:%M:%SZ')
-      commit_hash = `git log -1 --format=%h`.strip
+      timestamp, _branch, commit_hash = commit_info
       build_date = Time.now.utc.strftime("%Y-%m-%d")
 
       File.write(

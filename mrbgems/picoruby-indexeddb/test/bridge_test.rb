@@ -288,4 +288,21 @@ class IndexedDBBridgeTest < Picotest::Test
       assert_equal(size_before, JS::Object::CALLBACKS.size)
     end
   end
+
+  # JavaScript strings may hold half of a surrogate pair, which JSON.stringify
+  # writes as an escape that JSON.parse refuses.
+  def test_js_to_ruby_replaces_lone_surrogates
+    JS.global.eval(<<~'JS')
+      globalThis.__loneSurrogates = {
+        list: ["x\ud800y", "\udc00", "\ud800\ud83d\ude00"],
+        "k\ud800": "\\ud800"
+      };
+    JS
+    store = IndexedDB::Store.new(nil, "items")
+    expected = {
+      "list" => ["x\u{FFFD}y", "\u{FFFD}", "\u{FFFD}\u{1F600}"],
+      "k\u{FFFD}" => "\\ud800"
+    }
+    assert_equal(expected, store.js_to_ruby(JS.global[:__loneSurrogates]))
+  end
 end

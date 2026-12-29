@@ -11,7 +11,7 @@ MRuby::Build.new do |conf|
   conf.cc.defines << "PICORB_PLATFORM_POSIX"
 
   conf.cc.defines << "MRB_INT64"
-  conf.cc.defines << "MRB_NO_BOXING"
+  conf.cc.defines << "MRB_WORD_BOXING"
   conf.cc.defines << "MRB_UTF8_STRING"
   # no cap of 4096 dynamic symbols, and so no symbol GC: a large library
   # interns more, and the host has the memory
@@ -24,6 +24,9 @@ MRuby::Build.new do |conf|
   # Module#refine and using: IRB refines Binding for its completion (see
   # irb.gembox)
   conf.cc.defines << "MRB_USE_REFINEMENTS"
+  # `nil?` as a condition calls the method, for a class that redefines it.
+  # Without this, `if x.nil?` tests for nil itself, which is faster
+  conf.cc.defines << "MRC_CALL_NIL_P"
 
   # the libc allocator instead of estalloc: estalloc's heap is a fixed block
   # of 6,400 KB unless PICORUBY_HEAP_SIZE says otherwise, and a large library
@@ -118,6 +121,8 @@ MRuby::Build.new do |conf|
   conf.gem core: "picoruby-bigdecimal"
   # CRuby's openssl, the parts over Mbed TLS (mruby VM only: Digest)
   conf.gem core: "picoruby-openssl"
+  # and its OpenSSL::SSL, over the OpenSSL that picoruby-socket links
+  conf.gem core: "picoruby-openssl-ssl"
   # CRuby's zlib over the gem's own deflate (mruby VM only)
   conf.gem core: "picoruby-zlib"
   # CRuby's Pathname

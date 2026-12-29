@@ -18,6 +18,8 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <netdb.h>
 #include <arpa/inet.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -53,21 +55,68 @@ check_port(mrb_state *mrb, mrb_int port)
   }
 }
 
-/* TCPSocket.__connect(host, port) -> fd, connected; SocketError otherwise */
+/* The address to bind a socket to before it connects; host NULL is any
+ * address of this host */
+static void
+local_sockaddr(mrb_state *mrb, struct sockaddr_in *addr, const char *host, mrb_int port)
+{
+  memset(addr, 0, sizeof(*addr));
+  addr->sin_family = AF_INET;
+  addr->sin_port = htons((uint16_t)port);
+  addr->sin_addr.s_addr = htonl(INADDR_ANY);
+  if (!host || inet_pton(AF_INET, host, &addr->sin_addr) == 1) return;
+
+  struct addrinfo hints, *res = NULL;
+  memset(&hints, 0, sizeof(hints));
+  hints.ai_family = AF_INET;
+  hints.ai_socktype = SOCK_STREAM;
+  int err = getaddrinfo(host, NULL, &hints, &res);
+  if (err != 0 || !res) {
+    mrb_raisef(mrb, E_SOCKET_ERROR, "getaddrinfo(\"%s\"): %s", host, gai_strerror(err));
+  }
+  addr->sin_addr = ((struct sockaddr_in *)res->ai_addr)->sin_addr;
+  freeaddrinfo(res);
+}
+
+/* TCPSocket.__connect(host, port, local_host, local_port) -> fd, connected;
+ * SocketError otherwise. With both of the local ones nil the system picks
+ * this end's address. */
 static mrb_value
 socket_io_s_connect(mrb_state *mrb, mrb_value klass)
 {
-  const char *host;
-  mrb_int port;
+  const char *host, *local_host;
+  mrb_int port, local_port = 0;
+  mrb_value local_port_arg;
+  struct sockaddr_in local;
   picorb_socket_t sock;
 
-  mrb_get_args(mrb, "zi", &host, &port);
+  mrb_get_args(mrb, "ziz!o", &host, &port, &local_host, &local_port_arg);
   check_port(mrb, port);
+  bool bind_local = local_host || !mrb_nil_p(local_port_arg);
+  if (bind_local) {
+    if (!mrb_nil_p(local_port_arg)) local_port = mrb_as_int(mrb, local_port_arg);
+    check_port(mrb, local_port);
+    /* all that can raise comes before there is a descriptor to close */
+    local_sockaddr(mrb, &local, local_host, local_port);
+  }
   if (!TCPSocket_create(mrb, &sock)) {
     mrb_raise(mrb, E_RUNTIME_ERROR, "failed to create socket");
   }
-  /* the port closes the descriptor when the connection fails */
+  if (bind_local) {
+    int on = 1;
+    /* as CRuby: a port left in TIME_WAIT can be used again */
+    setsockopt(sock.fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+    if (bind(sock.fd, (struct sockaddr *)&local, sizeof(local)) < 0) {
+      int e = errno;
+      close(sock.fd);
+      errno = e;
+      mrb_sys_fail(mrb, "bind(2)");
+    }
+  }
   if (!TCPSocket_connect(mrb, &sock, host, (int)port)) {
+    /* the port closes the descriptor of a connection that failed, and not
+       when it refuses the arguments (port 0) */
+    if (0 <= sock.fd) close(sock.fd);
     mrb_raisef(mrb, E_SOCKET_ERROR, "%s", sock.errmsg[0] ? sock.errmsg : "failed to connect");
   }
   return mrb_int_value(mrb, sock.fd);
@@ -180,6 +229,167 @@ socket_io_s_shutdown(mrb_state *mrb, mrb_value klass)
     mrb_sys_fail(mrb, "shutdown");
   }
   return mrb_int_value(mrb, 0);
+}
+
+/* n as a C int; RangeError when it does not fit */
+static int
+to_c_int(mrb_state *mrb, mrb_int n)
+{
+  int i = (int)n;
+  if ((mrb_int)i != n) {
+    mrb_raisef(mrb, E_RANGE_ERROR, "integer %i too big to convert to 'int'", n);
+  }
+  return i;
+}
+
+/* BasicSocket.__setsockopt(fd, level, optname, optval) -> 0; optval is an
+ * Integer, true, false, or a String of the bytes of the value */
+static mrb_value
+socket_io_s_setsockopt(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int fd, level, optname;
+  mrb_value optval;
+  const void *value;
+  socklen_t len;
+  int n;
+
+  mrb_get_args(mrb, "iiio", &fd, &level, &optname, &optval);
+  if (mrb_string_p(optval)) {
+    value = RSTRING_PTR(optval);
+    len = (socklen_t)RSTRING_LEN(optval);
+  }
+  else {
+    if (mrb_true_p(optval)) n = 1;
+    else if (mrb_false_p(optval)) n = 0;
+    else if (mrb_integer_p(optval)) n = to_c_int(mrb, mrb_integer(optval));
+    else mrb_raise(mrb, E_TYPE_ERROR, "optval must be an Integer, true, false or a String");
+    value = &n;
+    len = sizeof(n);
+  }
+  if (setsockopt((int)fd, to_c_int(mrb, level), to_c_int(mrb, optname), value, len) < 0) {
+    mrb_sys_fail(mrb, "setsockopt(2)");
+  }
+  return mrb_int_value(mrb, 0);
+}
+
+/* BasicSocket.__getsockopt(fd, level, optname) -> the bytes of the value */
+static mrb_value
+socket_io_s_getsockopt(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int fd, level, optname;
+  char buf[256];
+  socklen_t len = sizeof(buf);
+
+  mrb_get_args(mrb, "iii", &fd, &level, &optname);
+#ifdef SO_GET_FILTER
+  /* Linux takes len as a count of 8-byte instructions here, not of bytes,
+   * so a long filter would not fit buf */
+  if (level == SOL_SOCKET && optname == SO_GET_FILTER) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "SO_GET_FILTER is not supported");
+  }
+#endif
+  if (getsockopt((int)fd, to_c_int(mrb, level), to_c_int(mrb, optname), buf, &len) < 0) {
+    mrb_sys_fail(mrb, "getsockopt(2)");
+  }
+  return mrb_str_new(mrb, buf, len);
+}
+
+/* BasicSocket.__address_family(fd) -> AF_INET, AF_UNIX, ... */
+static mrb_value
+socket_io_s_address_family(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int fd;
+  struct sockaddr_storage addr;
+  socklen_t len = sizeof(addr);
+
+  mrb_get_args(mrb, "i", &fd);
+  memset(&addr, 0, sizeof(addr));
+  if (getsockname((int)fd, (struct sockaddr *)&addr, &len) < 0) {
+    mrb_sys_fail(mrb, "getsockname(2)");
+  }
+  return mrb_int_value(mrb, addr.ss_family);
+}
+
+/* BasicSocket.__int_bytes(n) -> the bytes of a C int */
+static mrb_value
+socket_io_s_int_bytes(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int i;
+  mrb_get_args(mrb, "i", &i);
+  int n = to_c_int(mrb, i);
+  return mrb_str_new(mrb, (const char *)&n, sizeof(n));
+}
+
+/* BasicSocket.__bytes_int(bytes) -> the C int they are */
+static mrb_value
+socket_io_s_bytes_int(mrb_state *mrb, mrb_value klass)
+{
+  const char *p;
+  mrb_int len;
+  int n;
+  mrb_get_args(mrb, "s", &p, &len);
+  if (len != (mrb_int)sizeof(n)) {
+    mrb_raisef(mrb, E_TYPE_ERROR, "size differ.  expected as sizeof(int)=%i but %i", (mrb_int)sizeof(n), len);
+  }
+  memcpy(&n, p, sizeof(n));
+  return mrb_int_value(mrb, n);
+}
+
+/* The levels and options of setsockopt that this platform has */
+static void
+sockopt_constants_init(mrb_state *mrb)
+{
+  struct RClass *constants =
+    mrb_module_get_under_id(mrb, mrb_class_get_id(mrb, MRB_SYM(Socket)), MRB_SYM(Constants));
+  /* #name: these are macros (see mrb_init_socket_constants) */
+#define SOCKOPT_CONST(name) \
+  mrb_define_const(mrb, constants, #name, mrb_int_value(mrb, name))
+  SOCKOPT_CONST(SOL_SOCKET);
+  SOCKOPT_CONST(SO_REUSEADDR);
+#ifdef SO_REUSEPORT
+  SOCKOPT_CONST(SO_REUSEPORT);
+#endif
+  SOCKOPT_CONST(SO_KEEPALIVE);
+  SOCKOPT_CONST(SO_BROADCAST);
+  SOCKOPT_CONST(SO_LINGER);
+  SOCKOPT_CONST(SO_RCVBUF);
+  SOCKOPT_CONST(SO_SNDBUF);
+  SOCKOPT_CONST(SO_RCVTIMEO);
+  SOCKOPT_CONST(SO_SNDTIMEO);
+  SOCKOPT_CONST(SO_TYPE);
+  SOCKOPT_CONST(SO_ERROR);
+  SOCKOPT_CONST(TCP_NODELAY);
+#ifdef TCP_KEEPIDLE
+  SOCKOPT_CONST(TCP_KEEPIDLE);
+#endif
+#ifdef TCP_KEEPINTVL
+  SOCKOPT_CONST(TCP_KEEPINTVL);
+#endif
+#ifdef TCP_KEEPCNT
+  SOCKOPT_CONST(TCP_KEEPCNT);
+#endif
+#ifdef IP_TOS
+  SOCKOPT_CONST(IP_TOS);
+#endif
+#ifdef IP_TTL
+  SOCKOPT_CONST(IP_TTL);
+#endif
+#ifdef IP_MULTICAST_IF
+  SOCKOPT_CONST(IP_MULTICAST_IF);
+#endif
+#ifdef IP_MULTICAST_TTL
+  SOCKOPT_CONST(IP_MULTICAST_TTL);
+#endif
+#ifdef IP_MULTICAST_LOOP
+  SOCKOPT_CONST(IP_MULTICAST_LOOP);
+#endif
+#ifdef IP_ADD_MEMBERSHIP
+  SOCKOPT_CONST(IP_ADD_MEMBERSHIP);
+#endif
+#ifdef IP_DROP_MEMBERSHIP
+  SOCKOPT_CONST(IP_DROP_MEMBERSHIP);
+#endif
+#undef SOCKOPT_CONST
 }
 
 /* Socket.gethostname -> the host's name, as gethostname(2) has it */
@@ -1040,6 +1250,7 @@ socket_io_init(mrb_state *mrb, struct RClass *basic_socket_class)
   struct RClass *tcp_socket_class, *tcp_server_class, *udp_socket_class;
 
   io_fallbacks_init(mrb);
+  sockopt_constants_init(mrb);
 
   mrb_define_class_method_id(mrb, mrb_class_get_id(mrb, MRB_SYM(Socket)), MRB_SYM(gethostname), socket_io_s_gethostname, MRB_ARGS_NONE());
 
@@ -1047,6 +1258,11 @@ socket_io_init(mrb_state *mrb, struct RClass *basic_socket_class)
   mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__sockname), socket_io_s_sockname, MRB_ARGS_REQ(1));
   mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM_Q(__ready), socket_io_s_ready_p, MRB_ARGS_REQ(1));
   mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__shutdown), socket_io_s_shutdown, MRB_ARGS_REQ(2));
+  mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__setsockopt), socket_io_s_setsockopt, MRB_ARGS_REQ(4));
+  mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__getsockopt), socket_io_s_getsockopt, MRB_ARGS_REQ(3));
+  mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__int_bytes), socket_io_s_int_bytes, MRB_ARGS_REQ(1));
+  mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__address_family), socket_io_s_address_family, MRB_ARGS_REQ(1));
+  mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__bytes_int), socket_io_s_bytes_int, MRB_ARGS_REQ(1));
   mrb_define_private_method_id(mrb, basic_socket_class, MRB_SYM(__rbuf_size), socket_rbuf_size, MRB_ARGS_NONE());
   mrb_define_private_method_id(mrb, basic_socket_class, MRB_SYM(__rbuf_index), socket_rbuf_index, MRB_ARGS_REQ(1));
   mrb_define_private_method_id(mrb, basic_socket_class, MRB_SYM(__rbuf_fill), socket_rbuf_fill, MRB_ARGS_NONE());
@@ -1059,7 +1275,7 @@ socket_io_init(mrb_state *mrb, struct RClass *basic_socket_class)
 
   /* no instance type of their own: IO's (MRB_TT_CDATA) is inherited */
   tcp_socket_class = mrb_define_class_id(mrb, MRB_SYM(TCPSocket), basic_socket_class);
-  mrb_define_class_method_id(mrb, tcp_socket_class, MRB_SYM(__connect), socket_io_s_connect, MRB_ARGS_REQ(2));
+  mrb_define_class_method_id(mrb, tcp_socket_class, MRB_SYM(__connect), socket_io_s_connect, MRB_ARGS_REQ(4));
 
   tcp_server_class = mrb_define_class_id(mrb, MRB_SYM(TCPServer), basic_socket_class);
   mrb_define_class_method_id(mrb, tcp_server_class, MRB_SYM(__listen), socket_io_s_listen, MRB_ARGS_REQ(3));

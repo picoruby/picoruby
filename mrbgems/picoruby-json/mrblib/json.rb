@@ -24,7 +24,7 @@ module JSON
   module Common
     def expect(byte)
       if @json.getbyte(@index) != byte
-        raise JSON::JSONError.new("Expected '#{byte.chr}' at index #{@index}, but got '#{@json.byteslice(@index, 1)}'")
+        raise JSON::ParserError.new("Expected '#{byte.chr}' at index #{@index}, but got '#{@json.byteslice(@index, 1)}'")
       end
       @index += 1
     end
@@ -59,7 +59,7 @@ module JSON
     def expect_sequence(sequence)
       len = sequence.bytesize
       if @json.byteslice(@index, len) != sequence
-        raise JSON::JSONError.new("Expected '#{sequence}' at index #{@index}")
+        raise JSON::ParserError.new("Expected '#{sequence}' at index #{@index}")
       end
       @index += len
     end
@@ -176,24 +176,34 @@ module JSON
     end
   end
 
-  # parse(source, symbolize_names: false) -> the value. The other options
-  # of CRuby's parse (max_nesting, allow_nan, create_additions, freeze)
-  # are accepted and ignored.
+  # parse(source, symbolize_names: false, max_nesting: 100) -> the value.
+  # max_nesting: false or 0 sets no limit. The other options of CRuby's
+  # parse (allow_nan, create_additions, freeze) are accepted and ignored.
   def self.parse(json, opts = nil)
-    raise TypeError, "no implicit conversion of nil into String" if json.nil?
-    symbolize = opts.is_a?(Hash) && (opts[:symbolize_names] || opts["symbolize_names"]) ? true : false
-    JSON::Parser.new(json, symbolize).parse
+    parse_source(json, opts, 100)
   end
 
+  # parse, with no limit of the nesting unless max_nesting: gives one
   def self.parse!(json, opts = nil)
-    parse(json, opts)
+    parse_source(json, opts, 0)
   end
 
-  # load(source) -> the value, nil for nil or an empty source
+  def self.parse_source(json, opts, max_nesting)
+    raise TypeError, "no implicit conversion of nil into String" if json.nil?
+    symbolize = false
+    if opts.is_a?(Hash)
+      symbolize = true if opts[:symbolize_names] || opts["symbolize_names"]
+      max_nesting = opts[:max_nesting] || 0 if opts.has_key?(:max_nesting)
+    end
+    JSON::Parser.new(json, symbolize, max_nesting).parse
+  end
+
+  # load(source) -> the value, nil for nil or an empty source. Like parse!,
+  # it has no limit of the nesting.
   def self.load(source, proc = nil, opts = nil)
     source = source.read if source.respond_to?(:read)
     return nil if source.nil? || source.to_s.strip.empty?
-    result = parse(source, opts)
+    result = parse!(source, opts)
     proc.call(result) if proc
     result
   end
@@ -448,17 +458,18 @@ module JSON
       while byte = @json.getbyte(@index)
         case byte
         when 93 # ']'
-          @index += 1
+          # The element dug up ends before it
+          @index += 1 unless array_pos
           pop_stack
           break
         when 44 # ','
+          if array_pos && current_array_pos == array_pos && @stack[-1] == :array
+            pop_stack
+            break
+          end
           @index += 1
           if @stack[-1] == :array
             if array_pos
-              if current_array_pos == array_pos
-                pop_stack
-                break
-              end
               @start_index = @index
               current_array_pos += 1
             end
@@ -660,83 +671,106 @@ module JSON
   class Parser
     include JSON::Common
 
-    def initialize(json, symbolize_names = false)
+    def initialize(json, symbolize_names = false, max_nesting = 100)
       @json = json
       @index = 0
       @symbolize_names = symbolize_names
+      @max_nesting = max_nesting
     end
 
+    # The whole source, with nothing but white space after the value
     def parse
+      result = parse_value
       skip_whitespace
-      byte = @json.getbyte(@index)
-      case byte
-      when 123 # '{'
-        parse_object
-      when 91 # '['
-        parse_array
-      when 34 # '"'
-        parse_string
-      when 45, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57 # '-', '0'..'9'
-        parse_number
-      when 116 # 't'
-        parse_true
-      when 102 # 'f'
-        parse_false
-      when 110 # 'n'
-        parse_null
-      else
+      if @json.getbyte(@index)
         raise JSON::ParserError.new("Unexpected character at index #{@index}")
       end
+      result
     end
 
     # private
 
-    def parse_object
-      result = {} #: Hash[String | Symbol, untyped]
-      @index += 1  # Skip '{'
-      skip_whitespace
-
-      unless @json.getbyte(@index) == 125 # '}'
-        while true
-          if @json.getbyte(@index) != 34 # '"'
-            raise JSON::ParserError.new("Expected string key at index #{@index}")
+    # The value at the index, with all that is in it. The open Arrays and
+    # Hashes are kept on a stack, not in calls of this method: a source
+    # nested a few dozen levels deep would overrun the registers of mruby/c.
+    def parse_value
+      json = @json
+      stack = [] #: Array[untyped]
+      keys = [] #: Array[untyped]
+      container = nil #: untyped
+      key = nil #: untyped
+      while true
+        skip_whitespace
+        byte = json.getbyte(@index)
+        case byte
+        when 123, 91 # '{', '['
+          value = byte == 123 ? {} : [] #: untyped
+          @index += 1
+          skip_whitespace
+          if json.getbyte(@index) == byte + 2 # '}', ']'
+            @index += 1
+          else
+            stack.push(container)
+            keys.push(key)
+            check_nesting(stack.size)
+            container = value
+            key = byte == 123 ? parse_key : nil
+            next
           end
-          key = parse_string
-          key = key.to_sym if @symbolize_names
+        when 34 # '"'
+          value = parse_string
+        when 45, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57 # '-', '0'..'9'
+          value = parse_number
+        when 116 # 't'
+          value = parse_true
+        when 102 # 'f'
+          value = parse_false
+        when 110 # 'n'
+          value = parse_null
+        else
+          raise JSON::ParserError.new("Unexpected character at index #{@index}")
+        end
+
+        # Put the value where it belongs. One that ends its container makes
+        # that the next value.
+        while true
+          return value if container.nil?
+          if key
+            container[key] = value
+          else
+            container << value
+          end
           skip_whitespace
-          expect(58) # ':'
-          skip_whitespace
-          value = parse
-          result[key] = value
-          skip_whitespace
-          break if @json.getbyte(@index) == 125 # '}'
-          expect(44) # ','
-          skip_whitespace
+          if json.getbyte(@index) != (key ? 125 : 93) # '}', ']'
+            expect(44) # ','
+            key = parse_key if key
+            break
+          end
+          @index += 1
+          value = container
+          container = stack.pop
+          key = keys.pop
         end
       end
-
-      @index += 1  # Skip '}'
-      result
     end
 
-    def parse_array
-      result = [] #: Array[untyped]
-      @index += 1  # Skip '['
+    # The key of a Hash and the ':' after it
+    def parse_key
       skip_whitespace
-
-      unless @json.getbyte(@index) == 93 # ']'
-        while true
-          value = parse
-          result << value
-          skip_whitespace
-          break if @json.getbyte(@index) == 93 # ']'
-          expect(44) # ','
-          skip_whitespace
-        end
+      if @json.getbyte(@index) != 34 # '"'
+        raise JSON::ParserError.new("Expected string key at index #{@index}")
       end
+      key = parse_string
+      skip_whitespace
+      expect(58) # ':'
+      @symbolize_names ? key.to_sym : key
+    end
 
-      @index += 1  # Skip ']'
-      result
+    # An empty Array or Hash is no level of its own, as in CRuby
+    def check_nesting(depth)
+      if 0 < @max_nesting && @max_nesting < depth
+        raise JSON::NestingError.new("nesting of #{depth} is too deep")
+      end
     end
 
     # Copies each run of plain bytes with one byteslice, and decodes an escape
@@ -757,6 +791,9 @@ module JSON
         elsif byte
           # A plain byte. The truth test costs no method search; nil? on
           # an Integer searched Kernel#nil? for every byte of a string.
+          if byte < 32
+            raise JSON::ParserError.new("Control character in string at index #{index}")
+          end
           index += 1
         else
           raise JSON::ParserError.new("Unterminated string")
@@ -798,14 +835,18 @@ module JSON
       when 117 # 'u'
         code = parse_hex4(index + 1)
         index += 4
-        # A high surrogate followed by \uDC00-\uDFFF spells one character
-        if 0xD800 <= code && code <= 0xDBFF &&
-            @json.getbyte(index + 1) == 92 && @json.getbyte(index + 2) == 117
-          low = parse_hex4(index + 3)
-          if 0xDC00 <= low && low <= 0xDFFF
-            code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
-            index += 6
+        # A high surrogate followed by \uDC00-\uDFFF spells one character;
+        # either alone spells none
+        if 0xD800 <= code && code <= 0xDFFF
+          low = 0
+          if code <= 0xDBFF && @json.getbyte(index + 1) == 92 && @json.getbyte(index + 2) == 117
+            low = parse_hex4(index + 3)
           end
+          unless 0xDC00 <= low && low <= 0xDFFF
+            raise JSON::ParserError.new("Incomplete surrogate pair at index #{index - 5}")
+          end
+          code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+          index += 6
         end
         result << utf8_encode(code)
       when nil
@@ -863,8 +904,12 @@ module JSON
       is_float = false
       index += 1 if json.getbyte(index) == 45 # '-'
 
-      # Integer part
+      # Integer part: 0, or digits that do not start with it
+      int_start = index
       index = skip_digits(index)
+      if json.getbyte(int_start) == 48 && int_start + 1 < index
+        raise JSON::ParserError.new("Leading zero at index #{int_start}")
+      end
 
       # Fractional part
       if json.getbyte(index) == 46 # '.'
@@ -890,13 +935,16 @@ module JSON
       end
     end
 
+    # One digit at least
     def skip_digits(index)
       json = @json
+      start = index
       while true
         byte = json.getbyte(index)
         break unless byte && 48 <= byte && byte <= 57 # '0'..'9'
         index += 1
       end
+      raise JSON::ParserError.new("Expected a digit at index #{index}") if start == index
       index
     end
 
@@ -918,39 +966,7 @@ module JSON
 
     # start/end_index are byte offsets
     def parse_float(start, end_index)
-      json = @json
-      result = 0.0
-      decimal_divider = 1.0
-      exponent = 0
-      is_negative = json.getbyte(start) == 45 # '-'
-      exponent_negative = false
-      parsing_exponent = false
-      start += 1 if is_negative
-
-      i = start
-      while i < end_index
-        byte = json.getbyte(i).to_i
-        if 48 <= byte && byte <= 57 # '0'..'9'
-          if parsing_exponent
-            exponent = exponent * 10 + (byte - 48)
-          elsif decimal_divider == 1.0
-            result = result * 10 + (byte - 48)
-          else
-            result += (byte - 48) / decimal_divider
-            decimal_divider *= 10
-          end
-        elsif byte == 46 # '.'
-          decimal_divider = 10.0
-        elsif byte == 101 || byte == 69 # 'e', 'E'
-          parsing_exponent = true
-        elsif byte == 45 # '-'
-          exponent_negative = true if parsing_exponent
-        end
-        i += 1
-      end
-
-      result *= (10.0 ** (exponent_negative ? -exponent : exponent))
-      is_negative ? -result : result
+      @json.byteslice(start, end_index - start).to_s.to_f
     end
 
   end
@@ -976,4 +992,12 @@ end
 
 class Object
   include JSON::GeneratorMethods
+end
+
+module Kernel
+  # JSON(string) parses it, as JSON.parse; JSON(object) generates, as
+  # JSON.generate
+  def JSON(object, opts = nil)
+    JSON[object, opts]
+  end
 end

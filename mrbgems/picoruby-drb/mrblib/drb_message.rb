@@ -8,15 +8,20 @@ module DRb
 
     # Send a request (CRuby-compatible: each field individually)
     def send_request(ref, msg_id, args, block = nil)
-      send_message(Marshal.dump(ref))
-      send_message(Marshal.dump(msg_id.to_s))
-      send_message(Marshal.dump(args.length))
+      # all before the first is sent: when an argument cannot be dumped, the
+      # connection may carry another request
+      fields = [Marshal.dump(ref), Marshal.dump(msg_id.to_s), Marshal.dump(args.length)]
       i = 0
       while i < args.length
-        send_message(Marshal.dump(args[i]))
+        fields << Marshal.dump(args[i])
         i += 1
       end
-      send_message(Marshal.dump(block))
+      fields << Marshal.dump(block)
+      i = 0
+      while i < fields.size
+        send_message(fields[i])
+        i += 1
+      end
     end
 
     # Receive a request (CRuby-compatible: each field individually)
@@ -40,8 +45,12 @@ module DRb
 
     # Send a reply (CRuby-compatible: success + result individually)
     def send_reply(success, result)
-      send_message(Marshal.dump(success))
-      send_message(Marshal.dump(result))
+      # both before the first is sent: when the result cannot be dumped, the
+      # server sends an error instead
+      success_data = Marshal.dump(success)
+      result_data = Marshal.dump(result)
+      send_message(success_data)
+      send_message(result_data)
     end
 
     # Receive a reply (CRuby-compatible: success + result individually)

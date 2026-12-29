@@ -100,4 +100,24 @@ typedef size_t (*regex_grapheme_end_fn)(const uint8_t *s, size_t len,
  * counts as a step against the step limit of the backtracker. */
 void regex_set_grapheme_end(regex_grapheme_end_fn fn);
 
+/* The codepoints of the character property that the n bytes at name
+ * spell: calls add with ctx and each range, from low to high and apart
+ * from each other. False, without a call, for a name it does not know. */
+typedef void (*regex_range_fn)(void *ctx, uint32_t lo, uint32_t hi);
+typedef bool (*regex_property_fn)(const char *name, size_t n,
+                                  regex_range_fn add, void *ctx);
+
+/* Sets the function that \p{...} asks for a name, and [[:name:]] for its
+ * part beyond ASCII. Until it is set, and for a name it does not know,
+ * the names of the POSIX classes compile, as ASCII.
+ * Set it before any pattern compiles, at startup. */
+void regex_set_property(regex_property_fn fn);
+
+/* Whether the codepoint c, beyond ASCII, is of a word for \b and \B. */
+typedef bool (*regex_word_char_fn)(uint32_t c);
+
+/* Sets the function that \b and \B ask. Until it is set, only [0-9A-Za-z_]
+ * is of a word, as it always is for \w and for a subject read by byte. */
+void regex_set_word_char(regex_word_char_fn fn);
+
 #endif /* REGEX_ENGINE_H */

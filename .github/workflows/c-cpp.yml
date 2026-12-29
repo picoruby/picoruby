@@ -286,6 +286,22 @@ jobs:
     - name: Test FemtoRuby
       run: rake test:gems:femtoruby
 
+  test-ble-rp2040:
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+
+    # The tests link ports/rp2040 with the BTstack of the pico-sdk submodule
+    - name: Checkout recursive
+      uses: actions/checkout@v7
+      with:
+        submodules: recursive
+
+    - name: Test picoruby-ble ports/rp2040 on the host
+      run: make -C mrbgems/picoruby-ble/test
+
   test-wasm:
 
     runs-on: ubuntu-latest

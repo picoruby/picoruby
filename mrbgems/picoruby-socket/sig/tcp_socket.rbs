@@ -1,10 +1,11 @@
 class TCPSocket < BasicSocket
-  def self.new: (String host, Integer port) -> TCPSocket
-  def self.open: (String host, Integer port) -> TCPSocket
+  def self.new: (String host, Integer port, ?String? local_host, ?Integer? local_port) -> TCPSocket
+  def self.open: (String host, Integer port, ?String? local_host, ?Integer? local_port) -> TCPSocket
+               | [T] (String host, Integer port, ?String? local_host, ?Integer? local_port) { (TCPSocket) -> T } -> T
   def self.gethostbyname: (String host) -> [String, Array[String], Integer, String]
-  def self.__connect: (String host, Integer port) -> Integer
+  def self.__connect: (String host, Integer port, String? local_host, Integer? local_port) -> Integer
 
-  def initialize: (String host, Integer port) -> void
+  def initialize: (String host, Integer port, ?String? local_host, ?Integer? local_port) -> void
   private def __set_peer: (String host, Integer port) -> void
   private def __initialize_poll: (String host, Integer port) -> void
   private def __connection_state: () -> Integer
