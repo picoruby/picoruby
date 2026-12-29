@@ -289,6 +289,43 @@ class YAMLTest < Picotest::Test
     assert_raise(ArgumentError) { YAML.load(%Q(a: "\\uD83D"\n)) }
   end
 
+  def test_load_numbers
+    assert_equal([1, -1, 0], YAML.load("[+1, -1, +0]\n"))
+    assert_equal([0.5, -0.5, 0.5, 5.0, 1.5, -1.5], YAML.load("[.5, -.5, +.5, 5., +1.5, -1.5]\n"))
+    assert_equal([1500.0, 0.25, -1000.0], YAML.load("[1.5e+3, 25.0E-2, -1.e+3]\n"))
+    # assert_equal cannot report a failure with Infinity in it
+    assert_true([1.0 / 0, 1.0 / 0, -1.0 / 0] == YAML.load("[.inf, +.Inf, -.INF]\n"))
+    nan = YAML.load("a: .nan\n")["a"]
+    assert_true(nan != nan)
+  end
+
+  # A number past the Integers of the VM is no other number
+  def test_load_large_integers
+    assert_equal([1234567890, -1234567890, 12, 0], YAML.load("[1234567890, -1234567890, +0000000012, 0000000000]\n"))
+    ["819012345678", "-819012345678"].each do |s|
+      assert_equal(s, YAML.load("a: #{s}\n")["a"].to_s)
+    end
+  end
+
+  def test_load_strings_like_numbers
+    ["-", "+", ".", "-.", "1.-5", "-1.+5", "1.2.3", "1..2", "1e3", "1.5e3", "1.5e+", "1.5e+x", "-.nan", "inf"].each do |s|
+      assert_equal(s, YAML.load("a: #{s}\n")["a"])
+      assert_equal(s, YAML.load(YAML.dump({"a" => s}))["a"])
+    end
+  end
+
+  def test_dump_floats
+    assert_equal("- .inf\n- -.inf\n- .nan\n- 1.5\n", YAML.dump([1.0 / 0, -1.0 / 0, 0.0 / 0, 1.5]))
+    [1.0e+20, -1.0e+20, 1.5e+30, 1.0e-05, 100.0, -0.5].each do |f|
+      loaded = YAML.load(YAML.dump({"a" => f}))["a"]
+      assert_equal(Float, loaded.class)
+      assert_equal(f, loaded)
+    end
+    [".inf", "-.inf", ".nan", "1.0e+20", "+1", ".5"].each do |s|
+      assert_equal(s, YAML.load(YAML.dump({"a" => s}))["a"])
+    end
+  end
+
   def test_flow_sequence_trailing_comma
     assert_equal({"a" => ["x", "y"], "b" => []}, YAML.load("a: [x, y,]\nb: []\n"))
   end
