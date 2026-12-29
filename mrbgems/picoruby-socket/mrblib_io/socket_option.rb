@@ -39,7 +39,14 @@ class Socket
 
     def self.__family(name)
       return name if name.is_a?(Integer)
-      __constant(name.to_s, "AF_") || raise(SocketError, "unknown socket domain: #{name}")
+      s = name.to_s
+      __constant(s, "AF_") || __constant(s, "PF_") ||
+        raise(SocketError, "unknown socket domain: #{name}")
+    end
+
+    def self.__socktype(name)
+      return name if name.is_a?(Integer)
+      __constant(name.to_s, "SOCK_") || raise(SocketError, "unknown socket type: #{name}")
     end
 
     def self.__level(name)

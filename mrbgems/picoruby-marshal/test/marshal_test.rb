@@ -694,4 +694,93 @@ class MarshalTest < Picotest::Test
     loaded = Marshal.load(Marshal.dump(again.array))
     assert_equal [DumpsAgain, [1]], [loaded[0].class, loaded[1]]
   end
+
+  # Keeps what is written to it
+  class Written
+    attr_reader :parts
+
+    def initialize
+      @parts = []
+    end
+
+    def write(str)
+      @parts << str
+      str.bytesize
+    end
+  end
+
+  def test_marshal_dump_to_an_io
+    io = Written.new
+    assert_equal io, Marshal.dump([1, "a"], io)
+    assert_equal [Marshal.dump([1, "a"])], io.parts
+  end
+
+  def test_marshal_dump_to_what_cannot_write
+    assert_raise(TypeError) { Marshal.dump(1, "x") }
+    assert_raise(TypeError) { Marshal.dump(1, 10) }
+  end
+
+  # A dump that fails writes nothing
+  def test_marshal_dump_to_an_io_of_what_cannot_be_dumped
+    io = Written.new
+    raised = false
+    begin
+      Marshal.dump([1, Proc.new {}], io)
+    rescue TypeError, ArgumentError   # ArgumentError on mruby/c
+      raised = true
+    end
+    assert_true raised
+    assert_equal [], io.parts
+  end
+
+  # An IO that gives at most two bytes at a time, as a socket may
+  class Readable
+    def initialize(bytes)
+      @bytes = bytes
+      @pos = 0
+    end
+    attr_reader :pos
+
+    def getbyte
+      @pos += 1
+      @bytes.getbyte(@pos - 1)
+    end
+
+    def read(size)
+      return nil if @bytes.bytesize <= @pos
+      str = @bytes.byteslice(@pos, 2 < size ? 2 : size)
+      @pos += str.bytesize
+      str
+    end
+  end
+
+  # One load reads one object, and leaves what follows it in the IO
+  def test_marshal_load_from_an_io
+    values = [nil, 1, 300, -70000, 1.5, "abc", :sym, [1, ["a", "a"], nil], {"k" => :v, 2 => [true]},
+              "\u3042", 1 << 30, [], ""]
+    bytes = ""
+    ends = []
+    values.each do |value|
+      bytes << Marshal.dump(value)
+      ends << bytes.bytesize
+    end
+    io = Readable.new(bytes)
+    values.each_with_index do |value, i|
+      assert_equal value, Marshal.load(io)
+      assert_equal ends[i], io.pos
+    end
+    assert_raise(EOFError) { Marshal.load(io) }
+  end
+
+  def test_marshal_load_from_an_io_cut_short
+    bytes = Marshal.dump(["abc", 300])
+    assert_raise(EOFError) { Marshal.load(Readable.new(bytes.byteslice(0, 1))) }
+    assert_raise(EOFError) { Marshal.load(Readable.new(bytes.byteslice(0, 7))) }
+    assert_raise(EOFError) { Marshal.load(Readable.new(bytes.byteslice(0, bytes.bytesize - 1))) }
+  end
+
+  def test_marshal_load_from_what_cannot_read
+    assert_raise(TypeError) { Marshal.load(nil) }
+    assert_raise(TypeError) { Marshal.load(1) }
+  end
 end
