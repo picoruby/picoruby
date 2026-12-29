@@ -113,22 +113,29 @@ module Picotest
 
     # obj with each String that is not UTF-8 escaped as inspect does
     def printable(obj)
-      case obj
-      when Hash
+      if obj.is_a?(Hash)
         hash = {} #: Hash[untyped, untyped]
-        obj.each { |k, v| hash[printable(k)] = printable(v) }
+        keys = obj.keys
+        i = 0
+        while i < keys.size
+          hash[printable(keys[i])] = printable(obj[keys[i]])
+          i += 1
+        end
         hash
-      when Array
-        obj.map { |v| printable(v) }
-      when nil, true, false, Integer, Float
-        obj
+      elsif obj.is_a?(Array)
+        ary = [] #: Array[untyped]
+        i = 0
+        while i < obj.size
+          ary << printable(obj[i])
+          i += 1
+        end
+        ary
       else
-        str = obj.to_s
         begin
-          JSON.generate(str)
-          str
+          JSON.generate(obj, allow_nan: true)
+          obj
         rescue JSON::GeneratorError
-          str.inspect[1..-2].to_s
+          obj.to_s.inspect[1..-2].to_s
         end
       end
     end

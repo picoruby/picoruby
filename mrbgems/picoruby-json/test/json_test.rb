@@ -322,17 +322,30 @@ class JsonMalformedUtf8Test < Picotest::Test
                "\xC0\x80", "\xC1\xBF", "\xE0\x9F\xBF", "\xF0\x8F\xBF\xBF", "\xED\xA0\x80", "\xED\xBF\xBF",
                "\xF4\x90\x80\x80", "\xF8\x88\x80\x80\x80"]
 
+  # A VM built without UTF-8 has no such method, or one that is always true
+  def skip_without_utf8
+    str = "\xFF"
+    skip "no UTF-8 on this VM" if !str.respond_to?(:valid_encoding?) || str.valid_encoding?
+  end
+
+  def test_ascii_only_malformed
+    MALFORMED.each do |str|
+      assert_raise(JSON::GeneratorError) { JSON.generate(str, ascii_only: true) }
+    end
+  end
+
   def test_generate_malformed
+    skip_without_utf8
     MALFORMED.each do |str|
       assert_raise(JSON::GeneratorError) { JSON.generate(str) }
       assert_raise(JSON::GeneratorError) { JSON.generate({str => 1}) }
-      assert_raise(JSON::GeneratorError) { JSON.generate(str, ascii_only: true) }
     end
     assert_raise(JSON::GeneratorError) { JSON.dump(["\xFF"]) }
   end
 
   # Not marked as UTF-8, but it may be
   def test_generate_binary
+    skip_without_utf8
     skip "no force_encoding on this VM" unless "".respond_to?(:force_encoding)
     str = "\u3042".dup.force_encoding("ASCII-8BIT")
     assert_equal("\"\u3042\"", JSON.generate(str))
