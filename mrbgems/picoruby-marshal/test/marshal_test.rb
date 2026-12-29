@@ -694,4 +694,42 @@ class MarshalTest < Picotest::Test
     loaded = Marshal.load(Marshal.dump(again.array))
     assert_equal [DumpsAgain, [1]], [loaded[0].class, loaded[1]]
   end
+
+  # Keeps what is written to it
+  class Written
+    attr_reader :parts
+
+    def initialize
+      @parts = []
+    end
+
+    def write(str)
+      @parts << str
+      str.bytesize
+    end
+  end
+
+  def test_marshal_dump_to_an_io
+    io = Written.new
+    assert_equal io, Marshal.dump([1, "a"], io)
+    assert_equal [Marshal.dump([1, "a"])], io.parts
+  end
+
+  def test_marshal_dump_to_what_cannot_write
+    assert_raise(TypeError) { Marshal.dump(1, "x") }
+    assert_raise(TypeError) { Marshal.dump(1, 10) }
+  end
+
+  # A dump that fails writes nothing
+  def test_marshal_dump_to_an_io_of_what_cannot_be_dumped
+    io = Written.new
+    raised = false
+    begin
+      Marshal.dump([1, Proc.new {}], io)
+    rescue TypeError, ArgumentError   # ArgumentError on mruby/c
+      raised = true
+    end
+    assert_true raised
+    assert_equal [], io.parts
+  end
 end

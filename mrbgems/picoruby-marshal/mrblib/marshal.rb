@@ -44,7 +44,11 @@ module Marshal
   end
 
   class << self
-    def dump(obj) # steep:ignore MethodArityMismatch
+    # The bytes of obj, or io with them written to it. CRuby's limit on the
+    # depth is not taken.
+    def dump(obj, io = nil) # steep:ignore MethodArityMismatch
+      out = io #: untyped
+      raise TypeError, "instance of IO needed" unless out.nil? || out.respond_to?(:write)
       # bytes, whatever the strings in it are
       result = tag_encoding(VERSION_STRING.dup, "ASCII-8BIT")
       # objs is what this dump wrote, in the order a loader numbers the
@@ -54,7 +58,10 @@ module Marshal
       objs = [] #: Array[untyped]
       ids = {} #: Hash[Integer, Integer]
       result << dump_object(obj, objs, ids)
-      result
+      return result if out.nil?
+      out.binmode if out.respond_to?(:binmode)
+      out.write(result)
+      out
     end
 
     # Do not load data from an untrusted source: the data names the classes
