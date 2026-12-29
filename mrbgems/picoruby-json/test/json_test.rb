@@ -304,6 +304,43 @@ class JsonFloatTest < Picotest::Test
   end
 end
 
+class JsonNanTest < Picotest::Test
+  SOURCE = '{"a":NaN,"b":[Infinity, -Infinity ,-1]}'
+
+  def assert_special_values(hash)
+    assert_true(hash["a"] != hash["a"])
+    assert_equal([1.0 / 0.0, -1.0 / 0.0, -1], hash["b"])
+  end
+
+  def test_parse_allow_nan
+    assert_special_values(JSON.parse(SOURCE, allow_nan: true))
+    assert_equal(-1.0 / 0.0, JSON.parse('-Infinity', allow_nan: true))
+  end
+
+  def test_parse_refuses_nan
+    ['NaN', 'Infinity', '-Infinity', '[1,NaN]'].each do |source|
+      assert_raise(JSON::ParserError) { JSON.parse(source) }
+      assert_raise(JSON::ParserError) { JSON.parse(source, allow_nan: false) }
+      assert_raise(JSON::ParserError) { JSON.parse!(source, allow_nan: false) }
+      assert_raise(JSON::ParserError) { JSON.load(source, nil, allow_nan: false) }
+    end
+  end
+
+  def test_parse_other_spellings
+    ['Nan', 'Inf', '-Inf', '-NaN', '+Infinity', 'NaNa', '-Infinity1', '{NaN:1}'].each do |source|
+      assert_raise(JSON::ParserError) { JSON.parse(source, allow_nan: true) }
+    end
+  end
+
+  def test_load_and_dump_nan
+    assert_special_values(JSON.parse!(SOURCE))
+    assert_special_values(JSON.load(SOURCE))
+    text = JSON.dump({"a" => 0.0 / 0.0, "b" => [1.0 / 0.0, -1.0 / 0.0, -1]})
+    assert_equal('{"a":NaN,"b":[Infinity,-Infinity,-1]}', text)
+    assert_special_values(JSON.load(text))
+  end
+end
+
 class JsonParserNestingTest < Picotest::Test
   def nested(open, close, depth)
     open * depth + "1" + close * depth
