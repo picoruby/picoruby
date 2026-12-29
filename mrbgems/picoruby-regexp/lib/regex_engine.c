@@ -557,12 +557,60 @@ hex_byte_escape(rx_parser *p)
   return n == 0 ? -1 : v;
 }
 
+/* The value of up to three octal digits, the first of them given. */
+static uint32_t
+octal_digits(rx_parser *p, uint32_t first)
+{
+  uint32_t v = first - '0';
+  for (int n = 1; n < 3 && !at_end(p); n++) {
+    uint8_t d = p->src[p->pos];
+    if (d < '0' || d > '7') break;
+    v = v * 8 + (uint32_t)(d - '0');
+    p->pos++;
+  }
+  return v;
+}
+
+/* The codepoint of the UTF-8 sequence that starts with the byte v, from
+ * 0x80 up, and that the \xHH and \ooo escapes right after it complete, as
+ * Ruby reads them in a UTF-8 pattern: /\xE3\x81\x82/ and /\343\201\202/
+ * are /あ/. A byte that leaves the sequence incomplete or invalid is an
+ * error. */
+static bool
+utf8_escape(rx_parser *p, uint32_t v, uint32_t *out)
+{
+  int more;
+  uint32_t min;
+  if (v >= 0xC2 && v <= 0xDF) { more = 1; v &= 0x1F; min = 0x80; }
+  else if (v >= 0xE0 && v <= 0xEF) { more = 2; v &= 0x0F; min = 0x800; }
+  else if (v >= 0xF0 && v <= 0xF4) { more = 3; v &= 0x07; min = 0x10000; }
+  else { perr(p, "invalid multibyte escape"); return false; }
+  while (more-- > 0) {
+    int b = -1;
+    if (p->len - p->pos >= 2 && p->src[p->pos] == '\\') {
+      uint8_t e = p->src[p->pos + 1];
+      if (e == 'x') {
+        p->pos += 2;
+        b = hex_byte_escape(p);
+      } else if (e >= '0' && e <= '7') {
+        p->pos += 2;
+        b = (int)octal_digits(p, e);
+      }
+    }
+    if (b < 0x80 || b > 0xBF) { perr(p, "invalid multibyte escape"); return false; }
+    v = (v << 6) | ((uint32_t)b & 0x3F);
+  }
+  if (v < min || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) {
+    perr(p, "invalid multibyte escape");
+    return false;
+  }
+  *out = v;
+  return true;
+}
+
 /* The codepoint of \xHH, \uHHHH or \u{H...} after the x or u has been
  * read: false when the digits are missing or the value is no codepoint.
- * A \xHH from 0x80 up is the lead byte of a UTF-8 sequence that the
- * \xHH escapes right after it complete, as Ruby reads them in a UTF-8
- * pattern: /\xE3\x81\x82/ is /あ/, and a byte that leaves the sequence
- * incomplete or invalid is an error. Under REGEX_BYTES a \xHH is the
+ * A \xHH from 0x80 up starts a UTF-8 sequence. Under REGEX_BYTES it is the
  * byte HH, whatever its value, and a \u is the byte it names when that
  * is below 0x80 (/\u0000/n, as CRuby accepts it); from 0x80 up it names
  * a character the pattern has no way to hold. */
@@ -576,28 +624,7 @@ code_escape(rx_parser *p, uint32_t e, uint32_t *out)
     if (b < 0) { perr(p, "invalid hex escape"); return false; }
     v = (uint32_t)b;
     if (v >= 0x80) p->has_high = true;
-    if (v >= 0x80 && !p->bytes) {
-      int more;
-      uint32_t min;
-      if (v >= 0xC2 && v <= 0xDF) { more = 1; v &= 0x1F; min = 0x80; }
-      else if (v >= 0xE0 && v <= 0xEF) { more = 2; v &= 0x0F; min = 0x800; }
-      else if (v >= 0xF0 && v <= 0xF4) { more = 3; v &= 0x07; min = 0x10000; }
-      else { perr(p, "invalid multibyte escape"); return false; }
-      while (more-- > 0) {
-        if (p->len - p->pos < 2 || p->src[p->pos] != '\\' || p->src[p->pos + 1] != 'x') {
-          perr(p, "invalid multibyte escape");
-          return false;
-        }
-        p->pos += 2;
-        b = hex_byte_escape(p);
-        if (b < 0x80 || b > 0xBF) { perr(p, "invalid multibyte escape"); return false; }
-        v = (v << 6) | ((uint32_t)b & 0x3F);
-      }
-      if (v < min || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) {
-        perr(p, "invalid multibyte escape");
-        return false;
-      }
-    }
+    if (v >= 0x80 && !p->bytes && !utf8_escape(p, v, &v)) return false;
   } else if (!at_end(p) && p->src[p->pos] == '{') {
     p->pos++;
     while (!at_end(p) && hex_value(p->src[p->pos]) >= 0) {
@@ -621,23 +648,17 @@ code_escape(rx_parser *p, uint32_t e, uint32_t *out)
   return true;
 }
 
-/* \0 and the octal digits after it, or \1 to \7 and up to
- * two more: a codepoint below 0x80, as Ruby reads them in a UTF-8 pattern,
- * or any byte under REGEX_BYTES. first is the digit after the backslash,
- * already read. */
+/* \0 and the octal digits after it, or \1 to \7 and up to two more: a
+ * codepoint below 0x80, or the start of a UTF-8 sequence, or any byte under
+ * REGEX_BYTES. first is the digit after the backslash, already read. */
 static uint32_t
 octal_escape(rx_parser *p, uint32_t first)
 {
-  uint32_t v = first - '0';
-  for (int n = 1; n < 3 && !at_end(p); n++) {
-    uint8_t d = p->src[p->pos];
-    if (d < '0' || d > '7') break;
-    v = v * 8 + (uint32_t)(d - '0');
-    p->pos++;
-  }
+  uint32_t v = octal_digits(p, first);
   if (v >= 0x80) {
-    if (!p->bytes || v > 0xFF) { perr(p, "invalid multibyte escape"); return 0; }
+    if (v > 0xFF) { perr(p, "invalid multibyte escape"); return 0; }
     p->has_high = true;
+    if (!p->bytes && !utf8_escape(p, v, &v)) return 0;
   }
   return v;
 }
