@@ -1,25 +1,7 @@
 /*
- * nRF52 port: OpenThread over the on-chip 802.15.4 radio.
- *
- * This is the only translation unit in the gem that sees
- * OpenThread's own headers. Everything the VM bindings need is reduced to the
- * plain C in ../../include/openthread_glue.h, for the same reason
- * picoruby-ble keeps BTstack out of its own header: src/ is compiled by
- * rake from a build config with no OpenThread include paths, while this
- * file is compiled by the product Makefile, which has them.
- *
- * The stack is a hard singleton -- otInstanceInitSingle, with
- * OPENTHREAD_CONFIG_MULTIPLE_INSTANCE_ENABLE off -- so the module-level
- * Ruby API is a faithful reflection of the platform rather than a
- * simplification.
- *
- * Concurrency: OpenThread ships no locking and its API is documented as
- * not thread-safe. That requirement is met here for free rather than by
- * a mutex: otTaskletsProcess/otSysProcessDrivers run from the mruby/c
- * scheduler hook, which executes in thread context at the top of the
- * run loop, and every otXxx call reached from Ruby runs in that same
- * single VM context. The receive callback below therefore also runs in
- * VM context, not in an ISR.
+ * nRF52 port: OpenThread over the on-chip 802.15.4 radio. The only file
+ * that sees OpenThread's headers; the product Makefile compiles it. All
+ * OpenThread calls run in VM context, from Ruby or the scheduler hook.
  */
 
 #include <stdbool.h>
@@ -44,8 +26,7 @@
 #include "../../../picoruby-random/include/picorb_random.h"
 #include "../../../picoruby-machine/include/hal.h"
 
-/* The glue enum has to keep step with otDeviceRole; it exists only so
-   the VM bindings need not include <openthread/thread.h>. */
+/* The glue enum mirrors otDeviceRole. */
 _Static_assert((int)OT_ROLE_DISABLED == (int)OT_DEVICE_ROLE_DISABLED, "role");
 _Static_assert((int)OT_ROLE_DETACHED == (int)OT_DEVICE_ROLE_DETACHED, "role");
 _Static_assert((int)OT_ROLE_CHILD    == (int)OT_DEVICE_ROLE_CHILD,    "role");
@@ -54,23 +35,8 @@ _Static_assert((int)OT_ROLE_LEADER   == (int)OT_DEVICE_ROLE_LEADER,   "role");
 
 static otInstance *instance;
 
-/*
- * Received datagrams are copied out of the otMessage and parked here.
- *
- * The copy is not avoidable: otUdpReceive does not transfer ownership
- * ("This callback does not transfer ownership of aMessage"), the stack
- * frees the message as soon as the callback returns, and otMessage is a
- * chained buffer with no contiguous-payload accessor anyway. One
- * memcpy in and one out is still fewer than the three the rp2040
- * picoruby-socket port makes.
- *
- * Fixed slots rather than a byte ring: bounded, auditable, and the
- * original length is recorded so a caller can tell a truncated
- * datagram from a short one instead of silently getting less than was
- * sent.
- */
-/* Raise from a build config if the application needs deeper queueing or
-   larger datagrams; picoruby-irq guards IRQ_MAX_SOURCES the same way. */
+/* Received datagrams are copied out: the stack frees the message when
+   the callback returns. A build config can change the sizes. */
 #ifndef OT_UDP_RX_SLOTS
 #define OT_UDP_RX_SLOTS 2
 #endif
@@ -96,20 +62,7 @@ struct OT_udp {
   bool          open;
 };
 
-/*
- * Sockets are allocated on open, not reserved.
- *
- * A file-static socket would cost its slots -- OT_UDP_RX_SLOTS *
- * OT_UDP_RX_MAX plus metadata, about 1 kB -- in .bss whether or not a
- * program ever opens one, which is the opposite of frugal on a part
- * whose attribute table is also competing for RAM. Allocating on demand
- * costs nothing until used, and lets a node run more than one port:
- * CoAP alongside an application socket is an ordinary Thread
- * arrangement, not an exotic one.
- *
- * The count is bounded so a leak shows up as a refused open rather than
- * as a heap that quietly consumes the stack.
- */
+/* Sockets are allocated on open, up to this many. */
 #ifndef OT_UDP_MAX_SOCKETS
 #define OT_UDP_MAX_SOCKETS 2
 #endif
@@ -152,22 +105,8 @@ udp_receive(void *context, otMessage *message, const otMessageInfo *info)
   /* Deliberately no free: the stack owns the message. */
 }
 
-/*
- * Registered once, from OT_init. The mruby/c scheduler hook runs this at
- * the top of every run-loop iteration, in thread context, which is what
- * makes the whole no-locking argument above hold. The contract is
- * "cheap, never sleep, never re-enter the scheduler"; both calls below
- * poll and return.
- */
-/*
- * Waking Ruby on a role change rather than making it ask.
- *
- * otSetStateChangedCallback fires from otTaskletsProcess -- i.e. from
- * the scheduler hook, in VM context -- so pushing straight into a
- * Task::Queue here is safe and needs no ISR-side latch. This is what
- * lets OpenThread#wait_attached block on the queue instead of polling a
- * predicate every 100 ms.
- */
+/* Fires from otTaskletsProcess, in VM context, so it can push to the
+   Task::Queue directly. */
 static void
 ot_state_changed(otChangedFlags flags, void *context)
 {
@@ -177,15 +116,8 @@ ot_state_changed(otChangedFlags flags, void *context)
   }
 }
 
-/*
- * Set by otSysEventSignalPending, which the radio driver calls when it
- * leaves work for otSysProcessDrivers -- from its ISRs, and also from
- * thread context when a sleep or energy-detect request has to be
- * retried. The ISR case wakes the idle hook by itself; the retry case
- * raises no interrupt, so without this flag the core would sleep on it
- * until the next tick. Cleared before the drivers run so a signal raised
- * while they run is not lost.
- */
+/* Set by the radio driver when it leaves work for otSysProcessDrivers,
+   also from thread context, where no interrupt wakes the core. */
 static volatile bool driver_event_pending;
 
 void
@@ -257,15 +189,8 @@ OT_set_dataset_tlvs(const uint8_t *tlvs, size_t len)
   return otDatasetSetActiveTlvs(instance, &dataset) == OT_ERROR_NONE;
 }
 
-/*
- * Build the Active Dataset from the three fields a program actually
- * has to supply, and hand it over as TLVs.
- *
- * The TLV form rather than otOperationalDataset: that struct signals
- * field presence through a separate mComponents sub-struct of booleans,
- * and a binding that forgets one gets the field silently ignored. TLVs
- * have no such trap -- what is written is what is set.
- */
+/* Build the Active Dataset as TLVs: otOperationalDataset ignores a
+   field whose mComponents flag is not set. */
 #define OT_TLV_CHANNEL         0
 #define OT_TLV_PANID           1
 #define OT_TLV_EXTENDED_PANID  2
@@ -273,15 +198,8 @@ OT_set_dataset_tlvs(const uint8_t *tlvs, size_t len)
 #define OT_TLV_NETWORK_KEY     5
 #define OT_TLV_ACTIVE_TIMESTAMP 14
 
-/*
- * ActiveDatasetManager::IsCommissioned requires NetworkKey, NetworkName,
- * ExtendedPanId, PanId and Channel (dataset_manager.cpp), and IsComplete
- * additionally requires a valid network timestamp -- without an Active
- * Timestamp TLV a node that is first up never forms a network, it just
- * sits detached. otDatasetSetActiveTlvs does not check any of that: its
- * validation is per-TLV bounds only, so an incomplete dataset is stored
- * and reported as success. Emit the full required set.
- */
+/* otDatasetSetActiveTlvs accepts an incomplete dataset, and a node
+   without all of these never forms a network. */
 #define OT_DEFAULT_NETWORK_NAME "picoruby"
 
 bool
@@ -294,9 +212,7 @@ OT_set_dataset(const uint8_t key[16], int pan_id, int channel)
     return false;
   }
 
-  /* Seconds = 1, ticks = 0, not authoritative. Any valid timestamp will
-     do for a node forming its own network; a node joining an existing
-     one is handed the leader's dataset and overwrites this. */
+  /* Any valid timestamp will do; joining a network replaces it. */
   tlvs[n++] = OT_TLV_ACTIVE_TIMESTAMP;
   tlvs[n++] = 8;
   tlvs[n++] = 0; tlvs[n++] = 0; tlvs[n++] = 0;
@@ -321,8 +237,7 @@ OT_set_dataset(const uint8_t key[16], int pan_id, int channel)
     tlvs[n++] = (uint8_t)(pan_id >> 8);        /* big endian, per spec */
     tlvs[n++] = (uint8_t)(pan_id & 0xFF);
   }
-  /* Derived from the PAN ID so two boards configured alike agree, and so
-     the value is stable across reboots. */
+  /* Derived from the PAN ID, so boards configured alike agree. */
   tlvs[n++] = OT_TLV_EXTENDED_PANID;
   tlvs[n++] = 8;
   tlvs[n++] = 0xde; tlvs[n++] = 0xad; tlvs[n++] = 0x00; tlvs[n++] = 0xbe;
@@ -356,8 +271,6 @@ OT_ip6_enable(bool on)
 bool
 OT_thread_enable(bool on)
 {
-  /* otThreadSetEnabled returns OT_ERROR_INVALID_STATE unless the netif
-     is already up, which is why Ruby's #start enables IPv6 first. */
   return instance != NULL && otThreadSetEnabled(instance, on) == OT_ERROR_NONE;
 }
 
@@ -464,8 +377,7 @@ OT_udp_sendto(OT_udp_t *sock, const void *data, size_t len,
   }
   memset(&info, 0, sizeof(info));
   if (otIp6AddressFromString(host, &info.mPeerAddr) != OT_ERROR_NONE) {
-    return -1;    /* IPv6 literal only: Thread has no IPv4 and this port
-                     enables no DNS client */
+    return -1;    /* IPv6 literal only */
   }
   info.mPeerPort = (uint16_t)port;
 
@@ -477,8 +389,7 @@ OT_udp_sendto(OT_udp_t *sock, const void *data, size_t len,
     otMessageFree(message);
     return -1;
   }
-  /* otUdpSend takes ownership only when it returns OT_ERROR_NONE; on
-     every other path the caller still owns the message. */
+  /* The caller still owns the message unless the send succeeds. */
   if (otUdpSend(instance, &sock->socket, message, &info) != OT_ERROR_NONE) {
     otMessageFree(message);
     return -1;
@@ -540,12 +451,6 @@ OT_udp_dropped(OT_udp_t *sock)
   return (sock == NULL) ? 0 : sock->dropped;
 }
 
-/*
- * Frees the handle. Both VM bindings drop their pointer in the same
- * breath -- #close and the destructor each null it -- so the caller
- * cannot reach freed storage; udp_handle raises IOError on the null
- * instead.
- */
 void
 OT_udp_close(OT_udp_t *sock)
 {
@@ -560,20 +465,8 @@ OT_udp_close(OT_udp_t *sock)
   free(sock);
 }
 
-/*
- * picoruby-random's weak hook.
- *
- * OpenThread's entropy driver keeps NRF_RNG free-running behind a pool
- * and stops it only when that pool is full, so a second driver poking
- * START/STOP on the same peripheral can leave it stopped with an empty
- * pool -- a state otPlatEntropyGet cannot recover from, because it
- * restarts the generator only on the branch where the pool was
- * non-empty. Answering from the pool instead removes the contention
- * rather than trying to arbitrate it.
- *
- * Before otSysInit the peripheral is nobody's, so the weak default (a
- * direct read) is still what runs.
- */
+/* picoruby-random's hook: read OpenThread's entropy pool, because
+   driving NRF_RNG directly while OpenThread runs can leave it stopped. */
 bool
 picorb_random_platform_bytes(void *buf, size_t len)
 {
@@ -583,11 +476,7 @@ picorb_random_platform_bytes(void *buf, size_t len)
   if (instance == NULL || out == NULL || len == 0) {
     return false;
   }
-  /* otPlatEntropyGet takes a uint16_t length. A larger request cast
-     down would fill only its low part and report success, handing the
-     rest of the buffer -- uninitialised heap -- back as random bytes.
-     Note there is no spin budget on this path: otPlatEntropyGet waits
-     on its pool without a bound, as the vendor driver does. */
+  /* otPlatEntropyGet takes a uint16_t length. */
   while (done < len) {
     size_t chunk = len - done;
     if (chunk > UINT16_MAX) {
@@ -601,24 +490,13 @@ picorb_random_platform_bytes(void *buf, size_t len)
   return true;
 }
 
-/*
- * Platform obligations OpenThread links against but this product does
- * not use.
- *
- * The transport quartet belongs to the CLI/NCP serial front end: this
- * port drives OpenThread from Ruby, so there is nothing to attach. They
- * are defined rather than excluded because the platform library
- * references them unconditionally.
- */
+/* Referenced by the platform library; the CLI/NCP transport is unused. */
 void nrf5TransportInit(bool aPseudoReset) { (void)aPseudoReset; }
 void nrf5TransportDeinit(bool aPseudoReset) { (void)aPseudoReset; }
 void nrf5TransportProcess(void) {}
 bool nrf5TransportPseudoResetRequired(void) { return false; }
 
-/* Defined for completeness rather than necessity: with OT_LOG_OUTPUT=NONE
-   nothing references it and --gc-sections drops it from the image
-   entirely. Kept so a build that turns logging on links, and pointed at
-   nowhere rather than at the USB CDC console, which the shell owns. */
+/* Unreferenced with OT_LOG_OUTPUT=NONE; a build with logging needs it. */
 void
 otPlatLog(otLogLevel level, otLogRegion region, const char *format, ...)
 {

@@ -7,12 +7,8 @@ rescue LoadError
   return
 end
 
-# Which link this board has is decided in picoruby-network by
-# RUBY_PLATFORM, and the two are not interchangeable: a Thread mesh has
-# no SSID, no DHCP and no IPv4, so it cannot answer the WiFi questions
-# below. Ask for whichever constant was defined rather than assuming.
-# const_defined? would need picoruby-metaprog, which neither this gem nor
-# picoruby-network declares; a rescue costs nothing and adds no dependency.
+# picoruby-network defines Network::Thread or Network::WiFi, not both.
+# A rescue, because const_defined? needs picoruby-metaprog.
 thread = begin
   Network::Thread
 rescue NameError

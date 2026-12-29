@@ -1,5 +1,5 @@
 module OpenThread
-  class ConnectTimeout < StandardError
+  class ConnectTimeout < RuntimeError
   end
 
   ROLES: Array[Symbol]

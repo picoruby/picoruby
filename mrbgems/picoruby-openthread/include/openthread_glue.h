@@ -1,15 +1,6 @@
 /*
- * The VM-facing half of picoruby-openthread.
- *
- * Nothing here names an OpenThread type. The VM bindings in src/ are
- * compiled by rake from a build config that has no OpenThread include
- * paths at all -- only ports/nrf52/openthread.c is built by the product
- * Makefile, which does. The same split is why picoruby-ble/include/ble.h
- * carries no BTstack types.
- *
- * It also keeps the platform free to change: OT_udp_t is opaque, so no
- * shared code can reach into it and no per-platform layout can drift
- * apart the way picorb_socket_t's did.
+ * The VM-facing half of picoruby-openthread. Names no OpenThread type:
+ * src/ is built without OpenThread's include paths.
  */
 #ifndef PICORUBY_OPENTHREAD_H_
 #define PICORUBY_OPENTHREAD_H_
@@ -18,8 +9,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* Mirrors otDeviceRole. Kept as its own enum so <openthread/thread.h>
-   stays out of the VM bindings; ports/nrf52 static_asserts the pairing. */
+/* Mirrors otDeviceRole; ports/nrf52 static_asserts the pairing. */
 typedef enum {
   OT_ROLE_DISABLED = 0,
   OT_ROLE_DETACHED = 1,
@@ -34,19 +24,9 @@ typedef enum {
 /* Largest Active Dataset TLV blob otDatasetSetActiveTlvs accepts. */
 #define OT_DATASET_TLVS_MAX 254
 
-/* recvfrom found nothing; not an error, try again later. */
+/* recvfrom found nothing; try again later. */
 #define OT_RECV_WOULD_BLOCK (-1)
-/*
- * The socket is closed. Distinct from the above because a caller that
- * blocks until data arrives would otherwise spin forever on a socket
- * that can never produce any.
- *
- * Both VM bindings drop their handle on #close and raise IOError from
- * the null check before they get here, so this is unreachable through
- * Ruby today. It is the contract for anyone calling the port directly,
- * and it is what keeps the distinction honest if that null check is
- * ever relaxed.
- */
+/* The socket is closed. */
 #define OT_RECV_CLOSED      (-2)
 
 /* ---- lifecycle ---- */
@@ -61,24 +41,12 @@ bool OT_eid(char *buf, size_t len);
 int  OT_address_count(void);
 bool OT_address_at(int index, char *buf, size_t len);
 
-/*
- * Pumping. OT_init registers this as a scheduler service, so the VM
- * drives it on its own; these are exported for the product's idle hook,
- * which has to keep the stack alive while no Ruby task is runnable.
- */
+/* OT_init registers OT_process as a scheduler service. The product's
+   idle hook also calls these while no task is runnable. */
 void OT_process(void);
 bool OT_work_pending(void);
 
-/*
- * Role changes, pushed from the port into whatever the VM binding uses
- * to wake a Task.
- *
- * Defined by src/, called by ports/nrf52 -- the same direction as
- * picoruby-ble's BLE_push_event, and for the same reason: the port must
- * not name a VM type, and the binding must not include OpenThread's
- * headers. Runs in VM context, because otSetStateChangedCallback fires
- * from otTaskletsProcess, which the scheduler hook drives.
- */
+/* Defined by src/, called by the port, in VM context, on a role change. */
 void OT_push_role_change(int role);
 
 /* ---- UDP ---- */
@@ -88,24 +56,15 @@ OT_udp_t *OT_udp_open(void);
 bool OT_udp_bind(OT_udp_t *sock, int port);
 int  OT_udp_sendto(OT_udp_t *sock, const void *data, size_t len,
                    const char *host, int port);
-/*
- * Returns the number of bytes copied out, OT_RECV_WOULD_BLOCK, or
- * OT_RECV_CLOSED. *original_len, when not NULL, receives the length as
- * it arrived on the wire: greater than the return value means the
- * datagram was truncated, which is otherwise indistinguishable from a
- * short one.
- */
+/* Returns the bytes copied, OT_RECV_WOULD_BLOCK or OT_RECV_CLOSED.
+   *original_len is the length on the wire, larger when truncated. */
 int  OT_udp_recvfrom(OT_udp_t *sock, void *buf, size_t maxlen,
                      char *host, size_t hostlen, int *port,
                      int *original_len);
 /* Datagrams discarded because the receive slots were all full. */
 uint32_t OT_udp_dropped(OT_udp_t *sock);
-/*
- * Length of the datagram at the head of the queue as it arrived, or
- * OT_RECV_WOULD_BLOCK / OT_RECV_CLOSED. Lets a caller size its buffer,
- * or refuse, before recvfrom consumes the slot -- once consumed the
- * datagram is gone, so raising afterwards would destroy the evidence.
- */
+/* Length of the next datagram as it arrived, or OT_RECV_WOULD_BLOCK /
+   OT_RECV_CLOSED, without consuming it. */
 int OT_udp_peek_len(OT_udp_t *sock);
 void OT_udp_close(OT_udp_t *sock);
 

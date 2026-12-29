@@ -4,20 +4,7 @@
 
 #include "../../include/openthread_glue.h"
 
-/*
- * The Ruby-visible half. Everything here is plain glue: argument
- * checking, String <-> buffer, and turning the port's booleans into
- * exceptions. The stack itself is behind ../../include/openthread_glue.h,
- * so this file compiles without any OpenThread include path -- which is
- * required, because rake builds it from a config that has none.
- */
-
-/*
- * Role changes are delivered through a Task::Queue so a waiting task is
- * parked rather than spinning on a predicate. Bounded like
- * picoruby-ble's event queue: a role that flaps while nobody is
- * listening must not grow the heap.
- */
+/* Role changes go into a bounded Task::Queue. */
 #define OT_MAX_PENDING_EVENTS 8
 static mrbc_value role_queue;
 static uint8_t pending_role_events;
@@ -50,13 +37,7 @@ c_ot_set_role_queue(mrbc_vm *vm, mrbc_value *v, int argc)
   SET_NIL_RETURN();
 }
 
-/*
- * OpenThread.__role_queue -- nil until one is set.
- *
- * The queue is kept here and not in an ivar on the module: mruby/c's
- * mrbc_instance_setiv takes the class path only for MRBC_TT_CLASS, so
- * `@x = ...` with a module as self writes over the module's method table.
- */
+/* OpenThread.__role_queue -- nil until one is set. */
 static void
 c_ot_get_role_queue(mrbc_vm *vm, mrbc_value *v, int argc)
 {
@@ -188,13 +169,7 @@ c_ot_addresses(mrbc_vm *vm, mrbc_value *v, int argc)
   SET_RETURN(ary);
 }
 
-/*
- * UDP. The socket handle lives in the instance's data pointer; the port
- * keeps the storage, so there is nothing to free here and no layout for
- * the two sides to disagree about.
- */
-/* instance->data is storage, not a pointer field (it is a flexible
-   array member), so the handle is kept *in* it. */
+/* The handle is kept in instance->data, which is storage, not a pointer. */
 static OT_udp_t *
 udp_handle(mrbc_vm *vm, mrbc_value *v)
 {
@@ -222,8 +197,7 @@ c_udp_new(mrbc_vm *vm, mrbc_value *v, int argc)
 static void
 c_udp_bind(mrbc_vm *vm, mrbc_value *v, int argc)
 {
-  /* bind(port) or bind(host, port); the host is accepted and ignored --
-     a Thread node has no address to choose between before it attaches. */
+  /* bind(port) or bind(host, port); the host is ignored. */
   int port;
   if (argc == 1 && GET_ARG(1).tt == MRBC_TT_INTEGER) {
     port = (int)GET_ARG(1).i;
@@ -284,8 +258,7 @@ c_udp_recvfrom_nonblock(mrbc_vm *vm, mrbc_value *v, int argc)
   OT_udp_t *sock = udp_handle(vm, v);
   if (sock == NULL) return;
 
-  /* Ask before taking: recvfrom clears the slot, so a truncation raised
-     after the fact would have already thrown the datagram away. */
+  /* Peek first, so a datagram too large for maxlen stays queued. */
   int wire = OT_udp_peek_len(sock);
   if (wire == OT_RECV_CLOSED) {
     mrbc_raise(vm, MRBC_CLASS(IOError), "closed socket");
@@ -299,7 +272,7 @@ c_udp_recvfrom_nonblock(mrbc_vm *vm, mrbc_value *v, int argc)
     mrbc_raisef(vm, MRBC_CLASS(RuntimeError),
                 "datagram of %d bytes needs a larger maxlen than %d",
                 wire, maxlen);
-    return;   /* the datagram stays queued; retry with a bigger buffer */
+    return;
   }
 
   uint8_t *buf = mrbc_alloc(vm, (unsigned int)maxlen);
@@ -320,8 +293,7 @@ c_udp_recvfrom_nonblock(mrbc_vm *vm, mrbc_value *v, int argc)
   mrbc_value data = mrbc_string_new(vm, buf, n);
   mrbc_free(vm, buf);
 
-  /* Same shape as picoruby-socket's UDPSocket, except the family is
-     AF_INET6 -- Thread has no IPv4. */
+  /* As picoruby-socket's UDPSocket, with AF_INET6. */
   mrbc_value addr = mrbc_array_new(vm, 4);
   mrbc_value af   = mrbc_string_new_cstr(vm, "AF_INET6");
   mrbc_value p    = mrbc_integer_value(port);
@@ -345,12 +317,7 @@ c_udp_dropped(mrbc_vm *vm, mrbc_value *v, int argc)
   SET_INT_RETURN(sock == NULL ? 0 : (int)OT_udp_dropped(sock));
 }
 
-/*
- * Closed on collection as well as on #close. Without this the socket --
- * which the port keeps as a singleton -- would stay open for the rest of
- * the boot after a program dropped its last reference, and every later
- * UDP.new would raise.
- */
+/* Closed on collection too, so a dropped socket returns its slot. */
 static void
 udp_destructor(mrbc_value *v)
 {

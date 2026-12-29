@@ -9,15 +9,7 @@
 
 #include "../../include/openthread_glue.h"
 
-/*
- * mruby half of the same glue as src/mrubyc/openthread.c. The port's
- * storage is static, so the Data pointer is a borrowed handle and the
- * type carries no free function -- there is nothing to release, and a
- * dfree would double-close the singleton socket.
- */
-/* The port owns the storage, so collection closes the socket rather than
-   freeing it -- otherwise the singleton stays open for the whole boot
-   once a program drops its last reference. */
+/* Closed on collection too, so a dropped socket returns its slot. */
 static void
 ot_udp_dfree(mrb_state *mrb, void *ptr)
 {
@@ -28,15 +20,7 @@ ot_udp_dfree(mrb_state *mrb, void *ptr)
 
 static const struct mrb_data_type ot_udp_type = { "OpenThread::UDP", ot_udp_dfree };
 
-/*
- * Role changes go into the Task::Queue the Ruby side hands over, exactly
- * as on the mruby/c arm -- mrblib calls __role_queue= and
- * __role_event_popped and must find them on both VMs. mruby-task
- * supplies Queue here; the gem depends on it when build.picoruby?.
- *
- * Bounded like picoruby-ble's event queue: a role that flaps while
- * nobody is listening must not grow the heap.
- */
+/* Role changes go into a bounded Task::Queue, as on mruby/c. */
 #define OT_MAX_PENDING_EVENTS 8
 static mrb_state *queue_mrb;
 static mrb_value role_queue;
@@ -206,7 +190,7 @@ mrb_udp_bind(mrb_state *mrb, mrb_value self)
   mrb_int port;
 
   mrb_get_args(mrb, "o|o", &a, &b);
-  /* bind(port) or bind(host, port); the host is accepted and ignored. */
+  /* bind(port) or bind(host, port); the host is ignored. */
   {
     mrb_value pv = mrb_nil_p(b) ? a : b;
     if (!mrb_integer_p(pv)) {
@@ -248,8 +232,7 @@ mrb_udp_recvfrom_nonblock(mrb_state *mrb, mrb_value self)
 
   OT_udp_t *sock = udp_handle(mrb, self);
 
-  /* Peek before consuming: recvfrom clears the slot, so raising on
-     truncation afterwards would destroy the datagram it complains about. */
+  /* Peek first, so a datagram too large for maxlen stays queued. */
   int wire = OT_udp_peek_len(sock);
   if (wire == OT_RECV_CLOSED) {
     mrb_raise(mrb, E_IO_ERROR, "closed socket");
