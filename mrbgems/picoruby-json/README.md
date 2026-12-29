@@ -29,7 +29,8 @@ puts result  # => "Alice"
   Arrays and Hashes nested deeper than `max_nesting` raise `JSON::NestingError`; `false` sets no limit,
   and `JSON.load` and `JSON.parse!` have none by default. `allow_nan: true` reads `NaN`, `Infinity` and
   `-Infinity`, as `JSON.load` and `JSON.parse!` do by default
-- `JSON.generate(object)` - Generate JSON string from Ruby object
+- `JSON.generate(object)` - Generate JSON string from Ruby object. A String that is not valid UTF-8
+  raises `JSON::GeneratorError`
 - `JSON.dump(object, io = nil)` - `JSON.generate` that also writes `NaN` and `Infinity`, to `io` when given
 - `JSON(object)` - Parse a String, generate from anything else
 
