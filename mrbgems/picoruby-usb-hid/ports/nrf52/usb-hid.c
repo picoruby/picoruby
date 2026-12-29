@@ -4,17 +4,20 @@
  * One HID interface carrying three report types, told apart by report ID,
  * where the RP2040 port gives keyboard, mouse and consumer an interface
  * each. That is a deliberate difference, not a shortcut: nRF52840's USBD
- * has eight IN endpoints and R2P2 already spends four of them on two CDC
- * ACM pairs and MSC. Three more interfaces would not fit alongside them.
+ * has seven bulk and interrupt IN endpoints and R2P2 already spends five
+ * of them on two CDC ACM pairs and MSC. Three more interfaces would not
+ * fit alongside them.
  * A composite report descriptor costs one endpoint and is what a
  * multi-function HID device normally looks like anyway.
  *
  * Composition stays with the product: this file defines the class and its
  * descriptors, and the firmware appends it to its own USB instance
- * through picorb_usb_hid_class_inst(). The product also has to set
- * APP_USBD_HID_ENABLED and APP_USBD_HID_GENERIC_ENABLED in sdk_config.h
- * and build the SDK's HID sources -- there is no way for a gem port to do
- * either from here.
+ * through picorb_usb_hid_class_inst(), and calls
+ * picorb_usb_hid_cancel_report() from its app_usbd event handler on
+ * APP_USBD_EVT_DRV_RESET and APP_USBD_EVT_STOPPED. The product also has
+ * to set APP_USBD_HID_ENABLED, APP_USBD_HID_GENERIC_ENABLED and
+ * APP_USBD_HID_REPORT_IDLE_TABLE_SIZE in sdk_config.h and build the SDK's
+ * HID sources -- there is no way for a gem port to do either from here.
  */
 
 #include <stdint.h>
@@ -111,8 +114,15 @@ APP_USBD_HID_GENERIC_SUBCLASS_REPORT_DESC(hid_desc, PICORB_HID_REPORT_DSC());
 static const app_usbd_hid_subclass_desc_t *hid_subclass_descs[] = { &hid_desc };
 
 static uint8_t led_state;
-/* Nordic's HID class holds a single IN report in flight; a second offered
-   before the first completes is refused. Track that rather than guess. */
+
+/*
+ * The SDK queues a pointer to the report, not a copy, and reads it when
+ * the transfer starts, which can be after the send returns (while another
+ * report is in flight, or while the bus is suspended). So the report is
+ * copied here, and a new one is refused until the SDK reports the last
+ * one done: one report in flight needs one buffer, as big as the largest.
+ */
+static uint8_t report_buffer[HID_KEYBOARD_REPORT_SIZE];
 static volatile bool report_in_flight;
 
 static void hid_user_ev_handler(app_usbd_class_inst_t const *p_inst,
@@ -174,14 +184,33 @@ picorb_usb_hid_class_inst(void)
   return app_usbd_hid_generic_class_inst_get(&m_picorb_hid);
 }
 
+/*
+ * The SDK sends APP_USBD_HID_USER_EVT_IN_REPORT_DONE only when a transfer
+ * ends well. After a bus reset, or a cable pulled during a transfer, it
+ * sends nothing, and without this every later report would be refused
+ * until a reboot.
+ */
+void
+picorb_usb_hid_cancel_report(void)
+{
+  report_in_flight = false;
+}
+
 static bool
 send_report(const uint8_t *report, size_t size)
 {
-  if (app_usbd_hid_generic_in_report_set(&m_picorb_hid, report, size)
-        != NRF_SUCCESS) {
+  if (report_in_flight) {
     return false;
   }
+  /* Set before the call: the transfer can end, and the handler clear the
+     flag, before the call returns. */
   report_in_flight = true;
+  memcpy(report_buffer, report, size);
+  if (app_usbd_hid_generic_in_report_set(&m_picorb_hid, report_buffer, size)
+        != NRF_SUCCESS) {
+    report_in_flight = false;
+    return false;
+  }
   return true;
 }
 
