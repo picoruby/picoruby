@@ -258,6 +258,21 @@ class YAMLTest < Picotest::Test
     assert_equal(["a: b"], YAML.load(%Q(- "a: b"\n)))
   end
 
+  def test_key_with_a_colon_in_it
+    assert_equal({"a:b" => 1, "A::B" => 2}, YAML.load("a:b: 1\nA::B: 2\n"))
+    assert_equal({"http://x:80/" => "http://y:81/"}, YAML.load("http://x:80/: http://y:81/\n"))
+    assert_equal({"a:b" => {"c:d" => 1}, "e:f" => [2]}, YAML.load("a:b: # x: y\n  c:d: 1\ne:f:\n- 2\n"))
+    assert_equal([{"a:b" => 1, "c:d" => "t\n"}], YAML.load("- a:b: 1\n  c:d: |\n    t\n"))
+    assert_equal({"a:b" => 1, "c" => "d:e"}, YAML.load("{a:b: 1, c: d:e}\n"))
+    assert_equal({":a" => 1, ":b" => 2}, YAML.load(":a: 1\n:b: 2\n"))
+  end
+
+  def test_colon_with_no_space_after_it
+    assert_equal({"x" => 1, "a" => "b"}, YAML.load("x: 1\na:b # c: d\n"))
+    assert_equal({"a" => 1}, YAML.load("{a:1}\n"))
+    assert_equal("a:b", YAML.load("a:b\n"))
+  end
+
   def test_text_after_a_closing_bracket
     assert_equal({"msg" => "[INFO] started"}, YAML.load("msg: [INFO] started\n"))
     assert_equal({"msg" => "{a} b"}, YAML.load("msg: {a} b\n"))

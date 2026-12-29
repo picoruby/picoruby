@@ -82,6 +82,7 @@ module YAML
   private def self.serialize: (Object, ?Integer) -> String
   private def self.count_leading_spaces: (String) -> Integer
   private def self.split_key_value: (String) -> [String, (String|nil)]
+  private def self.key_end: (String) -> Integer?
   private def self.parse_list_item: (String) -> [nil, (String|nil)]
   private def self.parse_list_items: (String) -> Array[Object]
   private def self.is_integer?: (String) -> bool
