@@ -238,8 +238,10 @@ channel_apply(int ch)
   }
   nrf_gpiote_event_configure((uint32_t)ch, (uint32_t)channel->pin,
                              polarity_from_event_mask(channel->event_mask));
-  nrf_gpiote_event_clear(in_event[ch]);
   nrf_gpiote_event_enable((uint32_t)ch);
+  /* As nrfx_gpiote_in_event_enable does: clear after enabling, so an event
+   * raised by the new CONFIG does not reach the new registration. */
+  nrf_gpiote_event_clear(in_event[ch]);
   nrf_gpiote_int_enable(NRF_GPIOTE_INT_IN0_MASK << ch);
 }
 

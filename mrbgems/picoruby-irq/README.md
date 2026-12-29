@@ -255,10 +255,6 @@ gpio.irq(GPIO::EDGE_FALL | GPIO::EDGE_RISE) { |gpio, event| ... }
 - PicoRuby, GPIO and UART on one dispatcher: [example/irq_combined_picoruby.rb](example/irq_combined_picoruby.rb)
 - FemtoRuby, button with LED (IRQ.process polling): [example/irq_gpio_femtoruby.rb](example/irq_gpio_femtoruby.rb)
 
-## License
-
-MIT License
-
 ## nRF52 notes
 
 - GPIO interrupts use the eight GPIOTE IN channels, one for each pin, so
@@ -280,4 +276,10 @@ MIT License
   the interrupt latency reads as the opposite edge.
 - `debounce_ms` is measured on RTC1's counter, which keeps running while
   the CPU sleeps. If nothing has started RTC1 the debounce is inert
-  rather than blocking.
+  rather than blocking. The counter has 24 bits and wraps every 512 s,
+  so an event that comes almost exactly a multiple of 512 s after the
+  last one of its type can be dropped as a bounce.
+
+## License
+
+MIT License
