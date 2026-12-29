@@ -18,6 +18,11 @@ class DRbTest < Picotest::Test
     end
   end
 
+  # DRbError descends from RuntimeError, as CRuby's does
+  def test_drb_error_is_a_runtime_error
+    assert_equal RuntimeError, DRb::DRbError.superclass
+  end
+
   def test_drb_uri_parsing
     skip "DRbServer is not available on WASM" if wasm?
     uri = "druby://localhost:8787"

@@ -5,6 +5,7 @@
 #include "mruby/presym.h"
 #include "mruby/data.h"
 #include "mruby/variable.h"
+#include "picoruby/nocopy.h"
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -42,10 +43,10 @@ mrb_vram_s_new(mrb_state* mrb, mrb_value klass)
   mrb_kwargs kwargs = { 7, 4, kw_names, kw_values, &kw_rest };
   mrb_get_args(mrb, ":", &kwargs);
 
-  mrb_int w    = mrb_fixnum(kw_values[0]);
-  mrb_int h    = mrb_fixnum(kw_values[1]);
-  mrb_int cols = mrb_fixnum(kw_values[2]);
-  mrb_int rows = mrb_fixnum(kw_values[3]);
+  mrb_int w    = mrb_integer(kw_values[0]);
+  mrb_int h    = mrb_integer(kw_values[1]);
+  mrb_int cols = mrb_integer(kw_values[2]);
+  mrb_int rows = mrb_integer(kw_values[3]);
 
   /* Optional: layout (:vertical default, :horizontal for UC8151) */
   bool horizontal = false;
@@ -122,8 +123,8 @@ mrb_vram_pages_sub(mrb_state* mrb, mrb_value self, mrb_bool dirty)
       mrb_int col = i % cols;
       mrb_int row = i / cols;
       mrb_value entry = mrb_ary_new_capa(mrb, 3);
-      mrb_ary_push(mrb, entry, mrb_fixnum_value(col));
-      mrb_ary_push(mrb, entry, mrb_fixnum_value(row));
+      mrb_ary_push(mrb, entry, mrb_int_value(mrb, col));
+      mrb_ary_push(mrb, entry, mrb_int_value(mrb, row));
       mrb_ary_push(mrb, entry, page->buffer);
       mrb_ary_push(mrb, result, entry);
       if (clear_dirty) page->dirty = false;
@@ -274,6 +275,8 @@ mrb_picoruby_vram_gem_init(mrb_state* mrb)
 {
   struct RClass *class_VRAM = mrb_define_class_id(mrb, MRB_SYM(VRAM), mrb->object_class);
   MRB_SET_INSTANCE_TT(class_VRAM, MRB_TT_CDATA);
+  /* a copy would need a second set of page buffers */
+  picorb_define_nocopy(mrb, class_VRAM);
 
   mrb_define_class_method_id(mrb, class_VRAM, MRB_SYM(new), mrb_vram_s_new, MRB_ARGS_KEY(4, 3));
   mrb_define_method_id(mrb, class_VRAM, MRB_SYM(pages), mrb_vram_pages, MRB_ARGS_OPT(1));

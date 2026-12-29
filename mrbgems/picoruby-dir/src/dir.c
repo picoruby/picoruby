@@ -1,5 +1,6 @@
 #include <mrubyc.h>
 #include <picoruby/string_utils.h>
+#include "picoruby/nocopy.h"
 
 #include <sys/types.h>
 #if defined(_WIN32) || defined(_WIN64)
@@ -354,6 +355,8 @@ void
 mrbc_dir_init(mrbc_vm *vm)
 {
   mrbc_class *d = mrbc_define_class(vm, "Dir", mrbc_class_object);
+  /* a copy would share the open directory stream */
+  picorb_define_nocopy(vm, d);
 
   mrbc_define_method(vm, d, "new",    c_dir_init);
   mrbc_define_method(vm, d, "delete", c_dir_delete);

@@ -10,9 +10,20 @@ module Signal
   type signal_t = Integer | String | Symbol
   type handler_t = String | Proc | nil
 
-  HANDLERS: Hash[Integer, handler_t]
+  HANDLERS: Hash[Integer | String, handler_t]
   LIST: Hash[String, Integer]
+  SIGINT_RUNNER: Proc?
 
   def self.raise: (signal_t signal) -> void
+  def self.__sigint_mode: (handler_t handler) -> (bool | Symbol | nil)
+  def self.__deliver_sigint: () -> void
+  def self.__dispatch_pending: () -> void
+  def self.__run_sigint: () -> void
   private def self.signum: (signal_t signal) -> Integer
+  def self.__trap_key: (signal_t signal) -> (Integer | String)
+  def self.__signame: (String | Symbol signal) -> String
+end
+
+module Kernel
+  def trap: (Signal::signal_t signal, ?Signal::handler_t command) ?{ () -> void } -> Signal::handler_t
 end

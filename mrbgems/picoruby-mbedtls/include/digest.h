@@ -15,6 +15,7 @@ enum {
 int MbedTLS_digest_algorithm_name(const char * name);
 int MbedTLS_digest_instance_size(void);
 int MbedTLS_digest_new(unsigned char *data, int alg);
+int MbedTLS_digest_clone(unsigned char *dst_data, unsigned char *src_data);
 int MbedTLS_digest_update(unsigned char *data, const unsigned char *input, size_t ilen);
 size_t MbedTLS_digest_get_size(unsigned char *data);
 int MbedTLS_digest_finish(unsigned char *data, unsigned char *output);

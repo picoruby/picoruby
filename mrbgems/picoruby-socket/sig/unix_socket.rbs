@@ -1,0 +1,16 @@
+class UNIXSocket < BasicSocket
+  def self.new: (String path, ?Integer? fd) -> UNIXSocket
+  def self.pair: (?Integer type, ?Integer protocol) -> [UNIXSocket, UNIXSocket]
+  def self.socketpair: (?Integer type, ?Integer protocol) -> [UNIXSocket, UNIXSocket]
+  def self.__connect: (String path) -> Integer
+  def self.__socketpair: (Integer type) -> [Integer, Integer]
+
+  def initialize: (String path, ?Integer? fd) -> void
+  def path: () -> String
+  def addr: () -> [String, String]
+  def peeraddr: () -> [String, String]
+  def local_address: () -> Addrinfo
+  def remote_address: () -> Addrinfo
+  def remote_host: () -> nil
+  def remote_port: () -> nil
+end

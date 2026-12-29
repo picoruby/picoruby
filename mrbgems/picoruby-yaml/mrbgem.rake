@@ -3,6 +3,14 @@ MRuby::Gem::Specification.new('picoruby-yaml') do |spec|
   spec.author  = 'HASUMI Hitoshi'
   spec.summary = 'YAML parser for PicoRuby'
 
+  if build.femtoruby?
+    # object_id on mruby/c
+    spec.add_dependency 'picoruby-metaprog'
+  else
+    # Array#pack('U') for the \u escapes
+    spec.add_dependency 'mruby-pack', gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-pack"
+  end
+
   if build.posix?
     if build.femtoruby?
       spec.add_dependency 'picoruby-posix-io'

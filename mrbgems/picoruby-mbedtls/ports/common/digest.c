@@ -12,6 +12,12 @@ MbedTLS_digest_algorithm_name(const char * name)
     ret = (int)MBEDTLS_MD_SHA256;
   } else if (strcmp(name, "sha1") == 0) {
     ret = (int)MBEDTLS_MD_SHA1;
+  } else if (strcmp(name, "md5") == 0) {
+    ret = (int)MBEDTLS_MD_MD5;
+  } else if (strcmp(name, "sha384") == 0) {
+    ret = (int)MBEDTLS_MD_SHA384;
+  } else if (strcmp(name, "sha512") == 0) {
+    ret = (int)MBEDTLS_MD_SHA512;
   } else if (strcmp(name, "none") == 0) {
     ret = (int)MBEDTLS_MD_NONE;
   } else {
@@ -43,6 +49,25 @@ MbedTLS_digest_new(unsigned char *data, int alg)
   if (ret != 0) {
     mbedtls_md_free(ctx);
     return DIGEST_FAILED_TO_START;
+  }
+  return DIGEST_SUCCESS;
+}
+
+/* dst (not set up) takes the algorithm and the state of src: the input
+ * so far, so that both go on from there on their own */
+int
+MbedTLS_digest_clone(unsigned char *dst_data, unsigned char *src_data)
+{
+  mbedtls_md_context_t *dst = (mbedtls_md_context_t *)dst_data;
+  mbedtls_md_context_t *src = (mbedtls_md_context_t *)src_data;
+  mbedtls_md_init(dst);
+  if (mbedtls_md_setup(dst, mbedtls_md_info_from_ctx(src), 0) != 0) {
+    mbedtls_md_free(dst);
+    return DIGEST_FAILED_TO_SETUP;
+  }
+  if (mbedtls_md_clone(dst, src) != 0) {
+    mbedtls_md_free(dst);
+    return DIGEST_FAILED_TO_SETUP;
   }
   return DIGEST_SUCCESS;
 }

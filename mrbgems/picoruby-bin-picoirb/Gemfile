@@ -1,0 +1,25 @@
+# The gems picoirb runs, put on $LOAD_PATH from Gemfile.lock by Gem.setup.
+# Update the lock with CRuby of the same RUBY_VERSION as PicoRuby's:
+#   bundle lock --gemfile mrbgems/picoruby-bin-picoirb/Gemfile
+# prism must be the version of the Prism C sources that mruby-compiler
+# builds, since its Ruby files read the C side's serialization.
+source "https://rubygems.org"
+
+gem "irb", "1.19.0"
+gem "reline", "0.8.0"
+gem "prism", "2.1.0"
+gem "pp", "0.6.4"
+
+# Default gems of CRuby that IRB requires, installed as gems, so that
+# picoirb needs no CRuby installation to run: these at start, and
+# optparse when IRB shows a document (rdoc/ri/driver.rb). Without
+# optparse the LoadError ends IRB; with it, IRB shows the next error
+# (cgi/escape, a C extension) in the dialog and goes on.
+gem "delegate", "0.6.1"
+gem "fileutils", "1.8.0"
+gem "forwardable", "1.4.0"
+gem "optparse", "0.8.1"
+gem "shellwords", "0.2.2"
+gem "singleton", "0.3.0"
+gem "tempfile", "0.3.1"
+gem "tmpdir", "0.3.1"

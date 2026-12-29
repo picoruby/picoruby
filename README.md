@@ -58,8 +58,8 @@ For detailed information on testing PicoRuby, refer to the [Testing Guide](docs/
 git clone --recurse-submodules https://github.com/picoruby/picoruby
 cd picoruby/
 git submodule update --init --recursive # If you forgot --recurse-submodules when git clone
-rake                    # same for `rake picoruby:prod`
-rake picoruby:debug     # for debug build
+rake                    # same for `rake host:prod`
+rake host:debug         # for debug build
 
 bin/picoruby -e 'puts "Hello World!"'
 
@@ -70,6 +70,18 @@ bin/picoruby -e 'puts "Hello World!"'
 
 ```console
 rake LDFLAGS=-L$(brew --prefix openssl@3)/lib CFLAGS=-I$(brew --prefix openssl@3)/include
+```
+
+#### PicoRuby as on a microcontroller
+
+`rake` makes the host build (`build_config/default.rb`).
+The host build adds CRuby-compatible gems, for example sqlite3, openssl and rubygems.
+To keep to the gems and the allocator of a microcontroller, use `build_config/picoruby.rb`:
+
+```console
+rake picoruby:prod
+# or
+rake picoruby:debug
 ```
 
 #### FemtoRuby (mruby/c VM version)

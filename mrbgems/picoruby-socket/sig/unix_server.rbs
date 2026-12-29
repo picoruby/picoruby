@@ -1,0 +1,11 @@
+class UNIXServer < UNIXSocket
+  def self.new: (String path, ?Integer backlog) -> UNIXServer
+  def self.__listen: (String path, Integer backlog) -> Integer
+  def self.__accept: (Integer fd) -> Integer?
+
+  def initialize: (String path, ?Integer backlog) -> void
+  def accept: () -> UNIXSocket
+  # nil with nothing pending for the bare call, :wait_readable with exception: false
+  def accept_nonblock: (?exception: bool) -> (UNIXSocket | :wait_readable | nil)
+  def accept_loop: () { (UNIXSocket) -> void } -> void
+end

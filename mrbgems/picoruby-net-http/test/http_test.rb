@@ -12,6 +12,11 @@ class NetHTTPTest < Picotest::Test
     assert_true http.is_a?(Net::HTTP)
   end
 
+  # Net::HTTP sits under Net::Protocol, as CRuby's does
+  def test_net_http_is_a_protocol
+    assert_true Net::HTTP.new('example.com', 80).is_a?(Net::Protocol)
+  end
+
   # Test 2: Net::HTTP can be instantiated
   def test_net_http_new
     http = Net::HTTP.new('example.com', 80)
@@ -150,5 +155,97 @@ class NetHTTPTest < Picotest::Test
     encoded = URI.encode_www_form(params)
     assert_true encoded.include?('foo=bar')
     assert_true encoded.include?('baz=qux')
+  end
+
+  class FakeSocket
+    attr_reader :written
+
+    def initialize(response)
+      @response = response
+      @pos = 0
+      @written = ""
+      @closed = false
+    end
+
+    def write(data)
+      @written << data
+      data.size
+    end
+
+    def readpartial(n)
+      raise EOFError if @response.size <= @pos
+      chunk = @response[@pos, n] || ""
+      @pos += chunk.size
+      chunk
+    end
+
+    def read(n = nil)
+      rest = @response[@pos, @response.size - @pos] || ""
+      rest = rest[0, n] || "" if n
+      @pos += rest.size
+      rest
+    end
+
+    def close
+      @closed = true
+    end
+
+    def closed?
+      @closed
+    end
+  end
+
+  def teardown
+    clear_doubles
+  end
+
+  def fake_server(response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+    skip "stub of a C-defined class method is not safe on mruby/c" unless picoruby?
+    fake = FakeSocket.new(response)
+    stub(TCPSocket).new { fake }
+    fake
+  end
+
+  # start returns the value of the block, as CRuby does
+  def test_start_returns_the_value_of_the_block
+    fake = fake_server
+    http = Net::HTTP.new('example.com', 80)
+    assert_equal :done, http.start { |h| :done }
+    assert_true fake.closed?
+    assert_false http.started
+  end
+
+  def test_start_without_block_returns_self
+    fake_server
+    http = Net::HTTP.new('example.com', 80)
+    assert_equal http, http.start
+    http.finish
+  end
+
+  def test_get_response_returns_the_response
+    fake = fake_server
+    response = Net::HTTP.get_response('example.com', '/a')
+    assert_true response.is_a?(Net::HTTPResponse)
+    assert_equal '200', response.code
+    assert_equal 'ok', response.body
+    assert_true fake.written.start_with?("GET /a HTTP/1.1\r\n")
+  end
+
+  def test_post_form_returns_the_response
+    fake = fake_server
+    response = Net::HTTP.post_form('http://example.com/f', { 'a' => 'b' })
+    assert_true response.is_a?(Net::HTTPResponse)
+    assert_equal 'ok', response.body
+    assert_true fake.written.start_with?("POST /f HTTP/1.1\r\n")
+    assert_true fake.written.end_with?("a=b")
+  end
+
+  # The block is optional, as the implementation shows
+  def test_post_without_block
+    fake_server
+    http = Net::HTTP.new('example.com', 80)
+    response = http.post('/p', 'data')
+    assert_equal 'ok', response.body
+    http.finish
   end
 end

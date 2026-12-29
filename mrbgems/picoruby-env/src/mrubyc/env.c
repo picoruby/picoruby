@@ -49,12 +49,24 @@ c_env_aset(struct VM *vm, mrbc_value v[], int argc)
     mrbc_raise(vm, MRBC_CLASS(ArgumentError), "wrong number of arguments");
     return;
   }
-  if (v[1].tt != MRBC_TT_STRING || v[2].tt != MRBC_TT_STRING) {
+  if (v[1].tt != MRBC_TT_STRING) {
     mrbc_raise(vm, MRBC_CLASS(TypeError), "wrong type");
     return;
   }
   ENV *env = (ENV *)v->instance->data;
   mrbc_value key = GET_ARG(1);
+  if (v[2].tt == MRBC_TT_NIL) {
+    /* ENV[key] = nil removes the variable, as in CRuby */
+    mrbc_value old = mrbc_hash_remove(&env->hash, &key);
+    mrbc_decref(&old);
+    ENV_unsetenv((const char *)key.string->data);
+    SET_NIL_RETURN();
+    return;
+  }
+  if (v[2].tt != MRBC_TT_STRING) {
+    mrbc_raise(vm, MRBC_CLASS(TypeError), "wrong type");
+    return;
+  }
   mrbc_value value = GET_ARG(2);
   mrbc_incref(&key);
   mrbc_incref(&value);

@@ -1,3 +1,5 @@
+#include "picoruby/nocopy.h"
+
 static mrbc_class *class_Littlefs_File;
 static mrbc_class *class_Littlefs_VFSMethods;
 
@@ -241,7 +243,11 @@ mrbc_init_class_Littlefs_File(mrbc_vm *vm, mrbc_class *class_LFS)
 {
   class_Littlefs_File = mrbc_define_class_under(vm, class_LFS, "File", mrbc_class_object);
   mrbc_define_destructor(class_Littlefs_File, file_destructor);
+  /* littlefs cannot copy an open file */
+  picorb_define_nocopy(vm, class_Littlefs_File);
   class_Littlefs_VFSMethods = mrbc_define_class_under(vm, class_LFS, "VFSMethods", mrbc_class_object);
+  /* an internal table of C functions */
+  picorb_define_nocopy(vm, class_Littlefs_VFSMethods);
 
   mrbc_define_method(vm, class_Littlefs_File, "new", c_new);
   mrbc_define_method(vm, class_Littlefs_File, "open", c_new);

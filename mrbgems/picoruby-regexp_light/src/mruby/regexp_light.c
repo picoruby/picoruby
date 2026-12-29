@@ -124,10 +124,9 @@ build_cflags(const char *flags, int len)
   return cflags;
 }
 
-/* Create Regexp object */
-static mrb_value
-regexp_light_create_obj(mrb_state *mrb, const char *pattern, mrb_int plen,
-                         const char *flags, int flen)
+/* Compile pattern to the data of a Regexp */
+static picorb_regexp_light *
+regexp_light_compile(mrb_state *mrb, const char *pattern, mrb_int plen, int cflags)
 {
   char *converted = convert_ruby_pattern(mrb, pattern, plen);
 
@@ -143,7 +142,17 @@ regexp_light_create_obj(mrb_state *mrb, const char *pattern, mrb_int plen,
   }
 
   re->source = mrb_str_new(mrb, pattern, plen);
-  re->flags = flags ? build_cflags(flags, flen) : 0;
+  re->flags = cflags;
+  return re;
+}
+
+/* Create Regexp object */
+static mrb_value
+regexp_light_create_obj(mrb_state *mrb, const char *pattern, mrb_int plen,
+                         const char *flags, int flen)
+{
+  picorb_regexp_light *re =
+    regexp_light_compile(mrb, pattern, plen, flags ? build_cflags(flags, flen) : 0);
 
   struct RData *rdata =
     mrb_data_object_alloc(mrb, class_Regexp, re, &picorb_regexp_light_type);
@@ -235,9 +244,9 @@ mrb_regexp_light_compile(mrb_state *mrb, mrb_value self)
   if (mrb_string_p(flags_val)) {
     flags = RSTRING_PTR(flags_val);
     flen = (int)RSTRING_LEN(flags_val);
-  } else if (mrb_fixnum_p(flags_val)) {
+  } else if (mrb_integer_p(flags_val)) {
     /* Integer flags: IGNORECASE=1, EXTENDED=2, MULTILINE=4 */
-    mrb_int opts = mrb_fixnum(flags_val);
+    mrb_int opts = mrb_integer(flags_val);
     char ruby_flags[4];
     int k = 0;
     if (opts & 1) ruby_flags[k++] = 'i';
@@ -247,6 +256,27 @@ mrb_regexp_light_compile(mrb_state *mrb, mrb_value self)
   }
 
   return regexp_light_create_obj(mrb, pattern, plen, flags, flen);
+}
+
+/* Regexp#initialize_copy(other), for dup and clone: mruby makes the copy
+ * with no data; the copy compiles the source of the original again */
+static mrb_value
+mrb_regexp_light_init_copy(mrb_state *mrb, mrb_value copy)
+{
+  mrb_value src;
+  mrb_get_args(mrb, "o", &src);
+  if (mrb_obj_equal(mrb, copy, src)) return copy;
+  if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
+    mrb_raise(mrb, E_TYPE_ERROR, "initialize_copy should take same class object");
+  }
+  picorb_regexp_light *from =
+    (picorb_regexp_light *)mrb_data_get_ptr(mrb, src, &picorb_regexp_light_type);
+  if (!from) mrb_raise(mrb, E_RUNTIME_ERROR, "Regexp not initialized");
+  picorb_regexp_light *re = regexp_light_compile(mrb,
+    RSTRING_PTR(from->source), RSTRING_LEN(from->source), from->flags);
+  regexp_light_free(mrb, DATA_PTR(copy));
+  mrb_data_init(copy, re, &picorb_regexp_light_type);
+  return copy;
 }
 
 /* Regexp#match(str) -> MatchData or nil */
@@ -301,7 +331,7 @@ mrb_regexp_light_match_op(mrb_state *mrb, mrb_value self)
   regmatch_t pmatch[1];
   int r = regexec(&re->regex, RSTRING_PTR(str_val), 1, pmatch, 0);
   if (r != 0 || pmatch[0].rm_so < 0) return mrb_nil_value();
-  return mrb_fixnum_value(pmatch[0].rm_so);
+  return mrb_int_value(mrb, pmatch[0].rm_so);
 }
 
 /* Regexp#source -> String */
@@ -374,10 +404,45 @@ mrb_regexp_light_options(mrb_state *mrb, mrb_value self)
   int opts = 0;
   if (re->flags & REG_ICASE)   opts |= 1; /* IGNORECASE */
   if (re->flags & REG_NEWLINE) opts |= 4; /* MULTILINE  */
-  return mrb_fixnum_value(opts);
+  return mrb_int_value(mrb, opts);
 }
 
 /* ---- MatchData instance methods ---- */
+
+/* MatchData#initialize_copy(other), for dup and clone: mruby makes the
+ * copy with no data; the copy gets the positions of its own and holds
+ * the subject and the Regexp of the original */
+static mrb_value
+mrb_match_data_init_copy(mrb_state *mrb, mrb_value copy)
+{
+  mrb_value src;
+  mrb_get_args(mrb, "o", &src);
+  if (mrb_obj_equal(mrb, copy, src)) return copy;
+  if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
+    mrb_raise(mrb, E_TYPE_ERROR, "initialize_copy should take same class object");
+  }
+  picorb_match_data_light *from =
+    (picorb_match_data_light *)mrb_data_get_ptr(mrb, src, &picorb_match_data_light_type);
+  if (!from) mrb_raise(mrb, E_RUNTIME_ERROR, "MatchData not initialized");
+
+  picorb_match_data_light *md =
+    (picorb_match_data_light *)mrb_malloc(mrb, sizeof(picorb_match_data_light));
+  md->pmatch = (regmatch_t *)mrb_malloc_simple(mrb, sizeof(regmatch_t) * from->nmatch);
+  if (!md->pmatch) {
+    mrb_free(mrb, md);
+    mrb_raise(mrb, E_RUNTIME_ERROR, "out of memory");
+  }
+  memcpy(md->pmatch, from->pmatch, sizeof(regmatch_t) * from->nmatch);
+  md->nmatch = from->nmatch;
+  mrb_gc_register(mrb, from->str);
+  md->str = from->str;
+  mrb_gc_register(mrb, from->regexp);
+  md->regexp = from->regexp;
+
+  match_data_light_free(mrb, DATA_PTR(copy));
+  mrb_data_init(copy, md, &picorb_match_data_light_type);
+  return copy;
+}
 
 /* MatchData#[](idx) -> String or nil */
 static mrb_value
@@ -427,7 +492,7 @@ mrb_match_data_length(mrb_state *mrb, mrb_value self)
 {
   picorb_match_data_light *md = (picorb_match_data_light *)DATA_PTR(self);
   if (!md) mrb_raise(mrb, E_RUNTIME_ERROR, "MatchData not initialized");
-  return mrb_fixnum_value((mrb_int)md->nmatch);
+  return mrb_int_value(mrb, (mrb_int)md->nmatch);
 }
 
 /* MatchData#string -> String (frozen original) */
@@ -491,7 +556,7 @@ mrb_match_data_begin(mrb_state *mrb, mrb_value self)
 
   regmatch_t *m = &md->pmatch[idx];
   if (m->rm_so < 0) return mrb_nil_value();
-  return mrb_fixnum_value(m->rm_so);
+  return mrb_int_value(mrb, m->rm_so);
 }
 
 /* MatchData#end(idx) -> Integer or nil */
@@ -510,7 +575,7 @@ mrb_match_data_end(mrb_state *mrb, mrb_value self)
 
   regmatch_t *m = &md->pmatch[idx];
   if (m->rm_eo < 0) return mrb_nil_value();
-  return mrb_fixnum_value(m->rm_eo);
+  return mrb_int_value(mrb, m->rm_eo);
 }
 
 /* MatchData#captures -> Array (groups without index 0) */
@@ -621,7 +686,7 @@ mrb_string_match_op_light(mrb_state *mrb, mrb_value self)
   regmatch_t pmatch[1];
   int r = regexec(&re_data->regex, RSTRING_PTR(self), 1, pmatch, 0);
   if (r != 0 || pmatch[0].rm_so < 0) return mrb_nil_value();
-  return mrb_fixnum_value(pmatch[0].rm_so);
+  return mrb_int_value(mrb, pmatch[0].rm_so);
 }
 
 /* ---- Gem init ---- */
@@ -636,6 +701,7 @@ mrb_picoruby_regexp_light_gem_init(mrb_state *mrb)
   mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(compile), mrb_regexp_light_compile, MRB_ARGS_ARG(1, 2));
   mrb_define_class_method_id(mrb, class_Regexp, MRB_SYM(new), mrb_regexp_light_compile, MRB_ARGS_ARG(1, 2));
 
+  mrb_define_private_method_id(mrb, class_Regexp, MRB_SYM(initialize_copy), mrb_regexp_light_init_copy, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM(match), mrb_regexp_light_match, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_Regexp, MRB_SYM_Q(match), mrb_regexp_light_match_p, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_Regexp, mrb_intern_lit(mrb, "==="), mrb_regexp_light_case_eq, MRB_ARGS_REQ(1));
@@ -650,6 +716,7 @@ mrb_picoruby_regexp_light_gem_init(mrb_state *mrb)
   class_MatchData = mrb_define_class_id(mrb, MRB_SYM(MatchData), mrb->object_class);
   MRB_SET_INSTANCE_TT(class_MatchData, MRB_TT_DATA);
 
+  mrb_define_private_method_id(mrb, class_MatchData, MRB_SYM(initialize_copy), mrb_match_data_init_copy, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MatchData, MRB_OPSYM(aref), mrb_match_data_aref, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(to_a), mrb_match_data_to_a, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(length), mrb_match_data_length, MRB_ARGS_NONE());

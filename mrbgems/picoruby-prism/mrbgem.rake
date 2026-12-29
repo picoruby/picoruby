@@ -1,42 +1,21 @@
 MRuby::Gem::Specification.new('picoruby-prism') do |spec|
   spec.license = 'MIT'
   spec.author  = 'HASUMI Hitoshi'
-  spec.summary = '[WIP] Prism universal parser binding'
+  spec.summary = 'The Prism Ruby API over the Prism of mruby-compiler'
 
-  lib_dir = "#{dir}/lib"
-  prism_dir = "#{lib_dir}/prism"
-  static_prism = "#{prism_dir}/build/libprism.a"
-  cc.include_paths << "#{dir}/include"
-  cc.include_paths << "#{prism_dir}/include"
-  cc.defines << 'PRISM_CUSTOM_ALLOCATOR'
+  # The C side is for the mruby VM only (mrb_* API)
+  spec.add_dependency 'picoruby-mruby'
+  # The parser is the one mruby-compiler compiles, built with its
+  # serialization API (MRC_PRISM_SERIALIZATION). mruby-compiler reads the
+  # define when its own mrbgem.rake runs, so the define here reaches it
+  # only in a build config that names this gem first, as the test configs
+  # of test:gems do. Any other config defines it itself (default.rb).
+  build.cc.defines << 'MRC_PRISM_SERIALIZATION' unless build.cc.has_define?('MRC_PRISM_SERIALIZATION')
+  spec.add_dependency 'mruby-compiler', core: 'mruby-compiler'
+  # Prism.dump_options packs the options (Array#pack)
+  spec.add_dependency 'mruby-pack', gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-pack"
 
-  directory prism_dir do
-    FileUtils.cd lib_dir do
-      sh "git clone https://github.com/hasumikin/prism.git"
-    end
-    FileUtils.cd prism_dir do
-      sh "git checkout custom_allocation_interface"
-    end
-  end
-
-  task :prism_templates => prism_dir do
-    FileUtils.cd prism_dir do
-      sh "templates/template.rb"
-    end
-  end
-
-  Rake::Task[:prism_templates].invoke
-
-  Dir.glob("#{prism_dir}/src/**/*.c").map do |src|
-    obj = objfile(src.pathmap("#{build_dir}/lib/%n"))
-    build.libmruby_objs << obj
-    task obj => [src] do |f|
-      cc.run f.name, f.prerequisites.first
-    end
-  end
-
-  task :deep_clean do
-    rm_rf prism_dir
-  end
+  compiler_dir = "#{MRUBY_ROOT}/mrbgems/mruby-compiler"
+  spec.cc.include_paths << "#{build.build_root}/prism/include"
+  spec.cc.include_paths << "#{compiler_dir}/vendor/prism/include"
 end
-

@@ -6,6 +6,7 @@
 #include "mruby/class.h"
 #include "mruby/data.h"
 #include "mruby/variable.h"
+#include "picoruby/nocopy.h"
 #ifdef PICO_CYW43_ARCH_POLL
 #include "task.h"
 #endif
@@ -127,7 +128,7 @@ mrb_udp_socket_send(mrb_state *mrb, mrb_value self)
     }
   }
 
-  return mrb_fixnum_value(sent);
+  return mrb_int_value(mrb, sent);
 }
 
 /* socket.recvfrom_nonblock(maxlen, flags=0) -> [data, [family, port, host, host]] or nil */
@@ -181,7 +182,7 @@ mrb_udp_socket_recvfrom_nonblock(mrb_state *mrb, mrb_value self)
   /* Create address info array [family, port, host, host] */
   addr_info = mrb_ary_new(mrb);
   mrb_ary_push(mrb, addr_info, mrb_str_new_cstr(mrb, "AF_INET"));
-  mrb_ary_push(mrb, addr_info, mrb_fixnum_value(port));
+  mrb_ary_push(mrb, addr_info, mrb_int_value(mrb, port));
   mrb_ary_push(mrb, addr_info, mrb_str_new_cstr(mrb, host));
   mrb_ary_push(mrb, addr_info, mrb_str_new_cstr(mrb, host));
 
@@ -232,6 +233,8 @@ udp_socket_init(mrb_state *mrb, struct RClass *basic_socket_class)
 
   udp_socket_class = mrb_define_class_id(mrb, MRB_SYM(UDPSocket), basic_socket_class);
   MRB_SET_INSTANCE_TT(udp_socket_class, MRB_TT_DATA);
+  /* a copy would share the socket; the IO build dups the descriptor */
+  picorb_define_nocopy(mrb, udp_socket_class);
 
   mrb_define_method_id(mrb, udp_socket_class, MRB_SYM(initialize), mrb_udp_socket_initialize, MRB_ARGS_NONE());
 #ifdef PICO_CYW43_ARCH_POLL

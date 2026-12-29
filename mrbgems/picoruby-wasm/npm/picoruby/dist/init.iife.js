@@ -57,7 +57,55 @@
         return 0;
       };
       let lastTick = performance.now();
+      let running = false;       // run() is on the stack
+      let wakeRequested = false; // picorubyWake() came while run() was on the stack
+      // The next run() is always one of two: a message (as soon as the
+      // browser can) or the idle timer. A message is used for "now"
+      // because the browser rounds setTimeout(run, 0) up to 4 ms when
+      // timers nest.
+      const NONE = 0, MESSAGE = 1, TIMER = 2;
+      let pending = NONE;
+      let timerId = 0;
+      const channel = new MessageChannel();
+      channel.port1.onmessage = run;
+      function schedule(now) {
+        if (now) {
+          pending = MESSAGE;
+          channel.port2.postMessage(0);
+        } else {
+          pending = TIMER;
+          timerId = setTimeout(run, IDLE_DELAY);
+        }
+      }
+      // The C side calls this when a callback from JS made a task ready
+      // (a promise settled, an event arrived). Without it the task waits
+      // for the end of the idle timer.
+      Module.picorubyWake = function() {
+        if (running) {
+          wakeRequested = true;
+          return;
+        }
+        if (pending === MESSAGE) return;
+        clearTimeout(timerId);
+        schedule(true);
+      };
+      // The C side calls this when a task goes to sleep (sleep, sleep_ms,
+      // usleep). No tick comes while Ruby code runs, so the tick count is
+      // behind the clock by the time that code took. The wake-up time of
+      // the task is counted from the tick count: the late ticks come
+      // here, before the count is read. lastTick moves with them, so the
+      // next run() does not give them again. No cap: run() already cut a
+      // long gap (a tab in the background) before any Ruby code ran.
+      Module.picorubySyncTick = function() {
+        const now = performance.now();
+        while (now - lastTick >= MRB_TICK_UNIT) {
+          Module._mrb_tick_wasm();
+          lastTick += MRB_TICK_UNIT;
+        }
+      };
       function run() {
+        running = true;
+        pending = NONE;
         const now = performance.now();
         let tickCount = 0;
         while (now - lastTick >= MRB_TICK_UNIT && tickCount < MAX_CATCHUP_TICKS) {
@@ -81,8 +129,10 @@
           }
           progressed = true;
         }
-        const delay = progressed || gcSchedulerPending() === 1 ? 0 : IDLE_DELAY;
-        setTimeout(run, delay);
+        const again = progressed || wakeRequested || gcSchedulerPending() === 1;
+        running = false;
+        wakeRequested = false;
+        schedule(again);
       }
       run();
     };

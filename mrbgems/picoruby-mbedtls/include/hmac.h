@@ -14,6 +14,7 @@ enum {
 
 int MbedTLS_hmac_instance_size();
 int MbedTLS_hmac_init(void *data, const char *algorithm, const unsigned char *key, int key_len);
+int MbedTLS_hmac_clone(void *dst_data, void *src_data);
 int MbedTLS_hmac_update(void *data, const unsigned char *input, int input_len);
 int MbedTLS_hmac_reset(void *data);
 int MbedTLS_hmac_finish(void *data, unsigned char *output);
