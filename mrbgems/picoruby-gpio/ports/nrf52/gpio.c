@@ -55,10 +55,12 @@ GPIO_pin_num_from_char(const uint8_t *str)
   return (number < P1_PIN_NUM) ? (P0_PIN_NUM + number) : -1;
 }
 
-void
+int
 GPIO_init(uint8_t pin)
 {
+  if (NUMBER_OF_PINS <= pin) return -1;
   nrf_gpio_cfg_default(pin);
+  return 0;
 }
 
 void

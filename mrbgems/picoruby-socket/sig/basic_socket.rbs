@@ -43,6 +43,11 @@ class BasicSocket < IO
   def self.__unix_peername: (Integer fd) -> String
   def self.__shutdown: (Integer fd, Integer how) -> Integer
   def self.__ready?: (Integer fd) -> bool
+  def self.__setsockopt: (Integer fd, Integer level, Integer optname, Socket::optval optval) -> Integer
+  def self.__getsockopt: (Integer fd, Integer level, Integer optname) -> String
+  def self.__address_family: (Integer fd) -> Integer
+  def self.__int_bytes: (Integer n) -> String
+  def self.__bytes_int: (String bytes) -> Integer
   # the table of waits on a descriptor (socket_io.c)
   def self.__wait_add: (Integer fd, bool writable, Task::Queue queue) -> Task::Queue
   def self.__wait_delete: (Task::Queue queue) -> nil
@@ -85,6 +90,9 @@ class BasicSocket < IO
                    | (Integer maxlen, ?String? buf, exception: bool) -> (String | :wait_readable | nil)
   def ready?: () -> bool
   def shutdown: (?Integer how) -> Integer
+  def setsockopt: (Socket::Option option) -> Integer
+                | (Socket::sockopt_name level, Socket::sockopt_name optname, Socket::optval optval) -> Integer
+  def getsockopt: (Socket::sockopt_name level, Socket::sockopt_name optname) -> Socket::Option
   def do_not_reverse_lookup: () -> bool?
   def do_not_reverse_lookup=: (bool? value) -> bool?
   def remote_host: () -> String

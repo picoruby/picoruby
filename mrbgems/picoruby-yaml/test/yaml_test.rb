@@ -1,7 +1,8 @@
 # picoruby-yaml is a small parser and generator: a document is a Hash of
 # scalars, nested Hashes and lists of scalars. The tests cover what the
-# README promises, and anchors, aliases and << merge keys; tags are out
-# of scope.
+# README promises, and anchors, aliases and << merge keys.
+# Block scalars and !binary are in yaml_block_scalar_test.rb, and the other
+# tags are out of scope.
 class YAMLTest < Picotest::Test
   def test_load_scalars
     doc = YAML.load("a: 1\nb: 2.5\nc: true\nd: false\ne: null\nf: hello world\ng: -3\n")
@@ -73,8 +74,35 @@ class YAMLTest < Picotest::Test
     assert_equal("http://example.com/x", doc["url"])
   end
 
-  def test_load_empty_value_is_an_empty_hash
-    assert_equal({"a" => {}}, YAML.load("a:\n"))
+  def test_load_empty_value_is_nil
+    assert_equal({"a" => nil}, YAML.load("a:\n"))
+    assert_equal({"a" => nil, "b" => 1}, YAML.load("a: # none\nb: 1\n"))
+    assert_equal({"a" => {"b" => nil, "c" => 1}, "d" => nil}, YAML.load("a:\n  b:\n  c: 1\nd:\n"))
+    assert_equal([nil, 1, nil], YAML.load("-\n- 1\n-\n"))
+    assert_equal([{"a" => nil, "b" => 1}, {"c" => nil}], YAML.load("- a:\n  b: 1\n- c:\n"))
+    assert_equal({"a" => nil, "b" => nil}, YAML.load("a: &x\nb: *x\n", aliases: true))
+    assert_equal({"a" => {}, "b" => []}, YAML.load("a: {}\nb: []\n"))
+    # a line was read there, though it adds no key
+    assert_equal({"a" => {}}, YAML.load("a:\n  <<: {}\n"))
+  end
+
+  def test_list_in_a_list_on_one_line
+    assert_equal([[1, 2], 3], YAML.load("- - 1\n  - 2\n- 3\n"))
+    assert_equal([[[1, 2], 3], [4]], YAML.load("- - - 1\n    - 2\n  - 3\n- - 4\n"))
+    assert_equal([[1, 2]], YAML.load("-   - 1\n    - 2\n"))
+    assert_equal({"a" => [[1], 2], "b" => 3}, YAML.load("a:\n- - 1\n- 2\nb: 3\n"))
+    assert_equal([[{"a" => 1, "b" => {"c" => 2}}, 3]],
+                 YAML.load("- - a: 1\n    b:\n      c: 2\n  - 3\n"))
+    assert_equal([[nil, 1], [nil]], YAML.load("- -\n  - 1\n- - # none\n"))
+    assert_equal([["x\ny\n", "z"]], YAML.load("- - |\n    x\n    y\n  - z\n"))
+    assert_equal([-1, "-a", "- b"], YAML.load("- -1\n- -a\n- '- b'\n"))
+  end
+
+  def test_empty_collections_round_trip
+    assert_equal("a: []\nb: {}\n", YAML.dump({"a" => [], "b" => {}}))
+    assert_equal("- []\n- {}\n", YAML.dump([[], {}]))
+    docs = [[], {}, [[]], {"a" => {"b" => []}}, [{"a" => {}}, [], nil], {"a" => nil}]
+    docs.each { |doc| assert_equal(doc, YAML.load(YAML.dump(doc))) }
   end
 
   def test_load_readme_example

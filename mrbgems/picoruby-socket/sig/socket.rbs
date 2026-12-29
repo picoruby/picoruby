@@ -17,6 +17,53 @@ class Socket < BasicSocket
     SHUT_RD: Integer
     SHUT_WR: Integer
     SHUT_RDWR: Integer
+    # the options of setsockopt, where sockets are IO objects; the platform
+    # may lack SO_REUSEPORT and the TCP_KEEP* ones
+    SOL_SOCKET: Integer
+    SO_REUSEADDR: Integer
+    SO_REUSEPORT: Integer
+    SO_KEEPALIVE: Integer
+    SO_BROADCAST: Integer
+    SO_LINGER: Integer
+    SO_RCVBUF: Integer
+    SO_SNDBUF: Integer
+    SO_RCVTIMEO: Integer
+    SO_SNDTIMEO: Integer
+    SO_TYPE: Integer
+    SO_ERROR: Integer
+    TCP_NODELAY: Integer
+    TCP_KEEPIDLE: Integer
+    TCP_KEEPINTVL: Integer
+    TCP_KEEPCNT: Integer
+    IP_TOS: Integer
+    IP_TTL: Integer
+    IP_MULTICAST_IF: Integer
+    IP_MULTICAST_TTL: Integer
+    IP_MULTICAST_LOOP: Integer
+    IP_ADD_MEMBERSHIP: Integer
+    IP_DROP_MEMBERSHIP: Integer
+  end
+
+  type sockopt_name = Integer | String | Symbol
+  type optval = Integer | bool | String
+
+  # The value of a socket option, as getsockopt gives it
+  class Option
+    attr_reader family: Integer
+    attr_reader level: Integer
+    attr_reader optname: Integer
+    attr_reader data: String
+    def self.int: (sockopt_name family, sockopt_name level, sockopt_name optname, Integer value) -> Option
+    def self.bool: (sockopt_name family, sockopt_name level, sockopt_name optname, bool value) -> Option
+    def initialize: (sockopt_name family, sockopt_name level, sockopt_name optname, String data) -> void
+    def int: () -> Integer
+    def bool: () -> bool
+    def unpack: (String template) -> Array[untyped]
+    def to_s: () -> String
+    def self.__family: (sockopt_name name) -> Integer
+    def self.__level: (sockopt_name name) -> Integer
+    def self.__optname: (Integer level, sockopt_name name) -> Integer
+    def self.__constant: (String name, String prefix) -> Integer?
   end
 
   include Constants

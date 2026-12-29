@@ -30,7 +30,7 @@ simulation that carries capture positions) runs the program.
 
 | Class | Methods |
 |-------|---------|
-| `Regexp` (class) | `compile(pattern, options = nil, encoding = nil)`, `new` (the same), `escape(str)`, `quote` (the same), `union(*patterns)`, `last_match(n = nil)` |
+| `Regexp` (class) | `compile(pattern, options = nil, encoding = nil)` (what a literal evaluates to: one frozen Regexp per pattern, see Allocation), `new` (the same, but a fresh unfrozen Regexp each time), `escape(str)`, `quote` (the same), `union(*patterns)`, `last_match(n = nil)` |
 | `Regexp` | `match(str, pos = 0)`, `match?(str, pos = 0)`, `===`, `=~`, `==`, `eql?`, `hash`, `source`, `to_s`, `inspect`, `casefold?`, `options`, `names`, `named_captures` |
 | `MatchData` | `[]`, `to_a`, `captures`, `length`, `size`, `string`, `regexp`, `pre_match`, `post_match`, `begin(n)`, `end(n)`, `byteoffset(n)`, `names`, `named_captures`, `deconstruct`, `deconstruct_keys`, `to_s`, `inspect` |
 | `String` | `match(pattern, pos = 0)`, `match?(pattern, pos = 0)`, `=~`, `sub`, `sub!`, `gsub`, `gsub!`, `scan`, `split`, `index`, `rindex`, `[]`, `slice`, `slice!`, `partition`, `rpartition`, `start_with?` |
@@ -102,6 +102,12 @@ inside a method is not seen by its caller, a block shares the scope it was
 written in, and `Regexp.last_match` reads the calling scope. On mruby/c `$~`
 is one global variable for the whole program.
 
+On the mruby VM, `match` with a block answers what the block returns for the
+MatchData, or nil without calling it when nothing matched, and the block of
+`Enumerable#grep` sees `$~` of its element. `any?`, `all?`, `none?` and
+`one?` with a Regexp do not set the `$~` of their caller, and neither do
+`grep_v` with a block and `grep` of a lazy enumerator; in CRuby they do.
+
 A pattern the engine does not accept raises `RegexpError`. The message names
 the reason and the byte offset in the pattern.
 
@@ -111,11 +117,12 @@ the reason and the byte offset in the pattern.
 |--------|---------|
 | `.` | Any character. A newline only with `m` |
 | `[...]`, `[^...]` | Class and negated class. Ranges span code points, so `[あ-ん]` works |
+| `[a-z&&[^aeiou]]`, `[a[0-9]]` | Intersection with `&&`, and a class inside a class, as in Onigmo |
 | `\d` `\w` `\s` `\h` `\D` `\W` `\S` `\H` | ASCII digit, word, space and hex-digit classes and their negations, in a class too |
-| `[[:alpha:]]`, `[[:^alpha:]]` and the other POSIX classes | ASCII, as `\w` is |
+| `[[:alpha:]]`, `[[:^alpha:]]` and the other POSIX classes | ASCII, and the Unicode characters too with picoruby-regexp-ext in the build |
 | `\xHH` `\uHHHH` `\u{H...}` `\0` `\177` | A character by its code (octal up to `\177`) |
 | `\n` `\t` `\r` `\f` `\v` `\e` `\0` | Control characters |
-| `\b` `\B` | Word boundary and its negation, on the ASCII word class |
+| `\b` `\B` | Word boundary and its negation. A word is of ASCII characters, and of the Unicode ones too with picoruby-regexp-ext in the build |
 | `\.` and other escaped punctuation | The literal character |
 | `*` `+` `?` `{n}` `{n,}` `{n,m}` | Greedy repetition. `n` and `m` go up to 256 |
 | `*?` `+?` `??` `{n,m}?` | Lazy repetition |
@@ -161,8 +168,9 @@ the reason and the byte offset in the pattern.
   byte, and a build without `Encoding` raises `ArgumentError` where
   `Encoding::CompatibilityError` is meant.
 - `i` folds ASCII letters only. `/é/i` does not match `É`.
-- POSIX classes, and `\p{...}`, which takes their names only, are ASCII:
-  `[[:alpha:]]` and `\p{Alpha}` do not match `é`.
+- POSIX classes, and `\p{...}` with their names, are ASCII in a build
+  without picoruby-regexp-ext: `[[:alpha:]]` and `\p{Alpha}` do not match
+  `é`. The Unicode general categories, as `\p{L}` and `\p{Mn}`, need that gem.
 - Matching takes time linear in the subject, but for a pattern with a
   backreference: that one runs on a backtracker, which can take far longer.
   It raises `RegexpError` after `REGEX_BT_MAX_STEPS` steps (10,000,000 unless
@@ -181,8 +189,9 @@ the reason and the byte offset in the pattern.
   outgrow the program. A search into input nested deeper raises
   `RegexpError` ("subexpression call nested too deep"), except `match?`
   when it found a match.
-- `\w`, `\d`, `\s` and so `\b` are ASCII: `é` is not a word character, so
-  `/\bé/` matches in `"aé"`.
+- `\b` and `\B` are ASCII in a build without picoruby-regexp-ext: `é` is
+  not of a word, so `/\bé/` matches in `"aé"`. (`\w`, `\d` and `\s` are
+  ASCII in CRuby too.)
 - A lookbehind body may have any bounded length, as in `(?<=a|bc)` or
   `(?<=a{1,3})`; CRuby rejects the second. `(?<=a+)` is an error in both.
   Lookaround nests at most 4 deep.
@@ -190,6 +199,46 @@ the reason and the byte offset in the pattern.
 - `sub` and `gsub` do not expand `` \` `` or `\'`. An unterminated `\k<name`
   in a replacement stays as written; CRuby raises.
 - `String#[]=` does not take a Regexp.
+- On mruby, `sub` and `gsub` with a String pattern and a String replacement
+  search the bytes and make no Regexp. The `MatchData` in `$~` makes the
+  Regexp when `regexp` is called. Two things follow:
+  - On a frozen `MatchData`, each call of `regexp` makes a new Regexp, so
+    two calls do not give the same object (`equal?`).
+  - A pattern longer than the engine takes (2,045 bytes of ASCII) still
+    substitutes, but `regexp` raises `RegexpError` ("pattern too large").
+    `names`, `named_captures` and `[]` with a name do not need the Regexp.
+- `Regexp.compile("a")` answers the same frozen Regexp as the literal `/a/`
+  (Allocation); in CRuby `compile` is `new`, a fresh unfrozen object.
+
+## Allocation
+
+On mruby, the binding allocates as CRuby does, or less:
+
+- A regexp literal is one frozen `Regexp` per source, options and byte flag
+  (the compiler evaluates a literal as `Regexp.compile(source)`, and that
+  entry serves a FIFO cache of `PICORB_REGEXP_CACHE_SIZE` entries: 32 on a
+  POSIX host, 8 on a device; 0 turns it off). The pattern compiles once; an
+  evaluation costs the source String the compiler emits, and the String of
+  its flags when it has any. An entry keeps its compiled program and scratch
+  block for as long as it stays in the cache: about 300 bytes for `/a/`, 1.1
+  KB for `/GET (\S+)/`, 5.6 KB for a 47-byte date pattern with 6 groups, 47
+  KB for an alternation of 100 words. A `Regexp` larger than
+  `PICORB_REGEXP_CACHE_MAX_BYTES` (16 KB on a POSIX host, 1 KB on a device)
+  is answered frozen but not entered, so the cache holds at most the entry
+  count times that. A build sets either with `conf.cc.defines`. An
+  interpolated literal `/#{x}/` goes the same way, so a stream of distinct
+  sources turns the cache over without growing it.
+- A match that publishes `$~` (`=~`, `===`, `index`, `[]`, `start_with?`,
+  `sub` with a String...) refills the scope's `MatchData` in place until
+  Ruby code has seen it: a read of `$~` (also `$1`, `$&` and friends), an
+  assignment to it, `Regexp.last_match`, `match`, or a `dup`. A seen
+  `MatchData` is left intact and the next match makes a new one. The
+  subject copy a `MatchData` keeps is the subject itself when it is frozen,
+  or the earlier copy when the text is the same, so a loop matching one
+  String allocates nothing; `match?` makes no `MatchData`.
+- Rest arguments are read from the VM stack (`mrb_get_args("*!")`):
+  `start_with?`, `sub`, `gsub`, and `index`, `rindex`, `[]`, `slice`,
+  `slice!` with a String or Integer argument allocate nothing of their own.
 
 ## Example
 

@@ -300,7 +300,20 @@ altcp_mbedtls_lower_recv_process(struct altcp_pcb *conn, altcp_mbedtls_state_t *
     }
     if (ret != 0) {
       LWIP_DEBUGF(ALTCP_MBEDTLS_DEBUG, ("mbedtls_ssl_handshake failed: %d\n", ret));
-      Net_set_last_error("mbedTLS handshake failed: -0x%04x", (unsigned int)-ret);
+      if (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
+        /* Say why: before the clock is set, time() is in 1970 and every
+           certificate is not yet valid */
+        uint32_t flags = mbedtls_ssl_get_verify_result(&state->ssl_context);
+        if (flags & MBEDTLS_X509_BADCERT_FUTURE) {
+          Net_set_last_error("certificate verify failed: not yet valid (is the clock set?)");
+        } else if (flags & MBEDTLS_X509_BADCERT_EXPIRED) {
+          Net_set_last_error("certificate verify failed: expired");
+        } else {
+          Net_set_last_error("certificate verify failed: flags 0x%08x", (unsigned int)flags);
+        }
+      } else {
+        Net_set_last_error("mbedTLS handshake failed: -0x%04x", (unsigned int)-ret);
+      }
       /* handshake failed, connection has to be closed */
       if (conn->err) {
         conn->err(conn->arg, ERR_CLSD);

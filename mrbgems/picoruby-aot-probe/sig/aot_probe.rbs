@@ -81,5 +81,6 @@ module AOTProbe
   end
 
   def self.churn: (Integer n) -> String
+  def self.churn_then: (Integer n, untyped gauge) -> String
   def self.churn_param: (String s, Integer n) -> String
 end

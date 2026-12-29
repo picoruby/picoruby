@@ -57,6 +57,14 @@ io: a File, a StringIO or anything with those works.
   `GzipWriter` writes the current time unless `mtime=` was called, as CRuby.
 - The gzip header's OS byte is 3 (`OS_UNIX`) everywhere; CRuby's is its
   libz's (19 on macOS).
+- `deflate`, `inflate`, `flush` and `finish` with a block make all their
+  output before the first call of the block; CRuby makes it piece by piece.
+  The block of a `Deflate` gets all of it, down to a last piece that is not
+  full; CRuby gives full pieces of 16384 bytes and keeps the remainder for a
+  later call or `finish`. The bytes joined are the same.
+- From inside the block of a stream, its `deflate`, `inflate`, `flush`,
+  `finish`, `<<`, `reset` and `close` raise InProgressError. CRuby raises
+  ThreadError for some of them.
 - No preset dictionaries (`set_dictionary` raises NotImplementedError), no
   `crc32_combine`/`adler32_combine`, `Zlib.dump`/`load`, `GzipReader.zcat`,
   `each_entry`. `params` changes the level alone; `FULL_FLUSH` is

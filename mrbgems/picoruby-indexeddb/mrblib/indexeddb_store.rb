@@ -207,13 +207,31 @@ module IndexedDB
       return nil if js_val.nil?
       if js_val.is_a?(JS::Object)
         json_str = JS.global[:JSON].stringify(js_val).to_s # steep:ignore
-        JSON.parse(json_str)
+        JSON.parse(replace_lone_surrogates(json_str))
       else
         js_val
       end
     end
 
     private
+
+    # Half of a surrogate pair, which a JavaScript string may hold, is no
+    # character, and JSON.parse refuses it: U+FFFD takes its place. Only such
+    # a half comes out of JSON.stringify as \ud800 to \udfff.
+    def replace_lone_surrogates(json)
+      return json unless json.include?("\\ud")
+      result = ""
+      start = 0
+      while pos = json.index("\\", start)
+        result << json[start, pos - start].to_s
+        size = json[pos + 1] == "u" ? 6 : 2
+        escape = json[pos, size].to_s
+        lone = escape.start_with?("\\ud") && "8" <= escape[3].to_s
+        result << (lone ? "\\ufffd" : escape)
+        start = pos + size
+      end
+      result << json[start, json.size - start].to_s
+    end
 
     def with_readwrite_store
       ensure_not_upgrading!

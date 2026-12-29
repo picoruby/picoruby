@@ -7,6 +7,9 @@
 # License: MIT
 #
 
+# for the !binary tag; mruby has String#unpack for it
+require "base64" if RUBY_ENGINE == "mruby/c"
+
 module YAML
   # The errors of CRuby's YAML (Psych)
   class Exception < ::RuntimeError; end
@@ -32,8 +35,9 @@ module YAML
   def self.safe_load(yaml, permitted_classes: [], permitted_symbols: [], aliases: false,
                      filename: nil, fallback: nil, symbolize_names: false, freeze: false)
     doc = parse(read_text(yaml), aliases)
-    # nil: the document is empty
+    # nil: there is no document
     return fallback if doc.nil?
+    doc = doc[0]
     check_classes(doc, false, permitted_classes, permitted_symbols, true, false)
     finish(doc, symbolize_names, freeze)
   end
@@ -41,6 +45,7 @@ module YAML
   def self.unsafe_load(yaml, filename: nil, fallback: false, symbolize_names: false, freeze: false)
     doc = parse(read_text(yaml), true)
     return fallback if doc.nil?
+    doc = doc[0]
     finish(doc, symbolize_names, freeze)
   end
 
@@ -90,11 +95,12 @@ module YAML
   end
 
   # The tag tables of CRuby's YAML, for code that registers its classes in
-  # them. Tags in a document are not read: a tagged value loads as the
-  # value it tags. Constants, as a module of mruby/c holds no instance
-  # variable.
+  # them. No tag in a document is looked up here, and none but !binary is
+  # read, so the block of a domain type is never called. Constants, as a
+  # module of mruby/c holds no instance variable.
   LOAD_TAGS = {} #: Hash[String, String]
   DUMP_TAGS = {} #: Hash[untyped, String]
+  DOMAIN_TYPES = {} #: Hash[String, [String, Proc?]]
 
   def self.load_tags
     LOAD_TAGS
@@ -109,10 +115,24 @@ module YAML
     dump_tags[klass] = tag
   end
 
-  # CRuby's remove_type removes a domain type (add_domain_type), not a tag
-  # of load_tags. YAML has no domain types, so there is nothing to remove.
+  def self.domain_types
+    DOMAIN_TYPES
+  end
+
+  def self.add_domain_type(domain, type_tag, &block)
+    key = "tag:#{domain}:#{type_tag}"
+    domain_types[key] = [key, block]
+    domain_types["tag:#{type_tag}"] = [key, block]
+  end
+
+  def self.add_builtin_type(type_tag, &block)
+    key = "tag:yaml.org,2002:#{type_tag}"
+    domain_types[key] = [key, block]
+  end
+
+  # Removes a domain type, not a tag of load_tags
   def self.remove_type(type_tag)
-    nil
+    domain_types.delete(type_tag)
   end
 
   # The text of a String, or of what an IO-like object reads
@@ -233,17 +253,26 @@ module YAML
 
 #  private
 
-  # The document, or nil when it has no node. With aliases false, an alias
-  # raises AliasesNotEnabled.
+  # [the first document], or nil when there is none. With aliases false, an
+  # alias raises AliasesNotEnabled.
   def self.parse(yaml_string, aliases = true)
     # &name: the node each anchor names, for *name and << to refer to
     anchors = {} #: Hash[String, untyped]
-    lines = yaml_string.split("\n")
+    # -1 keeps the empty lines at the end, which a |+ block has as its own
+    lines = yaml_string.split("\n", -1)
     root = {} #: Hash[untyped, untyped]
     stack = [root] #: Array[untyped]
     indent_stack = [-1]
-    prev_indent = -1
-    empty = true
+    # whether a key opened the container, and not a dash: its list may be at
+    # the column of the key
+    by_key = [false]
+    # whether a line of the container was read; it is nil without one
+    filled = [true]
+    # the key of each container in the one it is in; nil in a list
+    keys = [nil] #: Array[untyped]
+    empty = true    # no document yet
+    started = false # whether a line of its node was read
+    tag = nil       # !binary on the line of the ---, for the lines below
 
     li = 0
     while li < lines.size
@@ -251,40 +280,100 @@ module YAML
       li += 1
       line_strip = line.strip
       next if line_strip.empty? || line_strip.start_with?('#')
+      if document_marker?(line, "...")
+        break unless empty
+        next
+      elsif document_marker?(line, "---")
+        break unless empty
+        empty = false
+        node = line_strip.byteslice(3, line_strip.bytesize - 3).to_s.strip
+        next if node.empty? || node.start_with?('#')
+        anchor = anchor_only(node)
+        if anchor
+          anchors[anchor] = root
+          next
+        end
+        # a tag alone is of the node on the lines below
+        if node.start_with?('!')
+          node = strip_comment(node)
+          if !node.include?(" ")
+            tag = node if binary_tag?(node)
+            next
+          end
+        end
+        node, li = parse_node(node, lines, li, -1, anchors, aliases)
+        return [node]
+      elsif empty && line.start_with?('%') # a directive
+        next
+      end
       empty = false
 
       indent = count_leading_spaces(line)
-      is_list_item = line_strip.start_with?('-')
+      is_list_item = line_strip == "-" || line_strip.start_with?("- ")
+
+      if !started
+        anchor = anchor_only(line_strip)
+        if anchor # of the node on the lines below
+          anchors[anchor] = root
+          next
+        end
+        started = true
+        if !is_list_item && !mapping_line?(line_strip)
+          line_strip = "#{tag} #{line_strip}" if tag
+          node, li = parse_node(line_strip, lines, li, -1, anchors, aliases)
+          return [node]
+        end
+      end
 
       if is_list_item
         key, value = parse_list_item(line_strip)
       else
         key, value = split_key_value(line_strip)
       end
+      value = nil if value&.start_with?("#") # a comment, and no value yet
 
       while indent <= indent_stack.last && 1 < stack.size
+        break if is_list_item && by_key.last && indent == indent_stack.last
+        replace_container(stack, keys, anchors, nil) unless filled.last
         indent_stack.pop
+        by_key.pop
+        filled.pop
+        keys.pop
         stack.pop
       end
 
       current_object = stack.last
 
+      # The container was opened as an empty Hash before its first line. That
+      # line is its value when it is no key and no list item.
+      if !is_list_item && 1 < stack.size && current_object.is_a?(Hash) &&
+         current_object.empty? && !mapping_line?(line_strip)
+        anchor = anchor_only(line_strip)
+        if anchor
+          anchors[anchor] = current_object
+          next
+        end
+        node, li = parse_node(line_strip, lines, li, indent_stack.last, anchors, aliases)
+        replace_container(stack, keys, anchors, node)
+        parent = stack[-2]
+        if parent.is_a?(Hash) && parent.has_key?("<<") && parent["<<"].object_id == node.object_id
+          parent.delete("<<")
+          assign(parent, "<<", node)
+        end
+        indent_stack.pop
+        by_key.pop
+        filled.pop
+        keys.pop
+        stack.pop
+        next
+      end
+      filled[-1] = true
+
       if is_list_item
         if !current_object.is_a?(Array)
-          # The container was opened as an empty Hash before its first
-          # line showed it is a list. Replace it where its parent holds it.
+          # or that line shows the container is a list
           new_array = [] #: Array[untyped]
-          if 1 < stack.size
-            parent = stack[-2]
-            if parent.is_a?(Hash)
-              last_key = parent.keys.last
-              parent[last_key] = new_array
-            elsif parent.is_a?(Array)
-              parent[parent.size - 1] = new_array
-            end
-          end
-          replace_anchor(anchors, stack[-1], new_array)
-          stack[-1] = new_array
+          replace_container(stack, keys, anchors, new_array)
           current_object = new_array
         end
         anchor = anchor_only(value)
@@ -294,15 +383,34 @@ module YAML
           anchors[anchor] = new_item if anchor
           stack.push(new_item)
           indent_stack.push(indent)
-        elsif mapping_item?(value)
-          # `- key: value` opens a Hash item. Its other keys follow at
-          # the column of this key, so the item stays on the stack at the
-          # dash's indent and a key of a nested value at its own column.
-          item_key, item_value = split_key_value(value)
+          by_key.push(false)
+          filled.push(false)
+          keys.push(nil)
+        elsif value == "-" || value.start_with?("- ")
+          # `- - value` opens a list in the list. Read the rest of the line
+          # again, as a line of that list at the column of its dash.
           new_item = {} #: Hash[untyped, untyped]
           current_object << new_item
           stack.push(new_item)
           indent_stack.push(indent)
+          by_key.push(false)
+          filled.push(false)
+          keys.push(nil)
+          li -= 1
+          lines[li] = " " * (indent + line_strip.length - value.length) + value
+        elsif block_header(value).nil? && mapping_item?(value)
+          # `- key: value` opens a Hash item. Its other keys follow at
+          # the column of this key, so the item stays on the stack at the
+          # dash's indent and a key of a nested value at its own column.
+          item_key, item_value = split_key_value(value)
+          item_value = nil if item_value&.start_with?("#")
+          new_item = {} #: Hash[untyped, untyped]
+          current_object << new_item
+          stack.push(new_item)
+          indent_stack.push(indent)
+          by_key.push(false)
+          filled.push(true)
+          keys.push(nil)
           anchor = anchor_only(item_value)
           if item_value.nil? || item_value.empty? || anchor
             nested = {} #: Hash[untyped, untyped]
@@ -310,11 +418,17 @@ module YAML
             anchors[anchor] = nested if anchor
             stack.push(nested)
             indent_stack.push(indent + line_strip.length - value.length)
+            by_key.push(true)
+            filled.push(false)
+            keys.push(item_key)
           else
-            assign(new_item, item_key, parse_value(item_value, anchors, aliases))
+            key_indent = indent + line_strip.length - value.length
+            node, li = parse_node(item_value, lines, li, key_indent, anchors, aliases)
+            assign(new_item, item_key, node)
           end
         else
-          current_object << parse_value(value, anchors, aliases)
+          node, li = parse_node(value, lines, li, indent, anchors, aliases)
+          current_object << node
         end
       else
         anchor = anchor_only(value)
@@ -324,17 +438,172 @@ module YAML
           anchors[anchor] = new_item if anchor
           stack.push(new_item)
           indent_stack.push(indent)
+          by_key.push(true)
+          filled.push(false)
+          keys.push(key)
         else
-          assign(current_object, key, parse_value(value, anchors, aliases))
+          node, li = parse_node(value, lines, li, indent, anchors, aliases)
+          assign(current_object, key, node)
         end
       end
-
-      prev_indent = indent
     end
 
     return nil if empty
+    while 1 < stack.size
+      replace_container(stack, keys, anchors, nil) unless filled.last
+      filled.pop
+      keys.pop
+      stack.pop
+    end
     # A document whose first line is a list item replaced the root Hash.
-    stack[0]
+    [started ? stack[0] : nil]
+  end
+
+  # whether line is mark, --- or ..., alone or with something after a space
+  def self.document_marker?(line, mark)
+    return false unless line.start_with?(mark)
+    c = line.getbyte(3)
+    c.nil? || c == 32 || c == 9 || c == 13
+  end
+
+  # whether the first line of a document is a `key: value` or `key:` of a
+  # mapping; if not, it is a scalar or a flow collection
+  def self.mapping_line?(string)
+    first = string.getbyte(0)
+    while first == 38 # &anchor
+      string = string.split(" ", 2)[1].to_s.strip
+      first = string.getbyte(0)
+    end
+    if first == 91 || first == 123 # [ {
+      # with no anchors, an alias in it is not looked up
+      return parse_flow(string, first == 91 ? 93 : 125, nil, true).nil?
+    end
+    mapping_item?(string)
+  end
+
+  # The node that value starts, and the index of the line after it: a block
+  # scalar goes on from lines[li], and any other value ends on its own line.
+  # indent is the column of the key or the dash the node belongs to.
+  def self.parse_node(value, lines, li, indent, anchors, aliases)
+    header = block_header(value)
+    return [parse_value(value, anchors, aliases), li] unless header
+    text, li = parse_block_scalar(header[2], lines, li, indent)
+    text = decode_binary(text) if binary_tag?(header[1])
+    anchor = header[0]
+    anchors[anchor] = text if anchor
+    [text, li]
+  end
+
+  # [anchor, tag, indicators] of the header of a block scalar, as in
+  # `&name !tag |2-`, where the anchor and the tag may be nil. nil for any
+  # other value.
+  def self.block_header(value)
+    anchor = nil
+    tag = nil
+    rest = value
+    first = rest.getbyte(0)
+    while first == 38 || first == 33 # & !
+      parts = rest.split(" ", 2)
+      if first == 38
+        anchor = parts[0].byteslice(1, parts[0].bytesize - 1).to_s
+      else
+        tag = parts[0]
+      end
+      rest = parts[1].to_s.strip
+      first = rest.getbyte(0)
+    end
+    return nil unless first == 124 || first == 62 # | >
+    rest = strip_comment(rest)
+    n = rest.bytesize
+    return nil if 3 < n
+    i = 1
+    while i < n
+      c = rest.getbyte(i).to_i
+      return nil unless c == 43 || c == 45 || (49 <= c && c <= 57) # + - 1..9
+      i += 1
+    end
+    [anchor, tag, rest]
+  end
+
+  # The text of the block scalar on the lines from lines[li], and the index
+  # of the line after it. It takes the lines deeper than indent, less the
+  # indentation of its first line, or less the one the indicators give.
+  # | keeps the line breaks, and > makes a space of a break between two
+  # lines at that indentation. The breaks at the end come down to one, to
+  # none with -, and stay with +.
+  def self.parse_block_scalar(indicators, lines, li, indent)
+    folded = indicators.getbyte(0) == 62
+    chomping = 0
+    block_indent = -1 # not known yet
+    i = 1
+    n = indicators.bytesize
+    while i < n
+      c = indicators.getbyte(i).to_i
+      if c == 43 || c == 45
+        chomping = c
+      else
+        block_indent = (indent < 0 ? 0 : indent) + c - 48
+      end
+      i += 1
+    end
+
+    out = ""
+    breaks = 0          # the empty lines since the last line of text
+    started = false     # whether a line of text was read
+    prev_deeper = false # whether that line starts with a space
+    ended = false       # whether a line break ends that line
+    last = lines.size - 1
+    while li <= last
+      line = lines[li]
+      break if indent < 0 && (document_marker?(line, "---") || document_marker?(line, "..."))
+      size = line.bytesize
+      size -= 1 if 0 < size && line.getbyte(size - 1) == 13 # CRLF
+      spaces = 0
+      while spaces < size && line.getbyte(spaces) == 32
+        spaces += 1
+      end
+      if spaces == size && (block_indent < 0 || size <= block_indent)
+        # nothing ends the last one, which is what follows the last line break
+        breaks += 1 if li < last
+      else
+        if block_indent < 0
+          break if spaces <= indent
+          block_indent = spaces
+        end
+        break if spaces < block_indent
+        c = line.getbyte(block_indent)
+        deeper = c == 32 || c == 9
+        if !started
+          out << "\n" * breaks
+        elsif !folded || deeper || prev_deeper
+          out << "\n" * (breaks + 1)
+        elsif breaks == 0
+          out << " "
+        else
+          out << "\n" * breaks
+        end
+        out << line.byteslice(block_indent, size - block_indent).to_s
+        breaks = 0
+        started = true
+        prev_deeper = deeper
+        ended = li < last
+      end
+      li += 1
+    end
+
+    out << "\n" if ended && chomping != 45
+    out << "\n" * breaks if chomping == 43
+    [out, li]
+  end
+
+  def self.binary_tag?(tag)
+    tag == "!binary" || tag == "!!binary"
+  end
+
+  # The bytes that the Base64 text of a !binary value stands for
+  def self.decode_binary(text)
+    return Base64.decode64(text) if RUBY_ENGINE == "mruby/c"
+    text.unpack("m")[0].to_s
   end
 
   # "&name" with nothing after it: the anchor of the block collection on
@@ -342,12 +611,27 @@ module YAML
   def self.anchor_only(value)
     return nil unless value && value.getbyte(0) == 38 # &
     value = strip_comment(value)
-    return nil if value.include?(" ")
+    return nil if value.include?(" ") || value.include?("\t")
     value.byteslice(1, value.bytesize - 1).to_s
   end
 
-  # A Hash opened for a block collection turned out to be a list; an
-  # anchor on it names the list.
+  # The Hash on top of the stack turned out to be node: put node there, and
+  # where its parent and its anchor hold it.
+  def self.replace_container(stack, keys, anchors, node)
+    if 1 < stack.size
+      parent = stack[-2]
+      if parent.is_a?(Hash)
+        parent[keys[-1]] = node
+      elsif parent.is_a?(Array)
+        parent[parent.size - 1] = node
+      end
+    end
+    replace_anchor(anchors, stack[-1], node)
+    stack[-1] = node
+  end
+
+  # A Hash opened for a block collection turned out to be another object; an
+  # anchor on it names that one.
   def self.replace_anchor(anchors, old_object, new_object)
     # object_id, as mruby/c has no equal?: the very object, not an equal one
     old_id = old_object.object_id
@@ -379,7 +663,7 @@ module YAML
   end
 
   # A scalar, a quoted string ("..." with escapes, '...' with ''), a flow
-  # sequence or mapping, ~ (nil) or a :symbol, as Psych reads them; a
+  # sequence or mapping, ~ (nil), a :symbol or !binary, as Psych reads them; a
   # # comment after a plain value is not part of it. `anchors` holds the
   # nodes *name and &name refer to, while a document is parsed; with
   # aliases false, *name raises AliasesNotEnabled.
@@ -401,6 +685,18 @@ module YAML
       node = rest.nil? || rest.empty? ? nil : parse_value(rest, anchors, aliases)
       anchors[name] = node
       return node
+    elsif first == 33 # !tag value
+      parts = value.split(" ", 2)
+      if binary_tag?(parts[0])
+        text = parts[1].to_s.strip
+        if text.getbyte(0) == 38 && anchors # !binary &anchor value
+          rest = text.split(" ", 2)
+          return parse_value("#{rest[0]} #{parts[0]} #{rest[1]}", anchors, aliases)
+        end
+        # Base64 is text, whatever a plain value of it reads as
+        text = quoted?(text) ? parse_value(text) : strip_comment(" " + text).strip
+        return decode_binary(text)
+      end
     end
     if first == 34 # "
       r = parse_double_quoted(value)
@@ -439,6 +735,7 @@ module YAML
   def self.serialize(object, indent = 0)
     case object
     when Hash
+      return "{}" if object.empty?
       yaml = ""
       keys = object.keys
       ki = 0
@@ -449,7 +746,7 @@ module YAML
         yaml << "#{' ' * indent}#{key}:"
         if value.nil?
           yaml << " null\n"
-        elsif value.is_a?(Hash) || value.is_a?(Array)
+        elsif (value.is_a?(Hash) || value.is_a?(Array)) && !value.empty?
           yaml << "\n" + serialize(value, indent + 2)
         else
           yaml << " #{serialize(value)}\n"
@@ -458,6 +755,7 @@ module YAML
       end
       yaml
     when Array
+      return "[]" if object.empty?
       yaml = ""
       # @type var object: Array
       ai = 0
@@ -467,7 +765,7 @@ module YAML
         yaml << "#{' ' * indent}- "
         if item.nil?
           yaml << "null\n"
-        elsif item.is_a?(Hash) || item.is_a?(Array)
+        elsif (item.is_a?(Hash) || item.is_a?(Array)) && !item.empty?
           yaml << "\n" + serialize(item, indent + 2)
         else
           yaml << "#{serialize(item)}\n"
@@ -589,19 +887,21 @@ module YAML
       e = quote_end(value)
       return false unless e && value.getbyte(e + 1) == 58 # :
       c = value.getbyte(e + 2)
-      c.nil? || c == 32
+      c.nil? || c == 32 || c == 9
     else
-      value.include?(': ') || value.end_with?(':')
+      value = strip_comment(value)
+      value.include?(': ') || value.include?(":\t") || value.end_with?(':')
     end
   end
 
-  # plain text up to a " #" that starts a comment
+  # plain text up to a # after a space or a tab, which starts a comment
   def self.strip_comment(value)
     i = 1
     n = value.bytesize
     while i < n
-      if value.getbyte(i) == 35 && value.getbyte(i - 1) == 32 # " #"
-        return value.byteslice(0, i - 1).to_s.strip
+      if value.getbyte(i) == 35 # "#"
+        c = value.getbyte(i - 1)
+        return value.byteslice(0, i - 1).to_s.strip if c == 32 || c == 9
       end
       i += 1
     end
@@ -781,5 +1081,16 @@ module YAML
 
   def self.is_null?(string)
     string.downcase == 'null'
+  end
+end
+
+class Object
+  def self.yaml_tag(url)
+    YAML.add_tag(url, self)
+  end
+
+  # YAML.dump(self); the options are taken and not used, as dump's
+  def to_yaml(options = nil)
+    YAML.dump(self)
   end
 end
