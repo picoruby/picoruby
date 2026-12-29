@@ -59,34 +59,8 @@ Machine_reboot(void)
 }
 
 /*
- * Wall clock on RTC0.
- *
- * nRF52 has no calendar peripheral and no backup domain, so "hardware
- * clock" here means a monotonic tick count with an epoch offset applied.
- * It survives a soft reboot no better than RAM does -- there is nothing
- * on this part that would.
- *
- * RTC0 is the only one of the three that is actually free here:
- *   RTC1  app_timer owns it (APP_TIMER_V2_RTC1_ENABLED).
- *   RTC2  OpenThread's alarm takes it -- ot-nrf528xx defines
- *         RTC_INSTANCE as NRF_RTC2 for nRF52840, along with the
- *         matching IRQ handler, so a wall clock there would collide at
- *         link time the moment the radio stack is added.
- *   RTC0  claimed only by the SoftDevice radio arbiter
- *         (nrf_raal_softdevice.c), which is compiled solely into the
- *         SoftDevice-coexistence build of the 802.15.4 driver. This
- *         board runs no SoftDevice: BLE and Thread are mutually
- *         exclusive builds here and the Thread one has none, so RTC0
- *         stays free.
- * If SoftDevice coexistence is ever wanted this has to move again, and
- * at that point nothing is free -- the clock would have to be layered
- * on someone else's RTC rather than owning one.
- *
- * Machine_uptime_us is deliberately not used as the time base. On this
- * platform it is derived from app_timer_cnt_get(), which returns the
- * 24-bit RTC counter, so it wraps every 512 seconds -- fine for an
- * uptime readout, useless for a clock that has to keep counting past
- * nine minutes.
+ * Wall clock on RTC0: RTC1 is app_timer's, and OpenThread's alarm takes
+ * RTC2. Machine_uptime_us wraps every 512 s, so it cannot be the base.
  */
 #define RTC_TICKS_PER_SECOND 32768u
 #define RTC_COUNTER_BITS     24
@@ -113,9 +87,6 @@ clock_start(void)
     return;
   }
 
-  /* The RTC counts LFCLK, so it has to be running. Started here only if
-     nobody else has: the product may already own it for app_timer or the
-     USB stack, and restarting a running LFCLK is not free. */
   if (((NRF_CLOCK->LFCLKSTAT & CLOCK_LFCLKSTAT_STATE_Msk) >> CLOCK_LFCLKSTAT_STATE_Pos)
         == CLOCK_LFCLKSTAT_STATE_NotRunning) {
     NRF_CLOCK->EVENTS_LFCLKSTARTED = 0;
@@ -129,9 +100,7 @@ clock_start(void)
   nrf_rtc_event_clear(NRF_RTC0, NRF_RTC_EVENT_OVERFLOW);
   nrf_rtc_event_enable(NRF_RTC0, RTC_EVTEN_OVRFLW_Msk);
   nrf_rtc_int_enable(NRF_RTC0, NRF_RTC_INT_OVERFLOW_MASK);
-  /* Priority 6, as app_timer and the USB driver use: an overflow tick
-     must not preempt either. */
-  NVIC_SetPriority(RTC0_IRQn, 6);
+  NVIC_SetPriority(RTC0_IRQn, 6);   /* as app_timer and USBD use */
   NVIC_ClearPendingIRQ(RTC0_IRQn);
   NVIC_EnableIRQ(RTC0_IRQn);
   nrf_rtc_task_trigger(NRF_RTC0, NRF_RTC_TASK_START);
@@ -139,13 +108,8 @@ clock_start(void)
   clock_started = true;
 }
 
-/*
- * Overflow count and counter have to agree. Reading them separately
- * leaves two races: the counter wrapping between the two reads, and an
- * overflow that has fired but whose handler has not run yet. The retry
- * closes the first; the pending-event check closes the second, using the
- * counter's half-way point to tell "just wrapped" from "about to".
- */
+/* Retry if the counter wraps between the two reads, and count an
+   overflow whose handler has not run yet. */
 static uint64_t
 ticks_now(void)
 {
@@ -186,7 +150,6 @@ Machine_get_hwclock(struct timespec *ts)
     return false;
   }
   if (!epoch_known) {
-    /* Never set. Saying so beats reporting the epoch as if it were now. */
     ts->tv_sec = 0;
     ts->tv_nsec = 0;
     return false;
