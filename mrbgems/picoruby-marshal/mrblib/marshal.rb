@@ -43,6 +43,31 @@ module Marshal
     4
   end
 
+  # What load reads of an IO, by the position from where it began, as from a
+  # String
+  class Source
+    def initialize(io)
+      @io = io
+      @bytes = ""
+    end
+
+    def fill(size)
+      while @bytes.bytesize < size
+        bytes = @io.read(size - @bytes.bytesize)
+        raise EOFError, "end of file reached" if bytes.nil? || bytes.empty?
+        @bytes << bytes
+      end
+    end
+
+    def getbyte(pos)
+      @bytes.getbyte(pos)
+    end
+
+    def byteslice(pos, len)
+      @bytes.byteslice(pos, len)
+    end
+  end
+
   class << self
     # The bytes of obj, or io with them written to it. CRuby's limit on the
     # depth is not taken.
@@ -66,10 +91,19 @@ module Marshal
 
     # Do not load data from an untrusted source: the data names the classes
     # to allocate and the instance variables to set, and calls their
-    # marshal_load or _load, as in CRuby.
+    # marshal_load or _load, as in CRuby. data is a String, or an IO, of
+    # which one object is read and no byte after it. CRuby's proc and freeze:
+    # are not taken.
     def load(data) # steep:ignore MethodArityMismatch
-      # @type var data: String
-      raise ArgumentError, "marshal data too short" if data.bytesize < 2
+      # @type var data: untyped
+      unless data.is_a?(String)
+        unless data.respond_to?(:getbyte) && data.respond_to?(:read)
+          raise TypeError, "instance of IO needed"
+        end
+        data.binmode if data.respond_to?(:binmode)
+        data = Source.new(data)
+      end
+      need(data, 2)
 
       major = data.getbyte(0) || 0
       minor = data.getbyte(1) || 0
@@ -441,8 +475,19 @@ module Marshal
       result
     end
 
+    # Raises unless data has its first size bytes. Every byte is asked for
+    # here before it is read, and none that the object does not have, for
+    # an IO may have no more.
+    def need(data, size)
+      if data.is_a?(Source)
+        data.fill(size)
+      elsif data.bytesize < size
+        raise ArgumentError, "marshal data too short"
+      end
+    end
+
     def load_object(data, pos, symbols, objects)
-      raise ArgumentError, "marshal data too short" if pos >= data.bytesize
+      need(data, pos + 1)
 
       type = [(data.getbyte(pos) || 0)].pack("C")
       pos += 1
@@ -517,7 +562,7 @@ module Marshal
 
     # CRuby's r_long
     def decode_fixnum(data, pos)
-      raise ArgumentError, "marshal data too short" if pos >= data.bytesize
+      need(data, pos + 1)
 
       c = data.getbyte(pos) || 0
       c -= 256 if 127 < c
@@ -525,7 +570,7 @@ module Marshal
       return [0, pos] if c == 0
       if 0 < c
         return [c - 5, pos] if 4 < c && c < 128
-        raise ArgumentError, "marshal data too short" if data.bytesize < pos + c
+        need(data, pos + c)
         x = 0
         i = 0
         while i < c
@@ -536,7 +581,7 @@ module Marshal
       else
         return [c + 5, pos] if -129 < c && c < -4
         c = -c
-        raise ArgumentError, "marshal data too short" if data.bytesize < pos + c
+        need(data, pos + c)
         x = -1
         i = 0
         while i < c
@@ -550,13 +595,13 @@ module Marshal
 
     # RangeError for a magnitude this VM's Integer cannot hold
     def load_bignum(data, pos)
-      raise ArgumentError, "marshal data too short" if pos >= data.bytesize
+      need(data, pos + 1)
 
       neg = (data.getbyte(pos) || 0) == 45   # '-'
       pos += 1
       len, pos = decode_length(data, pos)
       nbytes = len * 2
-      raise ArgumentError, "marshal data too short" if data.bytesize < pos + nbytes
+      need(data, pos + nbytes)
       top = nbytes - 1
       while 0 < top && (data.getbyte(pos + top) || 0) == 0
         top -= 1
@@ -587,7 +632,7 @@ module Marshal
 
     def load_float(data, pos)
       len, pos = decode_length(data, pos)
-      raise ArgumentError, "marshal data too short" if pos + len > data.bytesize
+      need(data, pos + len)
       str = data.byteslice(pos, len) || ""
       [str.to_f, pos + len]
     end
@@ -595,13 +640,13 @@ module Marshal
     # The bytes of a String. It is binary unless load_ivar finds its encoding.
     def load_string(data, pos)
       len, pos = decode_length(data, pos)
-      raise ArgumentError, "marshal data too short" if pos + len > data.bytesize
+      need(data, pos + len)
       [tag_encoding(data.byteslice(pos, len) || "", "ASCII-8BIT"), pos + len]
     end
 
     def load_symbol(data, pos, symbols)
       len, pos = decode_length(data, pos)
-      raise ArgumentError, "marshal data too short" if pos + len > data.bytesize
+      need(data, pos + len)
       sym = tag_encoding(data.byteslice(pos, len) || "", "UTF-8").to_sym
       symbols << sym
       [sym, pos + len]
@@ -761,6 +806,7 @@ module Marshal
       klass = nil
       str = ""
       obj = nil #: untyped
+      need(data, pos + 1)
       if data.getbyte(pos) == 117   # 'u': _load wants the variables first
         name, pos = load_typed_symbol(data, pos + 1, symbols, objects)
         klass = path_to_class(name)

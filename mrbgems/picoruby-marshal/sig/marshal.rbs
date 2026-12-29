@@ -26,6 +26,18 @@ module Marshal
   BEING_DUMPED: Integer
 
 
+  # what load reads from
+  type source = String | Source
+
+  class Source
+    @io: untyped
+    @bytes: String
+    def initialize: (untyped io) -> void
+    def fill: (Integer size) -> void
+    def getbyte: (Integer pos) -> Integer?
+    def byteslice: (Integer pos, Integer len) -> String?
+  end
+
   type marshalable = nil | Proc | bool | Integer | Float | String | Symbol | Array[marshalable] | Hash[marshalable, marshalable] | Module
 
   private def self.dump_object: (marshalable obj, Array[untyped] objs, Hash[Integer, Integer] ids) -> String
@@ -37,19 +49,20 @@ module Marshal
   private def self.dump_symbol: (Symbol sym) -> String
   private def self.dump_array: (untyped ary, Array[untyped] objs, Hash[Integer, Integer] ids) -> String
   private def self.dump_hash: (untyped hash, Array[untyped] objs, Hash[Integer, Integer] ids) -> String
-  private def self.load_object: (String data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [marshalable, Integer]
-  private def self.load_integer: (String data, Integer pos) -> [Integer, Integer]
-  private def self.decode_fixnum: (String data, Integer pos) -> [Integer, Integer]
-  private def self.decode_length: (String data, Integer pos) -> [Integer, Integer]
-  private def self.load_bignum: (String data, Integer pos) -> [Integer, Integer]
-  private def self.load_float: (String data, Integer pos) -> [Float, Integer]
-  private def self.load_string: (String data, Integer pos) -> [String, Integer]
-  private def self.load_symbol: (String data, Integer pos, Array[Symbol] symbols) -> [Symbol, Integer]
-  private def self.load_symlink: (String data, Integer pos, Array[Symbol] symbols) -> [Symbol, Integer]
-  private def self.load_link: (String data, Integer pos, Array[untyped] objects) -> [untyped, Integer]
-  private def self.load_array: (String data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [Array[marshalable], Integer]
-  private def self.load_hash: (String data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [Hash[marshalable, marshalable], Integer]
-  private def self.load_ivar: (String data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [marshalable, Integer]
+  private def self.need: (source data, Integer size) -> void
+  private def self.load_object: (source data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [marshalable, Integer]
+  private def self.load_integer: (source data, Integer pos) -> [Integer, Integer]
+  private def self.decode_fixnum: (source data, Integer pos) -> [Integer, Integer]
+  private def self.decode_length: (source data, Integer pos) -> [Integer, Integer]
+  private def self.load_bignum: (source data, Integer pos) -> [Integer, Integer]
+  private def self.load_float: (source data, Integer pos) -> [Float, Integer]
+  private def self.load_string: (source data, Integer pos) -> [String, Integer]
+  private def self.load_symbol: (source data, Integer pos, Array[Symbol] symbols) -> [Symbol, Integer]
+  private def self.load_symlink: (source data, Integer pos, Array[Symbol] symbols) -> [Symbol, Integer]
+  private def self.load_link: (source data, Integer pos, Array[untyped] objects) -> [untyped, Integer]
+  private def self.load_array: (source data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [Array[marshalable], Integer]
+  private def self.load_hash: (source data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [Hash[marshalable, marshalable], Integer]
+  private def self.load_ivar: (source data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [marshalable, Integer]
   private def self.dump_other: (untyped obj, Array[untyped] objs, Hash[Integer, Integer] ids) -> String
   private def self.register: (untyped obj, Array[untyped] objs, Hash[Integer, Integer] ids) -> void
   private def self.dump_link: (untyped obj, Hash[Integer, Integer] ids) -> String?
@@ -66,9 +79,9 @@ module Marshal
   private def self.set_ivars: (untyped obj, Hash[Symbol, untyped] ivars) -> void
   private def self.no_ivar_state?: (untyped obj) -> bool
   private def self.dump_plain_object: (untyped obj, Array[untyped] objs, Hash[Integer, Integer] ids) -> String
-  private def self.load_typed_symbol: (String data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [String, Integer]
-  private def self.load_class_or_module: (String data, Integer pos, String type) -> [Module, Integer]
+  private def self.load_typed_symbol: (source data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [String, Integer]
+  private def self.load_class_or_module: (source data, Integer pos, String type) -> [Module, Integer]
   private def self.path_to_class: (String name) -> untyped
   private def self.allocate: (untyped klass) -> untyped
-  private def self.load_plain_object: (String data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [untyped, Integer]
+  private def self.load_plain_object: (source data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [untyped, Integer]
 end
