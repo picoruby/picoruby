@@ -25,10 +25,12 @@ puts result  # => "Alice"
 
 ### Module Methods
 
-- `JSON.parse(string, symbolize_names: false, max_nesting: 100)` - Parse JSON string and return Ruby object.
+- `JSON.parse(string, symbolize_names: false, max_nesting: 100, allow_nan: false)` - Parse JSON string and return Ruby object.
   Arrays and Hashes nested deeper than `max_nesting` raise `JSON::NestingError`; `false` sets no limit,
-  and `JSON.load` and `JSON.parse!` have none by default
+  and `JSON.load` and `JSON.parse!` have none by default. `allow_nan: true` reads `NaN`, `Infinity` and
+  `-Infinity`, as `JSON.load` and `JSON.parse!` do by default
 - `JSON.generate(object)` - Generate JSON string from Ruby object
+- `JSON.dump(object, io = nil)` - `JSON.generate` that also writes `NaN` and `Infinity`, to `io` when given
 - `JSON(object)` - Parse a String, generate from anything else
 
 ### JSON::Digger
