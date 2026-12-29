@@ -335,7 +335,8 @@ socket_io_s_bytes_int(mrb_state *mrb, mrb_value klass)
   return mrb_int_value(mrb, n);
 }
 
-/* The levels and options of setsockopt that this platform has */
+/* The levels and options of setsockopt that this platform has, and the
+ * flags of getaddrinfo */
 static void
 sockopt_constants_init(mrb_state *mrb)
 {
@@ -389,6 +390,11 @@ sockopt_constants_init(mrb_state *mrb)
 #ifdef IP_DROP_MEMBERSHIP
   SOCKOPT_CONST(IP_DROP_MEMBERSHIP);
 #endif
+  /* the flags of getaddrinfo */
+  SOCKOPT_CONST(AI_PASSIVE);
+  SOCKOPT_CONST(AI_CANONNAME);
+  SOCKOPT_CONST(AI_NUMERICHOST);
+  SOCKOPT_CONST(AI_NUMERICSERV);
 #undef SOCKOPT_CONST
 }
 
@@ -402,6 +408,82 @@ socket_io_s_gethostname(mrb_state *mrb, mrb_value klass)
   }
   name[sizeof(name) - 1] = '\0';
   return mrb_str_new_cstr(mrb, name);
+}
+
+typedef struct {
+  struct addrinfo *res;
+  bool reverse;
+} addrinfo_list;
+
+static mrb_value
+addrinfo_entries(mrb_state *mrb, void *p)
+{
+  const addrinfo_list *found = (const addrinfo_list *)p;
+  mrb_value list = mrb_ary_new(mrb);
+  int ai = mrb_gc_arena_save(mrb);
+  for (struct addrinfo *r = found->res; r; r = r->ai_next) {
+    char address[NI_MAXHOST], name[NI_MAXHOST];
+    const char *host = address;
+    in_port_t port;
+    if (r->ai_family == AF_INET) {
+      port = ((struct sockaddr_in *)r->ai_addr)->sin_port;
+    } else if (r->ai_family == AF_INET6) {
+      port = ((struct sockaddr_in6 *)r->ai_addr)->sin6_port;
+    } else {
+      continue;
+    }
+    if (getnameinfo(r->ai_addr, r->ai_addrlen, address, sizeof(address), NULL, 0, NI_NUMERICHOST) != 0) continue;
+    if (r->ai_canonname) {
+      host = r->ai_canonname;
+    } else if (found->reverse &&
+               getnameinfo(r->ai_addr, r->ai_addrlen, name, sizeof(name), NULL, 0, 0) == 0) {
+      host = name;
+    }
+    mrb_value entry[] = {
+      mrb_str_new_cstr(mrb, r->ai_family == AF_INET ? "AF_INET" : "AF_INET6"),
+      mrb_int_value(mrb, ntohs(port)),
+      mrb_str_new_cstr(mrb, host),
+      mrb_str_new_cstr(mrb, address),
+      mrb_int_value(mrb, r->ai_family),
+      mrb_int_value(mrb, r->ai_socktype),
+      mrb_int_value(mrb, r->ai_protocol),
+    };
+    mrb_ary_push(mrb, list, mrb_ary_new_from_values(mrb, 7, entry));
+    mrb_gc_arena_restore(mrb, ai);
+  }
+  return list;
+}
+
+/* Socket.__getaddrinfo(host, service, family, socktype, protocol, flags,
+ * reverse) -> an Array for each address found: the family's name, port,
+ * host, address, family, socktype and protocol. The host is the canonical
+ * name when the flags ask for it, the name of the address with reverse,
+ * and else the address. */
+static mrb_value
+socket_io_s_getaddrinfo(mrb_state *mrb, mrb_value klass)
+{
+  const char *host, *service;
+  mrb_int family, socktype, protocol, flags;
+  mrb_bool reverse, error = FALSE;
+  struct addrinfo hints;
+  addrinfo_list found = { NULL, false };
+
+  mrb_get_args(mrb, "z!z!iiiib", &host, &service, &family, &socktype, &protocol, &flags, &reverse);
+  memset(&hints, 0, sizeof(hints));
+  hints.ai_family = to_c_int(mrb, family);
+  hints.ai_socktype = to_c_int(mrb, socktype);
+  hints.ai_protocol = to_c_int(mrb, protocol);
+  hints.ai_flags = to_c_int(mrb, flags);
+  int err = getaddrinfo(host, service, &hints, &found.res);
+  if (err != 0) {
+    mrb_raisef(mrb, E_SOCKET_ERROR, "getaddrinfo(\"%s\"): %s", host ? host : "", gai_strerror(err));
+  }
+  found.reverse = reverse;
+  /* the list is freed when an allocation raises, too */
+  mrb_value list = mrb_protect_error(mrb, addrinfo_entries, &found, &error);
+  freeaddrinfo(found.res);
+  if (error) mrb_exc_raise(mrb, list);
+  return list;
 }
 
 /* BasicSocket.__ready?(fd): bytes are waiting to be read */
@@ -1253,6 +1335,7 @@ socket_io_init(mrb_state *mrb, struct RClass *basic_socket_class)
   sockopt_constants_init(mrb);
 
   mrb_define_class_method_id(mrb, mrb_class_get_id(mrb, MRB_SYM(Socket)), MRB_SYM(gethostname), socket_io_s_gethostname, MRB_ARGS_NONE());
+  mrb_define_class_method_id(mrb, mrb_class_get_id(mrb, MRB_SYM(Socket)), MRB_SYM(__getaddrinfo), socket_io_s_getaddrinfo, MRB_ARGS_REQ(7));
 
   mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__peername), socket_io_s_peername, MRB_ARGS_REQ(1));
   mrb_define_class_method_id(mrb, basic_socket_class, MRB_SYM(__sockname), socket_io_s_sockname, MRB_ARGS_REQ(1));

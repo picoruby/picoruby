@@ -120,7 +120,7 @@ the reason and the byte offset in the pattern.
 | `[a-z&&[^aeiou]]`, `[a[0-9]]` | Intersection with `&&`, and a class inside a class, as in Onigmo |
 | `\d` `\w` `\s` `\h` `\D` `\W` `\S` `\H` | ASCII digit, word, space and hex-digit classes and their negations, in a class too |
 | `[[:alpha:]]`, `[[:^alpha:]]` and the other POSIX classes | ASCII, and the Unicode characters too with picoruby-regexp-ext in the build |
-| `\xHH` `\uHHHH` `\u{H...}` `\0` `\177` | A character by its code (octal up to `\177`) |
+| `\xHH` `\uHHHH` `\u{H...}` `\0` `\177` | A character by its code. From `\x80` and `\200` up, the bytes of a UTF-8 character: `\xC3\xA9` and `\303\251` are `é` |
 | `\n` `\t` `\r` `\f` `\v` `\e` `\0` | Control characters |
 | `\b` `\B` | Word boundary and its negation. A word is of ASCII characters, and of the Unicode ones too with picoruby-regexp-ext in the build |
 | `\.` and other escaped punctuation | The literal character |

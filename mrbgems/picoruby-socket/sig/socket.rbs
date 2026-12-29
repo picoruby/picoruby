@@ -42,6 +42,11 @@ class Socket < BasicSocket
     IP_MULTICAST_LOOP: Integer
     IP_ADD_MEMBERSHIP: Integer
     IP_DROP_MEMBERSHIP: Integer
+    # the flags of getaddrinfo, where sockets are IO objects
+    AI_PASSIVE: Integer
+    AI_CANONNAME: Integer
+    AI_NUMERICHOST: Integer
+    AI_NUMERICSERV: Integer
   end
 
   type sockopt_name = Integer | String | Symbol
@@ -61,6 +66,7 @@ class Socket < BasicSocket
     def unpack: (String template) -> Array[untyped]
     def to_s: () -> String
     def self.__family: (sockopt_name name) -> Integer
+    def self.__socktype: (sockopt_name name) -> Integer
     def self.__level: (sockopt_name name) -> Integer
     def self.__optname: (Integer level, sockopt_name name) -> Integer
     def self.__constant: (String name, String prefix) -> Integer?
@@ -74,4 +80,8 @@ class Socket < BasicSocket
                              | (String? | Integer host_or_port, ?Integer? port) -> Array[Socket]
   # the host's name, as gethostname(2) has it
   def self.gethostname: () -> String
+  type addrinfo_entry = [String, Integer, String, String, Integer, Integer, Integer]
+  # the addresses of a host and a service, as getaddrinfo(3) finds them
+  def self.getaddrinfo: (String | Integer | nil host, String | Integer | nil service, ?sockopt_name? family, ?sockopt_name? socktype, ?Integer? protocol, ?Integer? flags, ?(bool | Symbol)? reverse_lookup) -> Array[addrinfo_entry]
+  def self.__getaddrinfo: (String? host, String? service, Integer family, Integer socktype, Integer protocol, Integer flags, bool reverse) -> Array[addrinfo_entry]
 end

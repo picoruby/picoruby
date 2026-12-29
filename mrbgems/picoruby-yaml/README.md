@@ -83,7 +83,9 @@ As in CRuby:
   block of a domain type is not called
 - A Hash key loads as a String
 - A key or a dash with no value loads as `nil`
-- `strict_integer:` is not taken: an integer is plain digits, so `1_000`
-  is a String
+- `strict_integer:` is not taken: an integer is plain digits, with a sign or
+  not, so `1_000` is a String
+- A Float has a point, and a sign in its exponent: `1.0e+3`, `.5`, `.inf`,
+  `.nan`. `1e3` is a String, as it is for Psych
 - `freeze: true` leaves the document as it is on mruby/c, which has no
   frozen objects
