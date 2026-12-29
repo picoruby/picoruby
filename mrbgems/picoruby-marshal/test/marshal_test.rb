@@ -732,4 +732,55 @@ class MarshalTest < Picotest::Test
     assert_true raised
     assert_equal [], io.parts
   end
+
+  # An IO that gives at most two bytes at a time, as a socket may
+  class Readable
+    def initialize(bytes)
+      @bytes = bytes
+      @pos = 0
+    end
+    attr_reader :pos
+
+    def getbyte
+      @pos += 1
+      @bytes.getbyte(@pos - 1)
+    end
+
+    def read(size)
+      return nil if @bytes.bytesize <= @pos
+      str = @bytes.byteslice(@pos, 2 < size ? 2 : size)
+      @pos += str.bytesize
+      str
+    end
+  end
+
+  # One load reads one object, and leaves what follows it in the IO
+  def test_marshal_load_from_an_io
+    values = [nil, 1, 300, -70000, 1.5, "abc", :sym, [1, ["a", "a"], nil], {"k" => :v, 2 => [true]},
+              "\u3042", 1 << 30, [], ""]
+    bytes = ""
+    ends = []
+    values.each do |value|
+      bytes << Marshal.dump(value)
+      ends << bytes.bytesize
+    end
+    io = Readable.new(bytes)
+    values.each_with_index do |value, i|
+      assert_equal value, Marshal.load(io)
+      assert_equal ends[i], io.pos
+    end
+    assert_raise(EOFError) { Marshal.load(io) }
+  end
+
+  def test_marshal_load_from_an_io_cut_short
+    bytes = Marshal.dump(["abc", 300])
+    assert_raise(EOFError) { Marshal.load(Readable.new(bytes.byteslice(0, 1))) }
+    assert_raise(EOFError) { Marshal.load(Readable.new(bytes.byteslice(0, 7))) }
+    assert_raise(EOFError) { Marshal.load(Readable.new(bytes.byteslice(0, bytes.bytesize - 1))) }
+  end
+
+  def test_marshal_load_from_what_cannot_read
+    assert_raise(TypeError) { Marshal.load(nil) }
+    assert_raise(TypeError) { Marshal.load(1) }
+  end
 end
