@@ -35,7 +35,8 @@ puts result  # => "Alice"
 
 ### JSON::Digger
 
-- `JSON::Digger.new(json_string)` - Create digger for efficient partial parsing
+- `JSON::Digger.new(json_string)` - Create digger for efficient partial parsing. The JSON must be
+  strict: `NaN` and `Infinity`, which `JSON.dump` may write, raise `JSON::ParserError`
 - `dig(*keys)` - Navigate to specific path in JSON
 - `parse()` - Parse the value at current path
 
