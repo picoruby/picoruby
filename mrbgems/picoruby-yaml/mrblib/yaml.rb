@@ -810,7 +810,8 @@ module YAML
     word == "yes" || word == "no" || word == "on" || word == "off"
   end
 
-  # a key is read up to its first : and a line starting with - is a list item
+  # a line starting with - is a list item; a key with a : in it needs no
+  # quotes, but reads better with them
   def self.plain_key?(s)
     plain?(s) && !s.include?(":") && !s.start_with?("-")
   end
@@ -850,9 +851,39 @@ module YAML
       end
     end
     parts = string.split(':', 2)
-    key = parts[0].strip
+    key = parts[0]
+    value = parts[1]
+    c = value&.getbyte(0)
+    if c && c != 32 && c != 9 # the : is in the key, if another one ends it
+      e = key_end(string)
+      if e
+        key = string.byteslice(0, e).to_s
+        value = string.byteslice(e + 1, string.bytesize - e - 1)
+      end
+    end
+    key = key.strip
     key = parse_value(key).to_s if quoted?(key)
-    [key, parts[1]&.strip]
+    [key, value&.strip]
+  end
+
+  # the index of the first : with a space, a tab or nothing after it, which
+  # ends a plain key; nil when none does, or a comment starts before it
+  def self.key_end(string)
+    i = 0
+    n = string.bytesize
+    before = 0
+    while i < n
+      c = string.getbyte(i)
+      if c == 58
+        after = string.getbyte(i + 1)
+        return i if after.nil? || after == 32 || after == 9
+      elsif c == 35 && (before == 32 || before == 9)
+        return nil
+      end
+      before = c
+      i += 1
+    end
+    nil
   end
 
   def self.quoted?(string)
