@@ -255,6 +255,31 @@ gpio.irq(GPIO::EDGE_FALL | GPIO::EDGE_RISE) { |gpio, event| ... }
 - PicoRuby, GPIO and UART on one dispatcher: [example/irq_combined_picoruby.rb](example/irq_combined_picoruby.rb)
 - FemtoRuby, button with LED (IRQ.process polling): [example/irq_gpio_femtoruby.rb](example/irq_gpio_femtoruby.rb)
 
+## nRF52 notes
+
+- GPIO interrupts use the eight GPIOTE IN channels, one for each pin, so
+  at most eight pins have interrupts at once. Registrations on the same
+  pin share its channel, as many as sixteen in all, so `EDGE_FALL` and
+  `EDGE_RISE` can be registered apart as on RP2040.
+- Level-triggered events are not supported, and `GPIO#irq` raises for
+  them.
+  GPIOTE IN is edge-only; level detection runs through PIN_CNF SENSE and
+  the shared PORT event, whose DETECT signal stays asserted for as long as
+  the level holds. Re-arming on the opposite polarity after each event --
+  the usual workaround -- is edge detection wearing a level's name.
+- Watching a pin stops it driving: GPIOTE overrides the pin direction, so
+  a pin configured as `GPIO::OUT` goes high-impedance while an interrupt
+  is registered on it. RP2040 allows an output to carry an interrupt.
+- When a pin is watched for both edges, by one registration or by two,
+  the reported edge is a best guess. The hardware does not record which
+  edge fired, so the pin is sampled in the handler; a pulse shorter than
+  the interrupt latency reads as the opposite edge.
+- `debounce_ms` is measured on RTC1's counter, which keeps running while
+  the CPU sleeps. If nothing has started RTC1 the debounce is inert
+  rather than blocking. The counter has 24 bits and wraps every 512 s,
+  so an event that comes almost exactly a multiple of 512 s after the
+  last one of its type can be dropped as a bounce.
+
 ## License
 
 MIT License
