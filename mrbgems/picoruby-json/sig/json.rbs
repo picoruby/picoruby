@@ -118,6 +118,9 @@ module JSON
     private def generate_object: (Hash[String, untyped]) -> String
     private def generate_array: (Array[untyped]) -> String
     private def generate_string: (String) -> String
+    private def multibyte_size: (Integer) -> Integer
+    private def escape_multibyte: (String, Integer) -> String
+    private def escape_code: (Integer) -> String
     private def generate_number: (Integer|Float) -> String
     private def generate_float: (Float) -> String
     private def check_nesting: () -> void

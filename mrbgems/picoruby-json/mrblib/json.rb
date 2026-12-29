@@ -617,11 +617,12 @@ module JSON
 
     # Scans the bytes and copies each run of plain ones with one byteslice;
     # bytes of a multibyte character pass through, so a UTF-8 string
-    # costs no per-character work.
+    # costs no per-character work, unless ascii_only has it escaped.
     def generate_string(str)
       result = '"'
       state = @state
       script_safe = state ? state.script_safe? : false
+      ascii_only = state ? state.ascii_only? : false
       run_start = 0
       index = 0
       while byte = str.getbyte(index)
@@ -631,7 +632,7 @@ module JSON
                   elsif byte == 226 && script_safe && str.getbyte(index + 1) == 128 &&
                         ((last = str.getbyte(index + 2)) == 168 || last == 169)
                     last == 168 ? '\\u2028' : '\\u2029'
-                  elsif byte >= 32 then nil
+                  elsif byte >= 32 then ascii_only && byte >= 128 ? escape_multibyte(str, index) : nil
                   elsif byte == 8 then '\\b'
                   elsif byte == 12 then '\\f'
                   elsif byte == 10 then '\\n'
@@ -642,7 +643,7 @@ module JSON
         if escaped
           result << str.byteslice(run_start, index - run_start).to_s if run_start < index
           result << escaped
-          index += 2 if byte == 226 # the rest of U+2028 or U+2029
+          index += multibyte_size(byte) - 1 if byte >= 128
           run_start = index + 1
         end
         index += 1
@@ -650,6 +651,40 @@ module JSON
       result << str.byteslice(run_start, index - run_start).to_s if run_start < index
       result << '"'
       result
+    end
+
+    # The bytes of the character that begins with a byte from 128 on
+    def multibyte_size(byte)
+      byte < 0xE0 ? 2 : (byte < 0xF0 ? 3 : 4)
+    end
+
+    # The \u sequence of the character at the index, or the two of a
+    # surrogate pair
+    def escape_multibyte(str, index)
+      byte = str.getbyte(index).to_i
+      size = multibyte_size(byte)
+      code = byte & (0x7F >> size)
+      i = 1
+      while i < size
+        trail = str.getbyte(index + i) || 0
+        code = trail & 0xC0 == 0x80 ? (code << 6) | (trail & 0x3F) : -1
+        break if code < 0
+        i += 1
+      end
+      # The least code of the size: less is an overlong sequence, or a byte
+      # that begins no character
+      least = size == 2 ? 0x80 : (size == 3 ? 0x800 : 0x10000)
+      if byte < 0xC0 || 0xF7 < byte || code < least || 0x10FFFF < code || (0xD800 <= code && code <= 0xDFFF)
+        raise JSON::GeneratorError.new("source sequence is illegal/malformed utf-8")
+      end
+      return escape_code(code) if code < 0x10000
+      code -= 0x10000
+      escape_code(0xD800 + (code >> 10)) + escape_code(0xDC00 + (code & 0x3FF))
+    end
+
+    def escape_code(code)
+      '\\u' + HEX_CHARS[code >> 12].to_s + HEX_CHARS[(code >> 8) & 0x0f].to_s +
+        HEX_CHARS[(code >> 4) & 0x0f].to_s + HEX_CHARS[code & 0x0f].to_s
     end
 
     INFINITY = 1.0 / 0

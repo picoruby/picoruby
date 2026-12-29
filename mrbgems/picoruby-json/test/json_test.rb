@@ -294,6 +294,35 @@ class JsonParseFloatTest < Picotest::Test
   end
 end
 
+class JsonAsciiOnlyTest < Picotest::Test
+  def test_ascii_only
+    assert_equal('"a\\u3042\\ud83d\\ude00b"', JSON.generate("a\u3042\u{1F600}b", ascii_only: true))
+    assert_equal('{"\\u00e9":["\\u07ff\\u0800"]}', JSON.generate({"\u00e9" => ["\u07ff\u0800"]}, ascii_only: true))
+    assert_equal('"\\uffff\\ud800\\udc00\\udbff\\udfff"', JSON.generate("\u{FFFF}\u{10000}\u{10FFFF}", ascii_only: true))
+    assert_equal('"a\\"\\n\\u0001/"', JSON.generate("a\"\n\u0001/", ascii_only: true))
+    assert_equal('"\\u2028\\/\\u3042"', JSON.generate("\u2028/\u3042", ascii_only: true, script_safe: true))
+  end
+
+  def test_without_ascii_only
+    assert_equal("\"\u3042\"", JSON.generate("\u3042"))
+    assert_equal("\"\u3042\"", JSON.generate("\u3042", ascii_only: false))
+  end
+
+  def test_ascii_only_reads_back
+    skip "Not supported on FemtoRuby" if femtoruby?
+    text = "caf\u00e9 \u65e5\u672c \u{1F600}"
+    assert_equal(text, JSON.parse(JSON.generate([text], ascii_only: true))[0])
+  end
+
+  # A lone byte, a cut sequence, an overlong one, a surrogate, and a code
+  # past U+10FFFF
+  def test_ascii_only_malformed
+    ["\xFF", "\x80", "a\xE3\x81", "\xC0\x80", "\xE0\x80\x80", "\xED\xA0\x80", "\xF4\x90\x80\x80", "\xE3a"].each do |str|
+      assert_raise(JSON::GeneratorError) { JSON.generate(str, ascii_only: true) }
+    end
+  end
+end
+
 # Generating a Float works on both VMs
 class JsonFloatTest < Picotest::Test
   def test_generate_float
