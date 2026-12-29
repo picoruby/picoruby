@@ -118,7 +118,7 @@ module Picotest
         keys = obj.keys
         i = 0
         while i < keys.size
-          hash[printable(keys[i])] = printable(obj[keys[i]])
+          hash[printable(keys[i].to_s)] = printable(obj[keys[i]])
           i += 1
         end
         hash
