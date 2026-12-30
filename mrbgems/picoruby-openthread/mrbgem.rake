@@ -4,8 +4,6 @@ MRuby::Gem::Specification.new('picoruby-openthread') do |spec|
   spec.summary = 'OpenThread (IEEE 802.15.4 / Thread) networking for PicoRuby'
 
   spec.add_dependency 'picoruby-machine'
-  # Task::Queue; mruby/c has it built in.
-  spec.add_dependency 'mruby-task' if build.picoruby?
 
   spec.cc.include_paths << "#{dir}/include"
 

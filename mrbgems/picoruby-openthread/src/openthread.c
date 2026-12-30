@@ -2,7 +2,7 @@
 
 #if defined(PICORB_VM_MRUBY)
 
-#include "mruby/openthread.c"
+#error "picoruby-openthread does not support the mruby VM yet."
 
 #elif defined(PICORB_VM_MRUBYC)
 

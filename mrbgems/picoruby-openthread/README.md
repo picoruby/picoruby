@@ -62,7 +62,7 @@ The gem does not build OpenThread. The product builds it and compiles
 `ports/nrf52/openthread.c` with the OpenThread include paths; the files in
 `src/` need none. R2P2-nRF does this with `make NRF52_THREAD=1`.
 
-The nRF52 port runs on mruby/c. The product must build with
+The gem supports mruby/c only. The product must build with
 `MRBC_TASK_SCHEDULER_HOOK`, whose hook drives OpenThread's tasklets, and
 call `OT_process()` wherever it waits without running the scheduler.
 
