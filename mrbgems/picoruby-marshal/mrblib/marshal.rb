@@ -489,63 +489,65 @@ module Marshal
     def load_object(data, pos, symbols, objects)
       need(data, pos + 1)
 
-      type = [(data.getbyte(pos) || 0)].pack("C")
+      # compared as a byte, not with TYPE_*: that takes a new String for
+      # each record
+      type = data.getbyte(pos) || 0
       pos += 1
 
       case type
-      when TYPE_NIL
+      when 48   # '0'
         [nil, pos]
-      when TYPE_TRUE
+      when 84   # 'T'
         [true, pos]
-      when TYPE_FALSE
+      when 70   # 'F'
         [false, pos]
-      when TYPE_FIXNUM
+      when 105   # 'i'
         load_integer(data, pos)
-      when TYPE_BIGNUM
+      when 108   # 'l'
         obj, pos = load_bignum(data, pos)
         objects << obj
         [obj, pos]
-      when TYPE_FLOAT
+      when 102   # 'f'
         obj, pos = load_float(data, pos)
         objects << obj
         [obj, pos]
-      when TYPE_STRING
+      when 34   # '"'
         obj, pos = load_string(data, pos)
         objects << obj
         [obj, pos]
-      when TYPE_SYMBOL
+      when 58   # ':'
         load_symbol(data, pos, symbols)
-      when TYPE_SYMLINK
+      when 59   # ';'
         load_symlink(data, pos, symbols)
-      when TYPE_LINK
+      when 64   # '@'
         load_link(data, pos, objects)
-      when TYPE_ARRAY
+      when 91   # '['
         load_array(data, pos, symbols, objects)
-      when TYPE_HASH
+      when 123   # '{'
         load_hash(data, pos, symbols, objects)
-      when TYPE_IVAR
+      when 73   # 'I'
         load_ivar(data, pos, symbols, objects)
-      when TYPE_OBJECT
+      when 111   # 'o'
         load_plain_object(data, pos, symbols, objects)
-      when TYPE_USRMARSHAL
+      when 85   # 'U'
         name, pos = load_typed_symbol(data, pos, symbols, objects)
         obj = allocate(path_to_class(name))
         objects << obj
         value, pos = load_object(data, pos, symbols, objects)
         obj.marshal_load(value)
         [obj, pos]
-      when TYPE_USERDEF
+      when 117   # 'u'
         name, pos = load_typed_symbol(data, pos, symbols, objects)
         str, pos = load_string(data, pos)
         obj = load_userdef(path_to_class(name), str, {})
         objects << obj
         [obj, pos]
-      when TYPE_CLASS, TYPE_MODULE
+      when 99, 109   # 'c', 'm'
         obj, pos = load_class_or_module(data, pos, type)
         objects << obj
         [obj, pos]
       else
-        raise ArgumentError, "unsupported type: #{(type.getbyte(0) || 0).to_s(16)}"
+        raise ArgumentError, "unsupported type: #{type.to_s(16)}"
       end
     end
 
@@ -709,7 +711,7 @@ module Marshal
         raise ArgumentError, "can't load #{name}: no Module on this VM"
       end
       mod = path_to_class(name)
-      if type == TYPE_CLASS
+      if type == 99   # 'c'
         raise ArgumentError, "#{name} does not refer to class" unless mod.is_a?(Class)
       elsif !mod.is_a?(Module) || mod.is_a?(Class)
         raise ArgumentError, "#{name} does not refer to module"
