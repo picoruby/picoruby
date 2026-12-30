@@ -689,7 +689,8 @@ module YAML
       return true if flow_indicator?(c)
       return false unless spaced
       first = c
-      while 0 <= i && !blank?(c) && !flow_indicator?(c)
+      # a : is in the word, as in &a:b, but for the one of a quoted key
+      while 0 <= i && !blank?(c) && (c == 58 ? i != after : !flow_indicator?(c))
         first = c
         i -= 1
         c = string.getbyte(i)
