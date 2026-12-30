@@ -408,6 +408,50 @@ class JsonNanTest < Picotest::Test
   end
 end
 
+class JsonParseOptionsTest < Picotest::Test
+  def test_allow_trailing_comma
+    assert_equal([1], JSON.parse('[1,]', allow_trailing_comma: true))
+    assert_equal([[1], {"a" => {"b" => 2}}], JSON.parse('[[1 , ],{"a":{"b":2,} , }, ]', allow_trailing_comma: true))
+    assert_equal([1, 2], JSON.parse('[1,2]', allow_trailing_comma: true))
+    assert_equal([1], JSON.parse!('[1,]', allow_trailing_comma: true))
+    assert_equal([1], JSON.load('[1,]', nil, allow_trailing_comma: true))
+  end
+
+  def test_allow_trailing_comma_takes_one_after_an_element
+    ['[,]', '{,}', '[1,,]', '{"a":1,,}', '[1,', '[1,}', '{"a":1,]'].each do |source|
+      assert_raise(JSON::ParserError) { JSON.parse(source, allow_trailing_comma: true) }
+    end
+  end
+
+  def test_trailing_comma_is_refused_by_default
+    ['[1,]', '{"a":1,}', '[1 , ]'].each do |source|
+      assert_raise(JSON::ParserError) { JSON.parse(source) }
+      assert_raise(JSON::ParserError) { JSON.parse(source, allow_trailing_comma: false) }
+    end
+  end
+
+  def test_freeze
+    source = '["a",{"b":["c\\n"]},[],{},1,1.5,null,true]'
+    expected = ["a", {"b" => ["c\n"]}, [], {}, 1, 1.5, nil, true]
+    value = JSON.parse(source, freeze: true)
+    assert_equal(expected, value)
+    skip "no freeze on this VM" unless value.respond_to?(:freeze)
+    [value, value[0], value[1], value[1]["b"], value[1]["b"][0], value[2], value[3]].each do |part|
+      assert_true(part.frozen?)
+    end
+    assert_true(JSON.parse('"a"', freeze: true).frozen?)
+    assert_true(JSON.load('["a"]', nil, freeze: true)[0].frozen?)
+  end
+
+  def test_no_freeze_by_default
+    [JSON.parse('["a"]'), JSON.parse('["a"]', freeze: false)].each do |value|
+      value[0] << "b"
+      value << 1
+      assert_equal(["ab", 1], value)
+    end
+  end
+end
+
 class JsonParserNestingTest < Picotest::Test
   def nested(open, close, depth)
     open * depth + "1" + close * depth
