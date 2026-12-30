@@ -46,8 +46,7 @@ static otInstance *instance;
 
 typedef struct {
   uint8_t  data[OT_UDP_RX_MAX];
-  uint16_t len;           /* bytes actually stored */
-  uint16_t original_len;  /* bytes on the wire; > len means truncated */
+  uint16_t len;
   uint16_t peer_port;
   char     peer[OT_ADDR_STRLEN];
   bool     used;
@@ -58,7 +57,7 @@ struct OT_udp {
   ot_udp_slot_t slot[OT_UDP_RX_SLOTS];
   uint8_t       head;      /* next slot to hand out */
   uint8_t       tail;      /* next slot to fill */
-  uint32_t      dropped;   /* datagrams lost because every slot was full */
+  uint32_t      dropped;   /* lost to a full queue or to OT_UDP_RX_MAX */
   bool          open;
 };
 
@@ -83,18 +82,15 @@ udp_receive(void *context, otMessage *message, const otMessageInfo *info)
   }
 
   ot_udp_slot_t *slot = &sock->slot[sock->tail];
-  if (slot->used) {
-    sock->dropped++;   /* nobody drained; the newest datagram is lost */
-    return;
-  }
-
   uint16_t offset = otMessageGetOffset(message);
   uint16_t length = otMessageGetLength(message) - offset;
 
-  slot->original_len = length;
-  if (length > OT_UDP_RX_MAX) {
-    length = OT_UDP_RX_MAX;
+  /* Drop rather than keep a part of a datagram. */
+  if (slot->used || length > OT_UDP_RX_MAX) {
+    sock->dropped++;
+    return;
   }
+
   otMessageRead(message, offset, slot->data, length);
   slot->len = length;
   slot->peer_port = info->mPeerPort;
@@ -372,7 +368,7 @@ OT_udp_sendto(OT_udp_t *sock, const void *data, size_t len,
   if (instance == NULL || sock == NULL || !sock->open || host == NULL) {
     return -1;
   }
-  if (port < 0 || 65535 < port) {
+  if (port < 0 || 65535 < port || UINT16_MAX < len) {
     return -1;
   }
   memset(&info, 0, sizeof(info));
@@ -399,7 +395,7 @@ OT_udp_sendto(OT_udp_t *sock, const void *data, size_t len,
 
 int
 OT_udp_recvfrom(OT_udp_t *sock, void *buf, size_t maxlen,
-                char *host, size_t hostlen, int *port, int *original_len)
+                char *host, size_t hostlen, int *port)
 {
   if (sock == NULL || !sock->open) {
     return OT_RECV_CLOSED;
@@ -426,9 +422,6 @@ OT_udp_recvfrom(OT_udp_t *sock, void *buf, size_t maxlen,
   if (port != NULL) {
     *port = slot->peer_port;
   }
-  if (original_len != NULL) {
-    *original_len = slot->original_len;
-  }
 
   slot->used = false;
   sock->head = (uint8_t)((sock->head + 1) % OT_UDP_RX_SLOTS);
@@ -442,7 +435,7 @@ OT_udp_peek_len(OT_udp_t *sock)
     return OT_RECV_CLOSED;
   }
   const ot_udp_slot_t *slot = &sock->slot[sock->head];
-  return slot->used ? (int)slot->original_len : OT_RECV_WOULD_BLOCK;
+  return slot->used ? (int)slot->len : OT_RECV_WOULD_BLOCK;
 }
 
 uint32_t

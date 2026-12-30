@@ -6,6 +6,7 @@
 #include "mruby/string.h"
 #include "mruby/array.h"
 #include "mruby/presym.h"
+#include "picoruby/nocopy.h"
 
 #include "../../include/openthread_glue.h"
 
@@ -250,7 +251,7 @@ mrb_udp_recvfrom_nonblock(mrb_state *mrb, mrb_value self)
   char host[OT_ADDR_STRLEN];
   int port = 0;
   int n = OT_udp_recvfrom(sock, RSTRING_PTR(data), (size_t)maxlen,
-                          host, sizeof(host), &port, NULL);
+                          host, sizeof(host), &port);
   if (n < 0) {
     return mrb_nil_value();     /* raced with a close, or drained meanwhile */
   }
@@ -306,6 +307,7 @@ mrb_picoruby_openthread_gem_init(mrb_state *mrb)
 
   struct RClass *udp = mrb_define_class_under_id(mrb, mod, MRB_SYM(UDP), mrb->object_class);
   MRB_SET_INSTANCE_TT(udp, MRB_TT_CDATA);
+  picorb_define_nocopy(mrb, udp);
   mrb_define_method_id(mrb, udp, MRB_SYM(initialize), mrb_udp_initialize, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, udp, MRB_SYM(bind), mrb_udp_bind, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, udp, MRB_SYM(send), mrb_udp_send, MRB_ARGS_REQ(4));

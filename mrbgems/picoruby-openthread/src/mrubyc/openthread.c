@@ -1,6 +1,7 @@
 #include <mrubyc.h>
 #include <alloc.h>
 #include <string.h>
+#include "picoruby/nocopy.h"
 
 #include "../../include/openthread_glue.h"
 
@@ -283,7 +284,7 @@ c_udp_recvfrom_nonblock(mrbc_vm *vm, mrbc_value *v, int argc)
   char host[OT_ADDR_STRLEN];
   int port = 0;
   int n = OT_udp_recvfrom(sock, buf, (size_t)maxlen, host, sizeof(host),
-                          &port, NULL);
+                          &port);
   if (n < 0) {
     mrbc_free(vm, buf);
     SET_NIL_RETURN();      /* raced with a close, or drained meanwhile */
@@ -365,4 +366,5 @@ mrbc_openthread_init(mrbc_vm *vm)
   mrbc_define_method(vm, udp, "close",              c_udp_close);
   mrbc_define_method(vm, udp, "dropped",            c_udp_dropped);
   mrbc_define_destructor(udp, udp_destructor);
+  picorb_define_nocopy(vm, udp);
 }

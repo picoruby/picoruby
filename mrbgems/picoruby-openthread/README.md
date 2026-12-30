@@ -50,7 +50,8 @@ the addresses of the Thread link.
 - `recvfrom` blocks the task, not the CPU.
 - A datagram larger than `maxlen` raises and stays queued, so it can be
   read again with a larger buffer.
-- `dropped` counts datagrams lost because the receive queue was full.
+- `dropped` counts datagrams lost because the receive queue was full or
+  the datagram was larger than `OT_UDP_RX_MAX`.
 
 These limits can be raised from the build config:
 
@@ -58,7 +59,7 @@ These limits can be raised from the build config:
 |---|---|---|
 | `OT_UDP_MAX_SOCKETS` | 2 | Sockets open at once |
 | `OT_UDP_RX_SLOTS` | 2 | Datagrams queued per socket |
-| `OT_UDP_RX_MAX` | 512 | Bytes kept per datagram |
+| `OT_UDP_RX_MAX` | 512 | Largest datagram received |
 
 ## Building
 
