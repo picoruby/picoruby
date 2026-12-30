@@ -52,6 +52,7 @@ class YAMLFlowCollectionTest < Picotest::Test
   def test_scalars_of_several_lines
     assert_equal({"a" => ["foo bar", 1]}, YAML.load("a: [foo\n  bar, 1]\n"))
     assert_equal({"a" => ["foo\nbar", 1]}, YAML.load("a: [foo\n\n  bar, 1]\n"))
+    assert_equal(["foo\n:bar", {"a" => "b\n:c"}], YAML.load("[foo\n\n  :bar, {a: b\n\n  :c}]\n"))
     assert_equal({"a" => ["foo # bar", "x\ny"]}, YAML.load("a: [\"foo\n  # bar\", 'x\n\n  y']\n"))
     assert_equal({"a" => ["foobar", "x  y"]}, YAML.load("a: [\"foo\\\n  bar\", \"x\\ \n  y\"]\n"))
   end

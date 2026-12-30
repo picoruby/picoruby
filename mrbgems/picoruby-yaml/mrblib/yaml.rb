@@ -619,8 +619,11 @@ module YAML
         end
       end
       if quote == 0
-        # an empty line is a break only in a plain scalar
-        breaks = 0 if flow_indicator?(out.getbyte(out.bytesize - 1)) || flow_indicator?(text.getbyte(0))
+        # an empty line is a break only in a plain scalar, which may go on
+        # with a : that no space follows
+        c = text.getbyte(0)
+        c = nil if c == 58 && 1 < text.bytesize && !blank?(text.getbyte(1))
+        breaks = 0 if flow_indicator?(c) || flow_indicator?(out.getbyte(out.bytesize - 1))
         out << fold(breaks)
       elsif !escaped || 0 < breaks
         out << fold(breaks)
