@@ -68,11 +68,14 @@ UARTE0_UART0_IRQHandler(void)
   drain_rx(PICORB_UART_NRF52_UARTE0);
 }
 
+/* Defined by a product that keeps UARTE1 for itself, such as its console. */
+#if !defined(PICORB_UART_NRF52_NO_UARTE1)
 void
 UARTE1_IRQHandler(void)
 {
   drain_rx(PICORB_UART_NRF52_UARTE1);
 }
+#endif
 
 int
 UART_unit_name_to_unit_num(const char *name)
@@ -80,9 +83,11 @@ UART_unit_name_to_unit_num(const char *name)
   if (strcmp(name, "NRF52_UART0") == 0 || strcmp(name, "NRF52_UARTE0") == 0) {
     return PICORB_UART_NRF52_UARTE0;
   }
+#if !defined(PICORB_UART_NRF52_NO_UARTE1)
   if (strcmp(name, "NRF52_UART1") == 0 || strcmp(name, "NRF52_UARTE1") == 0) {
     return PICORB_UART_NRF52_UARTE1;
   }
+#endif
   return UART_ERROR_INVALID_UNIT;
 }
 

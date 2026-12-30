@@ -139,8 +139,10 @@ See [example/uart_event_picoruby.rb](example/uart_event_picoruby.rb).
 - Units are `NRF52_UART0` and `NRF52_UART1`, mapping to UARTE0 and UARTE1.
   `NRF52_UARTE0` / `NRF52_UARTE1` are accepted as aliases.
 - This is the peripheral UART, not the console. On R2P2-nRF the console is
-  USB CDC, so both instances are free; a build with `CONSOLE=uart` puts the
-  console on UARTE1 and leaves `NRF52_UART0`.
+  USB CDC, so both instances are free. A product that keeps UARTE1 for
+  itself defines `PICORB_UART_NRF52_NO_UARTE1`, and then opening
+  `NRF52_UART1` raises `IOError`. R2P2-nRF does this in a build with
+  `CONSOLE=uart`, which puts the console on UARTE1.
 - Any pin can carry TXD or RXD; the peripheral routes them from its own
   side, so there is no fixed pin table as on RP2040.
 - The receiver is a one-byte DMA that re-arms itself in hardware, so there
