@@ -839,13 +839,13 @@ c_sub(struct VM *vm, mrbc_value v[], int argc)
     }
     default:
     {
-      if (v[0].instance->cls == v[1].instance->cls) {
+      if (v[1].tt == MRBC_TT_OBJECT && v[0].instance->cls == v[1].instance->cls) {
         mrbc_int_t other_unixtime_us = ((PICORB_TIME *)v[1].instance->data)->unixtime_us;
         mrbc_float_t result = (mrbc_float_t)(self_unixtime_us - other_unixtime_us) / (mrbc_float_t)USEC;
         mrbc_value ret = mrbc_float_value(vm, result);
         SET_RETURN(ret);
       } else {
-        mrbc_raise(vm, MRBC_CLASS(ArgumentError), "wrong argument type");
+        mrbc_raise(vm, MRBC_CLASS(TypeError), "can't convert into an exact number");
       }
     }
   }
@@ -868,7 +868,7 @@ c_add(struct VM *vm, mrbc_value v[], int argc)
       break;
     }
     default:
-      mrbc_raise(vm, MRBC_CLASS(ArgumentError), "wrong argument type");
+      mrbc_raise(vm, MRBC_CLASS(TypeError), "can't convert into an exact number");
   }
 }
 
