@@ -374,6 +374,21 @@ module AOTProbe
     kept
   end
 
+  # As churn, and calls gauge.measure one time after the last turn, before
+  # the method returns: the gauge sees what the loop still keeps alive.
+  # (A def that yields, or calls a `call`, stays in the irep.)
+  def self.churn_then(n, gauge)
+    i = 0
+    kept = "none"
+    while i < n
+      s = "turn #{i}"
+      kept = s if i == 0
+      i += 1
+    end
+    gauge.measure
+    kept
+  end
+
   # As churn, keeping the first turn's String in a parameter: a write in
   # the loop goes to the parameter's own C variable.
   def self.churn_param(s, n)

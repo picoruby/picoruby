@@ -42,7 +42,6 @@ MRuby::Gem::Specification.new('picoruby-sqlite3') do |spec|
   end
 
   # SQLite build configuration https://sqlite.org/compile.html
-  spec.cc.defines << "SQLITE_OMIT_ANALYZE=1"
   # spec.cc.defines << "SQLITE_OMIT_ATTACH=1"
   spec.cc.defines << "SQLITE_OMIT_AUTHORIZATION=1"
   spec.cc.defines << "SQLITE_OMIT_AUTOINIT=1"
@@ -89,7 +88,6 @@ MRuby::Gem::Specification.new('picoruby-sqlite3') do |spec|
         "-Wno-unused-variable",
         "-Wno-unused-value",
         "-Wno-unused-but-set-variable",
-        "-Wno-undefined-internal",
         qualifier_warning_flag
       ]
     )

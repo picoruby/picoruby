@@ -35,7 +35,7 @@ value = GPIO.read_at(15)
 
 ### Instance Methods
 
-- `GPIO.new(pin, flags, alt_function = nil)` - Initialize GPIO pin
+- `GPIO.new(pin, flags, alt_function = nil)` - Initialize GPIO pin. Raises `ArgumentError` if the board has no such pin
 - `write(value)` - Write 0 or 1 to the pin
 - `read()` - Read pin value (returns 0 or 1)
 - `high?()` - Check if pin is HIGH
@@ -139,11 +139,10 @@ It turns off these parts of the pin:
 | `GPIO::HIGH_Z` | off           | off          | not valid            |
 
 On RP2040 and RP2350, `read` returns 0 in this mode, and the pin does not cause an interrupt.
+On ESP32, `read` also returns 0 in this mode.
 Call `setmode(GPIO::IN)` or `setmode(GPIO::OUT)` to use the pin again.
 `GPIO::HIGH_Z` turns off the pull resistors, so add the pull flag again if you need it.
 Do not combine `GPIO::HIGH_Z` with a pull flag.
-
-The ESP32 port does not support `GPIO::HIGH_Z`.
 
 ## RP2350 A2: Erratum RP2350-E9
 
@@ -171,3 +170,13 @@ end
 ```
 
 This method works only if the signal stays at one level longer than the interval between two reads.
+
+## nRF52 notes
+
+- Pins accept the `P0.13` / `P1.02` spelling used by the datasheet and
+  board silkscreens, as a String or a Symbol; `P0_13` works too, so a
+  symbol needs no quoting. The two ports flatten into one range, so
+  `P0.xx` is `xx` and `P1.xx` is `32 + xx`.
+- `GPIO::ALT` has no effect. PIN_CNF has no function field; a peripheral
+  claims a pin from its own side by writing the pin number into its PSEL
+  register, so there is no per-pin mux for GPIO to set.

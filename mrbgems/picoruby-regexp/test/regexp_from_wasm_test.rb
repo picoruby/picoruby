@@ -1,4 +1,6 @@
-class RegexpExtTest < Picotest::Test
+# These tests came from picoruby-wasm, which had a Regexp over the
+# JavaScript RegExp before it took picoruby-regexp.
+class RegexpFromWasmTest < Picotest::Test
   def test_gsub_with_string_pattern_treats_pattern_as_literal
     assert_equal("axb", "a.b".gsub(".", "x"))
     assert_equal("a.b", "a.b".gsub("z", "x"))
@@ -22,7 +24,9 @@ class RegexpExtTest < Picotest::Test
     assert_equal("Ax>", "<x>".sub("<", { "<" => "A" }))
   end
 
+  # mruby/c has no default block of a Hash
   def test_gsub_hash_default_block_raises_when_receiver_is_modified
+    return if RUBY_ENGINE == "mruby/c"
     source = "ab" * 1_000
     replacements = Hash.new do |_hash, _key|
       source.replace("x" * 100_000)
@@ -45,13 +49,13 @@ class RegexpExtTest < Picotest::Test
     end
   end
 
-  # The subject string must reach JS RegExp in full, past an embedded NUL.
+  # The engine reads the subject in full, past an embedded NUL.
   def test_match_after_embedded_nul
     assert_equal(2, /b/ =~ "a\x00b")
     assert_equal(true, "a\x00b".match?(/b/))
   end
 
-  # Matched text comes back from JS with its byte length, past an embedded NUL.
+  # Matched text keeps its byte length, past an embedded NUL.
   def test_matched_text_keeps_embedded_nul
     md = "xa\x00by".match(/(a.b)/)
     assert_equal("a\x00b", md[0])
@@ -62,18 +66,20 @@ class RegexpExtTest < Picotest::Test
     assert_equal("x<a\x00b>y", "xa\x00by".sub(/a.b/, '<\0>'))
   end
 
-  # The pattern reaches JS RegExp in full, past an embedded NUL.
+  # The engine reads the pattern in full, past an embedded NUL.
   def test_pattern_keeps_embedded_nul
     assert_equal(1, Regexp.new("a\x00b") =~ "xa\x00b")
     assert_nil(Regexp.new("a\x00b") =~ "xa")
     assert_equal("x", "xa\x00b".match("a\x00b").pre_match)
   end
 
-  # The source comes back from JS with its byte length, past an embedded NUL.
+  # The source keeps its byte length, past an embedded NUL. CRuby
+  # spells the NUL as \x00 in to_s and inspect; picoruby-regexp keeps
+  # the byte.
   def test_source_keeps_embedded_nul
     re = Regexp.new("a\x00b")
     assert_equal("a\x00b", re.source)
-    assert_equal("(?:a\x00b)", re.to_s)
+    assert_equal("(?-mix:a\x00b)", re.to_s)
     assert_equal("/a\x00b/", re.inspect)
   end
 
@@ -110,10 +116,13 @@ class RegexpExtTest < Picotest::Test
     assert_equal(0, wrong)
   end
 
-  # A copy refers to the same JS RegExp (issue #614).
+  # A copy matches as the original does (issue #614). mruby/c has no
+  # clone.
   def test_regexp_dup_and_clone
     re = Regexp.new("a(b+)", "i")
-    [re.dup, re.clone].each do |copy|
+    copies = [re.dup]
+    copies << re.clone unless RUBY_ENGINE == "mruby/c"
+    copies.each do |copy|
       assert_equal(1, copy =~ "xABB")
       assert_equal("ABB", copy.match("xABB")[0])
       assert_equal("a(b+)", copy.source)
@@ -121,10 +130,12 @@ class RegexpExtTest < Picotest::Test
     end
   end
 
-  # A copy refers to the same JS match info (issue #614).
+  # A copy holds the same match (issue #614). mruby/c has no clone.
   def test_match_data_dup_and_clone
     md = /(\w+)@(\w+)/.match("mail: me@host.")
-    [md.dup, md.clone].each do |copy|
+    copies = [md.dup]
+    copies << md.clone unless RUBY_ENGINE == "mruby/c"
+    copies.each do |copy|
       assert_equal("me@host", copy[0])
       assert_equal("host", copy[2])
       assert_equal(["me", "host"], copy.captures)

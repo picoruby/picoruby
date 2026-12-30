@@ -310,31 +310,32 @@ class AOTProbeTest < Picotest::Test
     assert_equal("turn 0", AOTProbe.churn_param("none", 3000))
   end
 
-  # The turns of a while loop make 3000 Strings and drop them: the memory
-  # in use must not grow with the turns.
+  # The turns of a while loop make Strings and drop them: the count of the
+  # objects alive after the last turn must not grow with the turns.
   def test_while_loop_lets_go_of_what_its_turns_made
-    require "picorubyvm"
-    skip "no memory statistics with this allocator" unless PicoRubyVM.memory_statistics[:used]
-    before, after = memory_around { AOTProbe.churn(3000) }
-    assert_equal(before, after)
+    live_after_turns(30)
+    few = live_after_turns(30)
+    many = live_after_turns(3000)
+    assert_equal(few, many)
   end
 
-  # The used size before and after one more round of the block, once the
-  # block has run until two rounds in a row leave the same size (at most
-  # 5 rounds), as picoruby-data's tests measure. Both sizes are taken in
-  # this frame, so the block and this method's registers count in both.
-  def memory_around
-    last = nil
-    before = nil
-    round = 0
-    while round < 5
-      yield
-      before = PicoRubyVM.memory_statistics[:used]
-      break if before == last
-      last = before
-      round += 1
+  # Counts the live objects when the loop calls it. A full GC runs first,
+  # so the count has only what the loop and its callers keep alive.
+  class LiveGauge
+    attr_reader :live
+
+    def measure
+      GC.start
+      @live = GC.stat[:live]
     end
-    yield
-    [before, PicoRubyVM.memory_statistics[:used]]
+  end
+
+  # The count of the live objects after n turns of the loop, while the
+  # method that runs the loop has not returned. The count does not change
+  # with the pages of the heap, as the memory in use does.
+  def live_after_turns(n)
+    gauge = LiveGauge.new
+    AOTProbe.churn_then(n, gauge)
+    gauge.live
   end
 end

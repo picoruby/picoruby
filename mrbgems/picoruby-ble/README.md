@@ -147,6 +147,20 @@ MyScanner.new.scan(scan_type: :passive, timeout_ms: 10000)
 - `BLE::WRITE_ANYBODY` - Anyone can write
 - `BLE::WRITE_ENCRYPTED` - Requires encryption
 
+## Sharing the Bluetooth host (rp2040)
+
+C code in another gem can use BTstack next to the `BLE` class, as a client of `ports/rp2040/btstack_owner`. `btstack_owner.h` describes the interface.
+
+By default there is one link at a time, which is what the `BLE` class uses. A build with more clients raises these limits. Define them for the whole firmware target (`target_compile_definitions` in CMake), because the BTstack sources read them too:
+
+| Macro | Default | Limits |
+|---|---|---|
+| `MAX_NR_HCI_CONNECTIONS` | 1 | All links |
+| `MAX_NR_GATT_CLIENTS` | 1 | Links made as a central |
+| `PICORUBY_BTSTACK_MAX_PERIPHERAL_LINKS` | 1 | Links made as a peripheral |
+
+`make -C mrbgems/picoruby-ble/test` tests `ports/rp2040` on the host.
+
 ## Notes
 
 - Runs on BTstack (rp2040: Pico W, Pico 2 W) and on NimBLE (esp32)

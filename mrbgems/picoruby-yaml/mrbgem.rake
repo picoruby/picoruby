@@ -6,8 +6,10 @@ MRuby::Gem::Specification.new('picoruby-yaml') do |spec|
   if build.femtoruby?
     # object_id on mruby/c
     spec.add_dependency 'picoruby-metaprog'
+    # for the !binary tag
+    spec.add_dependency 'picoruby-base64'
   else
-    # Array#pack('U') for the \u escapes
+    # Array#pack('U') for the \u escapes, String#unpack('m') for !binary
     spec.add_dependency 'mruby-pack', gemdir: "#{MRUBY_ROOT}/mrbgems/picoruby-mruby/lib/mruby/mrbgems/mruby-pack"
   end
 

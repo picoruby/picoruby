@@ -17,6 +17,59 @@ class Socket < BasicSocket
     SHUT_RD: Integer
     SHUT_WR: Integer
     SHUT_RDWR: Integer
+    # the options of setsockopt, where sockets are IO objects; the platform
+    # may lack SO_REUSEPORT and the TCP_KEEP* ones
+    SOL_SOCKET: Integer
+    SO_REUSEADDR: Integer
+    SO_REUSEPORT: Integer
+    SO_KEEPALIVE: Integer
+    SO_BROADCAST: Integer
+    SO_LINGER: Integer
+    SO_RCVBUF: Integer
+    SO_SNDBUF: Integer
+    SO_RCVTIMEO: Integer
+    SO_SNDTIMEO: Integer
+    SO_TYPE: Integer
+    SO_ERROR: Integer
+    TCP_NODELAY: Integer
+    TCP_KEEPIDLE: Integer
+    TCP_KEEPINTVL: Integer
+    TCP_KEEPCNT: Integer
+    IP_TOS: Integer
+    IP_TTL: Integer
+    IP_MULTICAST_IF: Integer
+    IP_MULTICAST_TTL: Integer
+    IP_MULTICAST_LOOP: Integer
+    IP_ADD_MEMBERSHIP: Integer
+    IP_DROP_MEMBERSHIP: Integer
+    # the flags of getaddrinfo, where sockets are IO objects
+    AI_PASSIVE: Integer
+    AI_CANONNAME: Integer
+    AI_NUMERICHOST: Integer
+    AI_NUMERICSERV: Integer
+  end
+
+  type sockopt_name = Integer | String | Symbol
+  type optval = Integer | bool | String
+
+  # The value of a socket option, as getsockopt gives it
+  class Option
+    attr_reader family: Integer
+    attr_reader level: Integer
+    attr_reader optname: Integer
+    attr_reader data: String
+    def self.int: (sockopt_name family, sockopt_name level, sockopt_name optname, Integer value) -> Option
+    def self.bool: (sockopt_name family, sockopt_name level, sockopt_name optname, bool value) -> Option
+    def initialize: (sockopt_name family, sockopt_name level, sockopt_name optname, String data) -> void
+    def int: () -> Integer
+    def bool: () -> bool
+    def unpack: (String template) -> Array[untyped]
+    def to_s: () -> String
+    def self.__family: (sockopt_name name) -> Integer
+    def self.__socktype: (sockopt_name name) -> Integer
+    def self.__level: (sockopt_name name) -> Integer
+    def self.__optname: (Integer level, sockopt_name name) -> Integer
+    def self.__constant: (String name, String prefix) -> Integer?
   end
 
   include Constants
@@ -27,4 +80,8 @@ class Socket < BasicSocket
                              | (String? | Integer host_or_port, ?Integer? port) -> Array[Socket]
   # the host's name, as gethostname(2) has it
   def self.gethostname: () -> String
+  type addrinfo_entry = [String, Integer, String, String, Integer, Integer, Integer]
+  # the addresses of a host and a service, as getaddrinfo(3) finds them
+  def self.getaddrinfo: (String | Integer | nil host, String | Integer | nil service, ?sockopt_name? family, ?sockopt_name? socktype, ?Integer? protocol, ?Integer? flags, ?(bool | Symbol)? reverse_lookup) -> Array[addrinfo_entry]
+  def self.__getaddrinfo: (String? host, String? service, Integer family, Integer socktype, Integer protocol, Integer flags, bool reverse) -> Array[addrinfo_entry]
 end

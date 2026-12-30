@@ -403,4 +403,39 @@ class OpenSSLTest < Picotest::Test
     assert_raise(OpenSSL::Cipher::CipherError) { cbc.padding = 0 }
     assert_equal cbc, cbc.decrypt
   end
+
+  # Bytes, as in CRuby: an index does not count UTF-8 characters
+  def assert_binary(str)
+    assert_equal(Encoding::BINARY, str.encoding)
+    assert_equal(str.bytesize, str.size)
+  end
+
+  def test_binary_results
+    assert_binary(OpenSSL::Digest::SHA256.digest("a"))
+    assert_binary(OpenSSL::HMAC.digest("SHA256", "key", "a"))
+    assert_binary(OpenSSL::PKCS5.pbkdf2_hmac("pass", "salt", 1, 48, "SHA256"))
+    i = 0
+    while i < 50
+      assert_equal(12, OpenSSL::HMAC.digest("SHA256", "key", i.to_s)[0, 12].to_s.bytesize)
+      i += 1
+    end
+  end
+
+  def test_binary_cipher_results
+    cipher = OpenSSL::Cipher.new("aes-256-gcm")
+    cipher.encrypt
+    cipher.key = "k" * 32
+    cipher.iv = "i" * 12
+    data = cipher.update("some text") + cipher.final
+    assert_binary(data)
+    assert_binary(cipher.auth_tag)
+    # the plaintext too, which the caller may tag as UTF-8
+    tag = cipher.auth_tag
+    cipher = OpenSSL::Cipher.new("aes-256-gcm")
+    cipher.decrypt
+    cipher.key = "k" * 32
+    cipher.iv = "i" * 12
+    cipher.auth_tag = tag
+    assert_binary(cipher.update(data) + cipher.final)
+  end
 end
