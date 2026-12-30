@@ -83,7 +83,10 @@ class MatchData
     __aref_group(idx)
   end
 
+  # A String pattern of sub or gsub has no named group. Its Regexp is made
+  # only when something asks, and a long pattern makes none.
   def names
+    return [] if __literal?
     regexp.names
   end
 

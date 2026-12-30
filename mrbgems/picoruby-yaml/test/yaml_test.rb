@@ -1,7 +1,8 @@
 # picoruby-yaml is a small parser and generator: a document is a Hash of
 # scalars, nested Hashes and lists of scalars. The tests cover what the
-# README promises, and anchors, aliases and << merge keys; tags are out
-# of scope.
+# README promises, and anchors, aliases and << merge keys.
+# Block scalars and !binary are in yaml_block_scalar_test.rb, and the other
+# tags are out of scope.
 class YAMLTest < Picotest::Test
   def test_load_scalars
     doc = YAML.load("a: 1\nb: 2.5\nc: true\nd: false\ne: null\nf: hello world\ng: -3\n")
@@ -73,8 +74,35 @@ class YAMLTest < Picotest::Test
     assert_equal("http://example.com/x", doc["url"])
   end
 
-  def test_load_empty_value_is_an_empty_hash
-    assert_equal({"a" => {}}, YAML.load("a:\n"))
+  def test_load_empty_value_is_nil
+    assert_equal({"a" => nil}, YAML.load("a:\n"))
+    assert_equal({"a" => nil, "b" => 1}, YAML.load("a: # none\nb: 1\n"))
+    assert_equal({"a" => {"b" => nil, "c" => 1}, "d" => nil}, YAML.load("a:\n  b:\n  c: 1\nd:\n"))
+    assert_equal([nil, 1, nil], YAML.load("-\n- 1\n-\n"))
+    assert_equal([{"a" => nil, "b" => 1}, {"c" => nil}], YAML.load("- a:\n  b: 1\n- c:\n"))
+    assert_equal({"a" => nil, "b" => nil}, YAML.load("a: &x\nb: *x\n", aliases: true))
+    assert_equal({"a" => {}, "b" => []}, YAML.load("a: {}\nb: []\n"))
+    # a line was read there, though it adds no key
+    assert_equal({"a" => {}}, YAML.load("a:\n  <<: {}\n"))
+  end
+
+  def test_list_in_a_list_on_one_line
+    assert_equal([[1, 2], 3], YAML.load("- - 1\n  - 2\n- 3\n"))
+    assert_equal([[[1, 2], 3], [4]], YAML.load("- - - 1\n    - 2\n  - 3\n- - 4\n"))
+    assert_equal([[1, 2]], YAML.load("-   - 1\n    - 2\n"))
+    assert_equal({"a" => [[1], 2], "b" => 3}, YAML.load("a:\n- - 1\n- 2\nb: 3\n"))
+    assert_equal([[{"a" => 1, "b" => {"c" => 2}}, 3]],
+                 YAML.load("- - a: 1\n    b:\n      c: 2\n  - 3\n"))
+    assert_equal([[nil, 1], [nil]], YAML.load("- -\n  - 1\n- - # none\n"))
+    assert_equal([["x\ny\n", "z"]], YAML.load("- - |\n    x\n    y\n  - z\n"))
+    assert_equal([-1, "-a", "- b"], YAML.load("- -1\n- -a\n- '- b'\n"))
+  end
+
+  def test_empty_collections_round_trip
+    assert_equal("a: []\nb: {}\n", YAML.dump({"a" => [], "b" => {}}))
+    assert_equal("- []\n- {}\n", YAML.dump([[], {}]))
+    docs = [[], {}, [[]], {"a" => {"b" => []}}, [{"a" => {}}, [], nil], {"a" => nil}]
+    docs.each { |doc| assert_equal(doc, YAML.load(YAML.dump(doc))) }
   end
 
   def test_load_readme_example
@@ -230,6 +258,21 @@ class YAMLTest < Picotest::Test
     assert_equal(["a: b"], YAML.load(%Q(- "a: b"\n)))
   end
 
+  def test_key_with_a_colon_in_it
+    assert_equal({"a:b" => 1, "A::B" => 2}, YAML.load("a:b: 1\nA::B: 2\n"))
+    assert_equal({"http://x:80/" => "http://y:81/"}, YAML.load("http://x:80/: http://y:81/\n"))
+    assert_equal({"a:b" => {"c:d" => 1}, "e:f" => [2]}, YAML.load("a:b: # x: y\n  c:d: 1\ne:f:\n- 2\n"))
+    assert_equal([{"a:b" => 1, "c:d" => "t\n"}], YAML.load("- a:b: 1\n  c:d: |\n    t\n"))
+    assert_equal({"a:b" => 1, "c" => "d:e"}, YAML.load("{a:b: 1, c: d:e}\n"))
+    assert_equal({":a" => 1, ":b" => 2}, YAML.load(":a: 1\n:b: 2\n"))
+  end
+
+  def test_colon_with_no_space_after_it
+    assert_equal({"x" => 1, "a" => "b"}, YAML.load("x: 1\na:b # c: d\n"))
+    assert_equal({"a" => 1}, YAML.load("{a:1}\n"))
+    assert_equal("a:b", YAML.load("a:b\n"))
+  end
+
   def test_text_after_a_closing_bracket
     assert_equal({"msg" => "[INFO] started"}, YAML.load("msg: [INFO] started\n"))
     assert_equal({"msg" => "{a} b"}, YAML.load("msg: {a} b\n"))
@@ -244,6 +287,43 @@ class YAMLTest < Picotest::Test
   def test_invalid_unicode_escape
     assert_raise(ArgumentError) { YAML.load(%Q(a: "\\U00110000"\n)) }
     assert_raise(ArgumentError) { YAML.load(%Q(a: "\\uD83D"\n)) }
+  end
+
+  def test_load_numbers
+    assert_equal([1, -1, 0], YAML.load("[+1, -1, +0]\n"))
+    assert_equal([0.5, -0.5, 0.5, 5.0, 1.5, -1.5], YAML.load("[.5, -.5, +.5, 5., +1.5, -1.5]\n"))
+    assert_equal([1500.0, 0.25, -1000.0], YAML.load("[1.5e+3, 25.0E-2, -1.e+3]\n"))
+    # assert_equal cannot report a failure with Infinity in it
+    assert_true([1.0 / 0, 1.0 / 0, -1.0 / 0] == YAML.load("[.inf, +.Inf, -.INF]\n"))
+    nan = YAML.load("a: .nan\n")["a"]
+    assert_true(nan != nan)
+  end
+
+  # A number past the Integers of the VM is no other number
+  def test_load_large_integers
+    assert_equal([1234567890, -1234567890, 12, 0], YAML.load("[1234567890, -1234567890, +0000000012, 0000000000]\n"))
+    ["819012345678", "-819012345678"].each do |s|
+      assert_equal(s, YAML.load("a: #{s}\n")["a"].to_s)
+    end
+  end
+
+  def test_load_strings_like_numbers
+    ["-", "+", ".", "-.", "1.-5", "-1.+5", "1.2.3", "1..2", "1e3", "1.5e3", "1.5e+", "1.5e+x", "-.nan", "inf"].each do |s|
+      assert_equal(s, YAML.load("a: #{s}\n")["a"])
+      assert_equal(s, YAML.load(YAML.dump({"a" => s}))["a"])
+    end
+  end
+
+  def test_dump_floats
+    assert_equal("- .inf\n- -.inf\n- .nan\n- 1.5\n", YAML.dump([1.0 / 0, -1.0 / 0, 0.0 / 0, 1.5]))
+    [1.0e+20, -1.0e+20, 1.5e+30, 1.0e-05, 100.0, -0.5].each do |f|
+      loaded = YAML.load(YAML.dump({"a" => f}))["a"]
+      assert_equal(Float, loaded.class)
+      assert_equal(f, loaded)
+    end
+    [".inf", "-.inf", ".nan", "1.0e+20", "+1", ".5"].each do |s|
+      assert_equal(s, YAML.load(YAML.dump({"a" => s}))["a"])
+    end
   end
 
   def test_flow_sequence_trailing_comma

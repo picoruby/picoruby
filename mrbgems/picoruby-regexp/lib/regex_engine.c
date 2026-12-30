@@ -94,6 +94,26 @@ regex_set_grapheme_end(regex_grapheme_end_fn fn)
   grapheme_end_fn = fn;
 }
 
+/* \p{...} asks this function for the names the engine does not have;
+ * NULL until a host sets it (regex_set_property) */
+static regex_property_fn property_fn = NULL;
+
+void
+regex_set_property(regex_property_fn fn)
+{
+  property_fn = fn;
+}
+
+/* What \b takes for a word beyond ASCII. NULL until a host sets it
+ * (regex_set_word_char), and then \b is ASCII */
+static regex_word_char_fn word_char_fn = NULL;
+
+void
+regex_set_word_char(regex_word_char_fn fn)
+{
+  word_char_fn = fn;
+}
+
 /* ---- limits ----
  * Ceilings on what one pattern may compile to. The work buffers start
  * at RX_INIT items and double on demand up to these; nothing is
@@ -149,7 +169,11 @@ regex_flag_bits(const char *flags, size_t len)
 
 /* ---- program layout ----
  * uint32 words. Header, then instructions (3 words each), then the
- * class table. A class entry is [negated, nranges, lo0, hi0, ...]. */
+ * class table. A class entry is [negated, nranges, lo0, hi0, ...]. The
+ * ranges of a class with more than RX_CLASS_SCAN of them are sorted and
+ * apart from each other, for a binary search. */
+
+#define RX_CLASS_SCAN 8
 
 enum {
   H_NINST = 0,
@@ -533,12 +557,60 @@ hex_byte_escape(rx_parser *p)
   return n == 0 ? -1 : v;
 }
 
+/* The value of up to three octal digits, the first of them given. */
+static uint32_t
+octal_digits(rx_parser *p, uint32_t first)
+{
+  uint32_t v = first - '0';
+  for (int n = 1; n < 3 && !at_end(p); n++) {
+    uint8_t d = p->src[p->pos];
+    if (d < '0' || d > '7') break;
+    v = v * 8 + (uint32_t)(d - '0');
+    p->pos++;
+  }
+  return v;
+}
+
+/* The codepoint of the UTF-8 sequence that starts with the byte v, from
+ * 0x80 up, and that the \xHH and \ooo escapes right after it complete, as
+ * Ruby reads them in a UTF-8 pattern: /\xE3\x81\x82/ and /\343\201\202/
+ * are /あ/. A byte that leaves the sequence incomplete or invalid is an
+ * error. */
+static bool
+utf8_escape(rx_parser *p, uint32_t v, uint32_t *out)
+{
+  int more;
+  uint32_t min;
+  if (v >= 0xC2 && v <= 0xDF) { more = 1; v &= 0x1F; min = 0x80; }
+  else if (v >= 0xE0 && v <= 0xEF) { more = 2; v &= 0x0F; min = 0x800; }
+  else if (v >= 0xF0 && v <= 0xF4) { more = 3; v &= 0x07; min = 0x10000; }
+  else { perr(p, "invalid multibyte escape"); return false; }
+  while (more-- > 0) {
+    int b = -1;
+    if (p->len - p->pos >= 2 && p->src[p->pos] == '\\') {
+      uint8_t e = p->src[p->pos + 1];
+      if (e == 'x') {
+        p->pos += 2;
+        b = hex_byte_escape(p);
+      } else if (e >= '0' && e <= '7') {
+        p->pos += 2;
+        b = (int)octal_digits(p, e);
+      }
+    }
+    if (b < 0x80 || b > 0xBF) { perr(p, "invalid multibyte escape"); return false; }
+    v = (v << 6) | ((uint32_t)b & 0x3F);
+  }
+  if (v < min || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) {
+    perr(p, "invalid multibyte escape");
+    return false;
+  }
+  *out = v;
+  return true;
+}
+
 /* The codepoint of \xHH, \uHHHH or \u{H...} after the x or u has been
  * read: false when the digits are missing or the value is no codepoint.
- * A \xHH from 0x80 up is the lead byte of a UTF-8 sequence that the
- * \xHH escapes right after it complete, as Ruby reads them in a UTF-8
- * pattern: /\xE3\x81\x82/ is /あ/, and a byte that leaves the sequence
- * incomplete or invalid is an error. Under REGEX_BYTES a \xHH is the
+ * A \xHH from 0x80 up starts a UTF-8 sequence. Under REGEX_BYTES it is the
  * byte HH, whatever its value, and a \u is the byte it names when that
  * is below 0x80 (/\u0000/n, as CRuby accepts it); from 0x80 up it names
  * a character the pattern has no way to hold. */
@@ -552,28 +624,7 @@ code_escape(rx_parser *p, uint32_t e, uint32_t *out)
     if (b < 0) { perr(p, "invalid hex escape"); return false; }
     v = (uint32_t)b;
     if (v >= 0x80) p->has_high = true;
-    if (v >= 0x80 && !p->bytes) {
-      int more;
-      uint32_t min;
-      if (v >= 0xC2 && v <= 0xDF) { more = 1; v &= 0x1F; min = 0x80; }
-      else if (v >= 0xE0 && v <= 0xEF) { more = 2; v &= 0x0F; min = 0x800; }
-      else if (v >= 0xF0 && v <= 0xF4) { more = 3; v &= 0x07; min = 0x10000; }
-      else { perr(p, "invalid multibyte escape"); return false; }
-      while (more-- > 0) {
-        if (p->len - p->pos < 2 || p->src[p->pos] != '\\' || p->src[p->pos + 1] != 'x') {
-          perr(p, "invalid multibyte escape");
-          return false;
-        }
-        p->pos += 2;
-        b = hex_byte_escape(p);
-        if (b < 0x80 || b > 0xBF) { perr(p, "invalid multibyte escape"); return false; }
-        v = (v << 6) | ((uint32_t)b & 0x3F);
-      }
-      if (v < min || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) {
-        perr(p, "invalid multibyte escape");
-        return false;
-      }
-    }
+    if (v >= 0x80 && !p->bytes && !utf8_escape(p, v, &v)) return false;
   } else if (!at_end(p) && p->src[p->pos] == '{') {
     p->pos++;
     while (!at_end(p) && hex_value(p->src[p->pos]) >= 0) {
@@ -597,46 +648,43 @@ code_escape(rx_parser *p, uint32_t e, uint32_t *out)
   return true;
 }
 
-/* \0 and the octal digits after it, or \1 to \7 and up to
- * two more: a codepoint below 0x80, as Ruby reads them in a UTF-8 pattern,
- * or any byte under REGEX_BYTES. first is the digit after the backslash,
- * already read. */
+/* \0 and the octal digits after it, or \1 to \7 and up to two more: a
+ * codepoint below 0x80, or the start of a UTF-8 sequence, or any byte under
+ * REGEX_BYTES. first is the digit after the backslash, already read. */
 static uint32_t
 octal_escape(rx_parser *p, uint32_t first)
 {
-  uint32_t v = first - '0';
-  for (int n = 1; n < 3 && !at_end(p); n++) {
-    uint8_t d = p->src[p->pos];
-    if (d < '0' || d > '7') break;
-    v = v * 8 + (uint32_t)(d - '0');
-    p->pos++;
-  }
+  uint32_t v = octal_digits(p, first);
   if (v >= 0x80) {
-    if (!p->bytes || v > 0xFF) { perr(p, "invalid multibyte escape"); return 0; }
+    if (v > 0xFF) { perr(p, "invalid multibyte escape"); return 0; }
     p->has_high = true;
+    if (!p->bytes && !utf8_escape(p, v, &v)) return 0;
   }
   return v;
 }
 
-/* Add the complement of the ranges in [from, ncls) of class off to it,
- * dropping those ranges: \W \D \S \H and [:^name:] inside a class. The
- * ranges are sorted and disjoint as the callers add them. */
+/* Replace the ranges in [from, ncls) of class off with their complement:
+ * \W \D \S \H, [:^name:] and [^...] inside a class. The ranges are sorted
+ * and disjoint as the callers add them. The complement of n ranges is at
+ * most n + 1 of them; it is built past the class and moved over it. */
 static void
 class_complement_tail(rx_parser *p, int off, int from)
 {
   if (p->err) return;
   int n = (p->ncls - from) / 2;
-  uint32_t ranges[32];
-  if (n > 16) { perr(p, "class too complex"); return; }
-  for (int i = 0; i < 2 * n; i++) ranges[i] = p->cls[from + i];
-  p->ncls = from;
-  p->cls[off + 1] -= (uint32_t)n;
+  if (!cls_room(p, 2 * (n + 1))) return;
+  const uint32_t *r = p->cls + from;
+  uint32_t *out = p->cls + p->ncls;
+  int m = 0;
   uint32_t lo = 0;
   for (int i = 0; i < n; i++) {
-    if (ranges[2 * i] > lo) class_add(p, off, lo, ranges[2 * i] - 1);
-    lo = ranges[2 * i + 1] + 1;
+    if (r[2 * i] > lo) { out[2 * m] = lo; out[2 * m + 1] = r[2 * i] - 1; m++; }
+    lo = r[2 * i + 1] + 1;
   }
-  if (lo <= 0x10FFFF) class_add(p, off, lo, 0x10FFFF);
+  if (lo <= 0x10FFFF) { out[2 * m] = lo; out[2 * m + 1] = 0x10FFFF; m++; }
+  memmove(p->cls + from, out, sizeof(uint32_t) * 2 * (size_t)m);
+  p->ncls = from + 2 * m;
+  p->cls[off + 1] = p->cls[off + 1] - (uint32_t)n + (uint32_t)m;
 }
 
 /* Add the ASCII ranges of the POSIX class or character property named by
@@ -689,8 +737,29 @@ class_add_named(rx_parser *p, int off, const char *s, size_t n)
   return true;
 }
 
-/* [:name:] or [:^name:] after the `[` inside a class, ASCII as \w is.
- * False (and nothing read) when no `:]` closes it: then `[` is itself. */
+typedef struct {
+  rx_parser *p;
+  int off;
+} rx_class_ref;
+
+static void
+class_add_range(void *ctx, uint32_t lo, uint32_t hi)
+{
+  rx_class_ref *ref = (rx_class_ref *)ctx;
+  class_add(ref->p, ref->off, lo, hi);
+}
+
+/* the part of a range beyond ASCII */
+static void
+class_add_high_range(void *ctx, uint32_t lo, uint32_t hi)
+{
+  if (hi >= 0x80) class_add_range(ctx, lo < 0x80 ? 0x80 : lo, hi);
+}
+
+/* [:name:] or [:^name:] after the `[` inside a class: its ASCII part,
+ * and what the host knows beyond that, unless the pattern is by byte.
+ * That does not count as high, as such a class goes with a binary
+ * subject too (see class_match). False (and nothing read) when no `:]` closes it: then `[` is itself. */
 static bool
 class_posix(rx_parser *p, int off)
 {
@@ -708,29 +777,39 @@ class_posix(rx_parser *p, int off)
     perr(p, "invalid POSIX bracket type");
     return true;
   }
+  if (!p->bytes && property_fn) {
+    rx_class_ref ref = { p, off };
+    property_fn((const char *)p->src + name, i - name, class_add_high_range, &ref);
+  }
   if (neg) class_complement_tail(p, off, from);
   p->pos = i + 2;
   return true;
 }
 
-/* {name} or {^name} after \p or \P (neg): a character property, of the
- * names the POSIX classes have and as ASCII as they are. */
-static void
+/* {name} or {^name} after \p or \P (neg): a character property the host
+ * knows, or else a name of the POSIX classes, which is ASCII then. A
+ * byte has no property, so a pattern read by byte takes only the ASCII
+ * ones. True when the property is negated, which is the
+ * caller's to apply. */
+static bool
 class_property(rx_parser *p, int off, bool neg)
 {
-  if (at_end(p) || p->src[p->pos] != '{') { perr(p, "invalid character property name {}"); return; }
+  if (at_end(p) || p->src[p->pos] != '{') { perr(p, "invalid character property name {}"); return false; }
   size_t i = p->pos + 1;
   if (i < p->len && p->src[i] == '^') { neg = !neg; i++; }
   size_t name = i;
   while (i < p->len && p->src[i] != '}') i++;
-  if (i >= p->len) { perr(p, "invalid character property name {}"); return; }
-  int from = p->ncls;
-  if (!class_add_named(p, off, (const char *)p->src + name, i - name)) {
+  if (i >= p->len) { perr(p, "invalid character property name {}"); return false; }
+  rx_class_ref ref = { p, off };
+  if (!p->bytes && property_fn &&
+      property_fn((const char *)p->src + name, i - name, class_add_range, &ref)) {
+    p->has_high = true;                 /* every property is of more than ASCII */
+  } else if (!class_add_named(p, off, (const char *)p->src + name, i - name)) {
     perr(p, "invalid character property name");
-    return;
+    return false;
   }
-  if (neg) class_complement_tail(p, off, from);
   p->pos = i + 1;
+  return neg;
 }
 
 /* one item inside [...]: a codepoint, or an escape naming a set */
@@ -761,7 +840,8 @@ class_item(rx_parser *p, int off, bool *was_set)
     return 0;
   }
   if (e == 'p' || e == 'P') {
-    class_property(p, off, e == 'P');
+    int from = p->ncls;
+    if (class_property(p, off, e == 'P')) class_complement_tail(p, off, from);
     *was_set = true;
     return 0;
   }
@@ -772,44 +852,179 @@ class_item(rx_parser *p, int off, bool *was_set)
   return 0;
 }
 
+/* Heap sort of n ranges by the low end, in place. A property comes sorted
+ * already, and is left at the first loop. */
+static void
+ranges_sort(uint32_t *r, int n)
+{
+  int i = 1;
+  while (i < n && r[2 * i - 2] <= r[2 * i]) i++;
+  if (i >= n) return;
+  int root = n / 2, end = n;
+  while (end > 1) {
+    uint32_t lo, hi;
+    if (root > 0) {                     /* build the heap */
+      root--;
+      lo = r[2 * root]; hi = r[2 * root + 1];
+    } else {                            /* the largest goes to the end */
+      end--;
+      lo = r[2 * end]; hi = r[2 * end + 1];
+      r[2 * end] = r[0]; r[2 * end + 1] = r[1];
+    }
+    int at = root;
+    for (;;) {
+      int kid = 2 * at + 1;
+      if (kid >= end) break;
+      if (kid + 1 < end && r[2 * kid] < r[2 * kid + 2]) kid++;
+      if (r[2 * kid] <= lo) break;
+      r[2 * at] = r[2 * kid]; r[2 * at + 1] = r[2 * kid + 1];
+      at = kid;
+    }
+    r[2 * at] = lo; r[2 * at + 1] = hi;
+  }
+}
+
+/* Sort the ranges in [from, ncls) of class off and merge those that
+ * overlap or touch, so that they can be intersected or complemented. */
+static void
+class_normalize(rx_parser *p, int off, int from)
+{
+  if (p->err) return;
+  uint32_t *r = p->cls + from;
+  int n = (p->ncls - from) / 2;
+  ranges_sort(r, n);
+  int m = 0;
+  for (int i = 0; i < n; i++) {
+    if (m > 0 && r[2 * i] <= r[2 * m - 1] + 1) {
+      if (r[2 * i + 1] > r[2 * m - 1]) r[2 * m - 1] = r[2 * i + 1];
+    } else {
+      r[2 * m] = r[2 * i];
+      r[2 * m + 1] = r[2 * i + 1];
+      m++;
+    }
+  }
+  p->ncls = from + 2 * m;
+  p->cls[off + 1] -= (uint32_t)(n - m);
+}
+
+/* Replace the normalized ranges [a, b) and [b, ncls) of class off with
+ * their intersection: the left and right sides of an && */
+static void
+class_intersect_tail(rx_parser *p, int off, int a, int b)
+{
+  if (p->err) return;
+  int na = (b - a) / 2, nb = (p->ncls - b) / 2;
+  if (!cls_room(p, 2 * (na + nb))) return;
+  uint32_t *out = p->cls + p->ncls;
+  const uint32_t *x = p->cls + a, *y = p->cls + b;
+  int i = 0, j = 0, m = 0;
+  while (i < na && j < nb) {
+    uint32_t lo = x[2 * i] > y[2 * j] ? x[2 * i] : y[2 * j];
+    uint32_t hi = x[2 * i + 1] < y[2 * j + 1] ? x[2 * i + 1] : y[2 * j + 1];
+    if (lo <= hi) { out[2 * m] = lo; out[2 * m + 1] = hi; m++; }
+    if (x[2 * i + 1] < y[2 * j + 1]) i++; else j++;
+  }
+  memmove(p->cls + a, out, sizeof(uint32_t) * 2 * (size_t)m);
+  p->ncls = a + 2 * m;
+  p->cls[off + 1] -= (uint32_t)(na + nb - m);
+}
+
+#define RX_MAX_CLASS_DEPTH 16
+
+/* The items of a class, after its `[` (and `^`), up to and through its
+ * `]`, added to class off. A `[` that is no POSIX class opens a class
+ * inside it, whose ranges are added (complemented when it starts with
+ * `^`). `&&` intersects what is on each side of it, as in Onigmo. So is
+ * a range whose `-` a class follows: it stays open past the classes and
+ * the next character ends it, and a `&&` or the `]` drops it. */
+static void
+class_body(rx_parser *p, int off, int depth)
+{
+  if (depth > RX_MAX_CLASS_DEPTH) { perr(p, "class nested too deep"); return; }
+  int start = p->ncls;   /* the ranges of this class */
+  int opnd = start;      /* the ranges of the current side of && */
+  bool and_seen = false;
+  bool first = true;
+  bool open = false;     /* a range waiting for its end */
+  uint32_t open_lo = 0;
+  for (;;) {
+    if (at_end(p)) { perr(p, "premature end of char-class"); return; }
+    uint32_t c = peek(p);
+    if (c == ']' && !first) { next(p); break; }
+    first = false;
+    if (c == '&' && p->pos + 1 < p->len && p->src[p->pos + 1] == '&') {
+      p->pos += 2;
+      open = false;
+      class_normalize(p, off, opnd);
+      if (and_seen) class_intersect_tail(p, off, start, opnd);
+      and_seen = true;
+      opnd = p->ncls;
+      if (p->err) return;
+      continue;
+    }
+    if (c == '[') {
+      next(p);
+      if (class_posix(p, off)) {
+        if (p->err) return;
+        if (open) { perr(p, "bad range in class"); return; }
+        continue;
+      }
+      bool neg = false;
+      if (!at_end(p) && peek(p) == '^') { next(p); neg = true; }
+      int from = p->ncls;
+      class_body(p, off, depth + 1);
+      if (p->err) return;
+      if (neg) {
+        class_normalize(p, off, from);
+        class_complement_tail(p, off, from);
+      }
+      continue;
+    }
+    bool set;
+    uint32_t lo = class_item(p, off, &set);
+    if (p->err) return;
+    if (open) {
+      open = false;
+      if (set) { perr(p, "bad range in class"); return; }
+      if (lo < open_lo) { perr(p, "reversed range in class"); return; }
+      class_add(p, off, open_lo, lo);
+      continue;
+    }
+    if (set) continue;
+    /* a range? `-` is literal at either end of the class and before && */
+    if (!at_end(p) && peek(p) == '-' && p->pos + 1 < p->len &&
+        p->src[p->pos + 1] != ']' &&
+        !(p->src[p->pos + 1] == '&' && p->pos + 2 < p->len && p->src[p->pos + 2] == '&')) {
+      next(p);
+      if (!at_end(p) && peek(p) == '[') {
+        open = true;
+        open_lo = lo;
+        continue;
+      }
+      bool set2;
+      uint32_t hi = class_item(p, off, &set2);
+      if (p->err) return;
+      if (set2) { perr(p, "bad range in class"); return; }
+      if (hi < lo) { perr(p, "reversed range in class"); return; }
+      class_add(p, off, lo, hi);
+    } else {
+      class_add(p, off, lo, lo);
+    }
+  }
+  if (and_seen) {
+    class_normalize(p, off, opnd);
+    class_intersect_tail(p, off, start, opnd);
+  }
+}
+
 static int
 parse_class(rx_parser *p)
 {
   bool negated = false;
   if (!at_end(p) && peek(p) == '^') { next(p); negated = true; }
   int off = class_begin(p, negated);
-  bool first = true;
-  for (;;) {
-    if (at_end(p)) { perr(p, "unterminated class"); return off; }
-    uint32_t c = peek(p);
-    if (c == ']' && !first) { next(p); break; }
-    first = false;
-    if (c == '[') {
-      next(p);
-      if (class_posix(p, off)) {
-        if (p->err) return off;
-        continue;
-      }
-      p->pos--;
-    }
-    bool set;
-    uint32_t lo = class_item(p, off, &set);
-    if (p->err) return off;
-    if (set) continue;
-    /* a range? `-` is literal at either end of the class */
-    if (!at_end(p) && peek(p) == '-' && p->pos + 1 < p->len &&
-        p->src[p->pos + 1] != ']') {
-      next(p);
-      bool set2;
-      uint32_t hi = class_item(p, off, &set2);
-      if (p->err) return off;
-      if (set2) { perr(p, "bad range in class"); return off; }
-      if (hi < lo) { perr(p, "reversed range in class"); return off; }
-      class_add(p, off, lo, hi);
-    } else {
-      class_add(p, off, lo, lo);
-    }
-  }
+  class_body(p, off, 0);
+  if (!p->err && p->cls[off + 1] > RX_CLASS_SCAN) class_normalize(p, off, off + 2);
   return off;
 }
 
@@ -1272,8 +1487,10 @@ parse_atom(rx_parser *p, int depth)
       return node_new(p, N_CLASS, 0, 0, negated_escape_class(p, e + 32), p->flags);
     case 'p': case 'P': {
       int off = class_begin(p, false);
-      class_property(p, off, e == 'P');
+      /* negated as [^...] is, after the case is folded */
+      bool neg = class_property(p, off, e == 'P');
       if (p->err) return 0;
+      if (neg) p->cls[off] = 1u;
       return node_new(p, N_CLASS, 0, 0, off, p->flags);
     }
     case 'x': case 'u':
@@ -1873,6 +2090,7 @@ typedef struct {
   uint32_t *scratch;
   size_t level_words;   /* scratch words per level */
   bool bytes;           /* the subject is stepped by byte */
+  bool no_high;         /* by byte, with a pattern that spells no high unit */
 } rx_shared;
 
 /* the unit at pos and its width: a byte when the run is by byte, the
@@ -1920,6 +2138,15 @@ class_has(const uint32_t *c, uint32_t ch)
 {
   uint32_t n = c[1];
   const uint32_t *r = c + 2;
+  if (n > RX_CLASS_SCAN) {
+    uint32_t lo = 0, hi = n;
+    while (lo < hi) {
+      uint32_t mid = lo + (hi - lo) / 2;
+      if (ch > r[2 * mid + 1]) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo < n && ch >= r[2 * lo];
+  }
   for (uint32_t i = 0; i < n; i++) {
     if (ch >= r[2 * i] && ch <= r[2 * i + 1]) return true;
   }
@@ -1930,6 +2157,9 @@ static bool
 class_match(const rx_shared *sh, uint32_t off, uint32_t flags, uint32_t ch)
 {
   const uint32_t *c = sh->cls + off;
+  /* What a class has beyond ASCII comes from the POSIX classes then, and
+   * a high byte is in none of them, as U+10FFFF, which stands in for it */
+  if (sh->no_high && ch >= 0x80) ch = 0x10FFFF;
   bool in = class_has(c, ch);
   if (!in && (flags & RX_ICASE)) {
     uint32_t f = fold(ch), u = unfold(ch);
@@ -1947,12 +2177,41 @@ word_byte(uint8_t b)
          (b >= '0' && b <= '9') || b == '_';
 }
 
+/* The width of the character at pos, pos < len, when it is of a word for
+ * \b, or 0. Beyond ASCII the host says so, which \w does not ask, as in
+ * Onigmo. A broken or overlong sequence is no character. */
+static size_t
+word_at(const rx_shared *sh, size_t pos)
+{
+  uint8_t b = sh->s[pos];
+  if (b < 0x80 || sh->bytes || !word_char_fn) return word_byte(b) ? 1 : 0;
+  if (b < 0xc2 || b > 0xf4) return 0;
+  size_t w = b < 0xe0 ? 2 : b < 0xf0 ? 3 : 4;
+  if (sh->len - pos < w) return 0;
+  for (size_t k = 1; k < w; k++) {
+    if ((sh->s[pos + k] & 0xc0) != 0x80) return 0;
+  }
+  int n;
+  uint32_t c = utf8_decode(sh->s + pos, sh->len - pos, &n);
+  if (c < (w == 2 ? 0x80u : w == 3 ? 0x800u : 0x10000u)) return 0;
+  return word_char_fn(c) ? w : 0;
+}
+
 /* \b: a word character on exactly one side of pos */
 static bool
 at_word_boundary(const rx_shared *sh, size_t pos)
 {
-  bool before = pos > 0 && word_byte(sh->s[pos - 1]);
-  bool after = pos < sh->len && word_byte(sh->s[pos]);
+  bool before = false;
+  if (pos > 0) {
+    size_t prev = pos - 1;
+    if (!sh->bytes && word_char_fn) {
+      /* 3 at most, as a run of them in a broken subject can be long */
+      size_t stop = prev > 3 ? prev - 3 : 0;
+      while (prev > stop && (sh->s[prev] & 0xc0) == 0x80) prev--;
+    }
+    before = word_at(sh, prev) == pos - prev;
+  }
+  bool after = pos < sh->len && word_at(sh, pos) > 0;
   return before != after;
 }
 
@@ -2133,7 +2392,6 @@ run(const rx_shared *sh, int depth, uint32_t pc0, size_t start, size_t end_at,
   vm.stack = sp;
   vm.gen = 0;
 
-  const uint8_t *s = sh->s;
   size_t len = sh->len;
   rx_list *clist = &vm.a, *nlist = &vm.b;
   bool matched = false;
@@ -2517,6 +2775,7 @@ regex_exec_at(const uint32_t *prog, const uint8_t *s, size_t len, size_t start,
   anchored = anchored || prog[H_ANCHORED] != 0;
   rx_shared sh;
   sh.bytes = bytes;
+  sh.no_high = bytes && !(prog[H_FLAGS] & REGEX_HAS_HIGH);
   sh.code = prog + H_WORDS;
   sh.cls = prog + prog[H_CLASS_OFF];
   sh.ninst = (int)prog[H_NINST];

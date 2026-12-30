@@ -239,6 +239,15 @@ module Gem
     def initialize: (String text, ?String? path) -> void
     def __parse: (String text) -> nil
   end
+
+  module Deprecate : Module
+    self.@skip: bool
+
+    def self.skip: () -> bool
+    def self.skip=: (bool v) -> bool
+    def self?.skip_during: [T] () { () -> T } -> T
+    def deprecate: (Symbol name, Symbol | String repl, Integer year, Integer month) -> Symbol
+  end
 end
 
 module Kernel

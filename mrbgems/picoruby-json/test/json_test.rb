@@ -242,6 +242,87 @@ class JsonTest < Picotest::Test
   end
 end
 
+# What is not JSON raises ParserError
+class JsonMalformedTest < Picotest::Test
+  def assert_malformed(sources)
+    i = 0
+    while i < sources.size
+      source = sources[i]
+      error = begin
+        JSON.parse(source)
+        nil
+      rescue JSON::ParserError => e
+        e
+      end
+      assert_equal([source, false], [source, error.nil?])
+      i += 1
+    end
+  end
+
+  def test_cut_short
+    assert_malformed(['', ' ', '[', '[1', '[1,', '{', '{"a"', '{"a":', '{"a":1', '{"a":1,', '"abc', 'tru', 'nul', 'fals'])
+  end
+
+  def test_punctuation
+    assert_malformed(['[1 2]', '[1,]', '{"a" 1}', '{"a":1,}', '{a:1}', '{1:2}'])
+  end
+
+  def test_text_after_the_value
+    assert_malformed(['[1]x', '[1]]', '1 2', '{} {}', 'nullx'])
+    assert_equal([1], JSON.parse(" [1] \n"))
+  end
+
+  def test_numbers
+    assert_malformed(['-', '-a', '01', '-01', '1.', '[1.]', '1.e5', '1e', '1e+', '+1', '.5'])
+    assert_equal([0, -10, 100], JSON.parse('[0, -10, 100]'))
+  end
+
+  def test_strings
+    assert_malformed(["\"a\nb\"", "\"a\tb\"", "\"\0\"", '"\ud800"', '"\ud800\u0041"', '"\ud800x"', '"\udc00"'])
+    # FemtoRuby has no Array#pack without a gem for it
+    assert_equal("\u{1F600}", JSON.parse('"\ud83d\ude00"')) unless femtoruby?
+  end
+end
+
+# A Float is the one its text names, to the last bit
+class JsonParseFloatTest < Picotest::Test
+  def test_parse_float
+    assert_equal(0.123, JSON.parse('0.123'))
+    assert_equal(3.14159, JSON.parse('3.14159'))
+    assert_equal(-2.5, JSON.parse('-2.5'))
+    assert_equal([100.0, 0.015, 1.0e23], JSON.parse('[1E+2, 1.5e-2, 1e23]'))
+  end
+end
+
+class JsonAsciiOnlyTest < Picotest::Test
+  def test_ascii_only
+    assert_equal('"a\\u3042\\ud83d\\ude00b"', JSON.generate("a\u3042\u{1F600}b", ascii_only: true))
+    assert_equal('{"\\u00e9":["\\u07ff\\u0800"]}', JSON.generate({"\u00e9" => ["\u07ff\u0800"]}, ascii_only: true))
+    assert_equal('"\\uffff\\ud800\\udc00\\udbff\\udfff"', JSON.generate("\u{FFFF}\u{10000}\u{10FFFF}", ascii_only: true))
+    assert_equal('"a\\"\\n\\u0001/"', JSON.generate("a\"\n\u0001/", ascii_only: true))
+    assert_equal('"\\u2028\\/\\u3042"', JSON.generate("\u2028/\u3042", ascii_only: true, script_safe: true))
+  end
+
+  def test_without_ascii_only
+    assert_equal("\"\u3042\"", JSON.generate("\u3042"))
+    assert_equal("\"\u3042\"", JSON.generate("\u3042", ascii_only: false))
+  end
+
+  def test_ascii_only_reads_back
+    skip "Not supported on FemtoRuby" if femtoruby?
+    text = "caf\u00e9 \u65e5\u672c \u{1F600}"
+    assert_equal(text, JSON.parse(JSON.generate([text], ascii_only: true))[0])
+  end
+
+  # A lone byte, a cut sequence, an overlong one, a surrogate, and a code
+  # past U+10FFFF
+  def test_ascii_only_malformed
+    ["\xFF", "\x80", "a\xE3\x81", "\xC0\x80", "\xE0\x80\x80", "\xED\xA0\x80", "\xF4\x90\x80\x80", "\xE3a"].each do |str|
+      assert_raise(JSON::GeneratorError) { JSON.generate(str, ascii_only: true) }
+    end
+  end
+end
+
 # Generating a Float works on both VMs
 class JsonFloatTest < Picotest::Test
   def test_generate_float
@@ -249,5 +330,111 @@ class JsonFloatTest < Picotest::Test
     assert_raise(JSON::GeneratorError) { JSON.generate([0.0 / 0.0]) }
     assert_raise(JSON::GeneratorError) { JSON.generate([1.0 / 0.0]) }
     assert_equal('[NaN,Infinity,-Infinity]', JSON.generate([0.0 / 0.0, 1.0 / 0.0, -1.0 / 0.0], allow_nan: true))
+  end
+end
+
+class JsonNanTest < Picotest::Test
+  SOURCE = '{"a":NaN,"b":[Infinity, -Infinity ,-1]}'
+
+  def assert_special_values(hash)
+    assert_true(hash["a"] != hash["a"])
+    assert_equal([1.0 / 0.0, -1.0 / 0.0, -1], hash["b"])
+  end
+
+  def test_parse_allow_nan
+    assert_special_values(JSON.parse(SOURCE, allow_nan: true))
+    assert_equal(-1.0 / 0.0, JSON.parse('-Infinity', allow_nan: true))
+  end
+
+  def test_parse_refuses_nan
+    ['NaN', 'Infinity', '-Infinity', '[1,NaN]'].each do |source|
+      assert_raise(JSON::ParserError) { JSON.parse(source) }
+      assert_raise(JSON::ParserError) { JSON.parse(source, allow_nan: false) }
+      assert_raise(JSON::ParserError) { JSON.parse!(source, allow_nan: false) }
+      assert_raise(JSON::ParserError) { JSON.load(source, nil, allow_nan: false) }
+    end
+  end
+
+  def test_parse_other_spellings
+    ['Nan', 'Inf', '-Inf', '-NaN', '+Infinity', 'NaNa', '-Infinity1', '{NaN:1}'].each do |source|
+      assert_raise(JSON::ParserError) { JSON.parse(source, allow_nan: true) }
+    end
+  end
+
+  def test_load_and_dump_nan
+    assert_special_values(JSON.parse!(SOURCE))
+    assert_special_values(JSON.load(SOURCE))
+    text = JSON.dump({"a" => 0.0 / 0.0, "b" => [1.0 / 0.0, -1.0 / 0.0, -1]})
+    assert_equal('{"a":NaN,"b":[Infinity,-Infinity,-1]}', text)
+    assert_special_values(JSON.load(text))
+  end
+end
+
+class JsonParserNestingTest < Picotest::Test
+  def nested(open, close, depth)
+    open * depth + "1" + close * depth
+  end
+
+  def test_limit
+    assert_equal([[1]], JSON.parse("[[1]]", max_nesting: 2))
+    assert_raise(JSON::NestingError) { JSON.parse("[[[1]]]", max_nesting: 2) }
+    assert_raise(JSON::NestingError) { JSON.parse('{"a":[{"b":1}]}', max_nesting: 2) }
+    assert_equal([[1], [2], {"a" => 3}], JSON.parse('[[1],[2],{"a":3}]', max_nesting: 2))
+    # an empty one is no level
+    assert_equal([[], {}], JSON.parse("[[], { }]", max_nesting: 1))
+  end
+
+  def test_default_limit
+    JSON.parse(nested("[", "]", 100))
+    JSON.parse(nested('{"a":', "}", 100))
+    assert_raise(JSON::NestingError) { JSON.parse(nested("[", "]", 101)) }
+    assert_raise(JSON::NestingError) { JSON.parse(nested('{"a":', "}", 101)) }
+    assert_raise(JSON::NestingError) { JSON.parse("[" * 5000) }
+  end
+
+  def test_no_limit
+    source = nested("[", "]", 1000)
+    docs = [JSON.parse(source, max_nesting: false), JSON.parse(source, max_nesting: 0),
+            JSON.parse!(source), JSON.load(source)]
+    docs.each do |doc|
+      depth = 0
+      while doc.is_a?(Array)
+        doc = doc[0]
+        depth += 1
+      end
+      assert_equal([1, 1000], [doc, depth])
+    end
+    assert_raise(JSON::NestingError) { JSON.load("[[1]]", nil, max_nesting: 1) }
+  end
+
+  def test_values_around_nested_ones
+    assert_equal([1, [2, {"a" => [3], "b" => {}}, 4], [], 5],
+                 JSON.parse('[1, [2, {"a": [3], "b": {}}, 4], [], 5]'))
+    assert_equal({a: {b: [{c: nil}]}, d: false},
+                 JSON.parse('{"a": {"b": [{"c": null}]}, "d": false}', symbolize_names: true))
+    ["[1", "[1,", "[1,]", "[1 2]", "[[1]", "[1}", '{"a"', '{"a":', '{"a":1', '{"a":1,}',
+     '{"a":1]', '{1:2}', '{"a" 1}', "[]]", "{}}"].each do |source|
+      assert_raise(JSON::ParserError) { JSON.parse(source) }
+    end
+  end
+end
+
+# Kernel#JSON parses a String and generates for the rest
+class JsonKernelTest < Picotest::Test
+  def test_parse
+    assert_equal([1, {"a" => nil}], JSON('[1, {"a": null}]'))
+    assert_equal({a: 1}, JSON('{"a": 1}', symbolize_names: true))
+    assert_equal([1], JSON('[1]', nil))
+    assert_raise(JSON::ParserError) { JSON('[x]') }
+  end
+
+  def test_generate
+    assert_equal('[1,null]', JSON([1, nil]))
+    assert_equal('{"a":1}', JSON({"a" => 1}))
+    assert_equal('null', JSON(nil))
+  end
+
+  def test_constant
+    assert_equal("[1]", JSON.generate([1]))
   end
 end

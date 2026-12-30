@@ -121,6 +121,7 @@ module IndexedDB
     def to_js_key: (untyped key) -> untyped
     def js_array_to_ruby: (untyped js_arr) -> Array[untyped]
     def js_to_ruby: (untyped js_val) -> untyped
+    private def replace_lone_surrogates: (String json) -> String
 
     private def with_readwrite_store: [T] () { (untyped) -> T } -> T
     private def get_readonly_store: () -> untyped

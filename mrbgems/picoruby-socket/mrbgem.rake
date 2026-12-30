@@ -77,10 +77,10 @@ MRuby::Gem::Specification.new('picoruby-socket') do |spec|
       else
         puts "lwip directory exists but is not a git repository. Removing and cloning..."
         FileUtils.rm_rf(lwip_dir)
-        sh "git clone -b #{LWIP_VERSION} #{LWIP_REPO} #{lwip_dir}"
+        sh "git clone --depth 1 -b #{LWIP_VERSION} #{LWIP_REPO} #{lwip_dir}"
       end
     else
-      sh "git clone -b #{LWIP_VERSION} #{LWIP_REPO} #{lwip_dir}"
+      sh "git clone --depth 1 -b #{LWIP_VERSION} #{LWIP_REPO} #{lwip_dir}"
     end
 
     # Apply patches to LwIP

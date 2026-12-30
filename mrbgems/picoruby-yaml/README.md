@@ -41,7 +41,9 @@ keywords and errors:
 - `YAML.dump(obj, io = nil, options = {})` and `YAML.safe_dump(obj, io = nil, options = {})`.
   `safe_dump` takes `permitted_classes`, `permitted_symbols`, `aliases` and
   `stringify_names` options. Other options are taken and not used.
-- `YAML.load_tags`, `YAML.dump_tags`, `YAML.add_tag` and `YAML.remove_type`
+- `obj.to_yaml(options = {})`, the same as `YAML.dump(obj)`
+- `YAML.load_tags`, `YAML.dump_tags`, `YAML.add_tag` and `yaml_tag` of a class
+- `YAML.domain_types`, `YAML.add_domain_type`, `YAML.add_builtin_type` and `YAML.remove_type`
 - The errors `YAML::Exception`, `YAML::SyntaxError`, `YAML::BadAlias`,
   `YAML::AliasesNotEnabled`, `YAML::AnchorNotDefined` and `YAML::DisallowedClass`
 
@@ -61,17 +63,29 @@ As in CRuby:
 - Hashes, Arrays, Strings, Integers, Floats, Booleans, nil
 - Comments (lines starting with `#`)
 - Nested structures with indentation
+- A list at the column of its key, or deeper
+- A value on the line of its key, or on the line below
+- `---`, `...` and directives; the first document is loaded
+- A scalar or a flow collection as the whole document
 - Anchors (`&name`), aliases (`*name`) and `<<` merge keys (loading only)
+- Block scalars, `|` and `>`, with `-`, `+` and an indentation of `1` to `9`
+  (loading only)
+- `!binary` and `!!binary` values, in Base64 (loading only)
 
 ## Notes
 
 - This is a simple implementation, not complete YAML 1.2 spec
 - Designed to be small and simple, not fast or feature-complete
-- Does not support all YAML features (tags, multi-line scalars, etc.)
-- Tags in a document are not read: the tag tables are there for code that
-  registers its classes in them
+- Does not support all YAML features (tags other than `!binary`, plain and
+  quoted scalars of several lines, etc.)
+- The tables of tags and of domain types are not used to read a document:
+  they are there for code that registers its classes and types in them. The
+  block of a domain type is not called
 - A Hash key loads as a String
-- `strict_integer:` is not taken: an integer is plain digits, so `1_000`
-  is a String
+- A key or a dash with no value loads as `nil`
+- `strict_integer:` is not taken: an integer is plain digits, with a sign or
+  not, so `1_000` is a String
+- A Float has a point, and a sign in its exponent: `1.0e+3`, `.5`, `.inf`,
+  `.nan`. `1e3` is a String, as it is for Psych
 - `freeze: true` leaves the document as it is on mruby/c, which has no
   frozen objects
