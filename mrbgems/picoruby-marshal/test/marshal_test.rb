@@ -783,4 +783,89 @@ class MarshalTest < Picotest::Test
     assert_raise(TypeError) { Marshal.load(nil) }
     assert_raise(TypeError) { Marshal.load(1) }
   end
+
+  # What a proc of load is called with, and the result of the load
+  def load_seen(bytes)
+    seen = []
+    result = Marshal.load(bytes, Proc.new { |obj| seen << obj; obj })
+    [seen, result]
+  end
+
+  def test_marshal_load_calls_the_proc_with_each_object
+    # [1, "a", nil, 2.5, {:k => [true]}], the String binary
+    seen, result = load_seen("\x04\x08[\x0ai\x06\"\x06a0f\x082.5{\x06:\x06k[\x06T")
+    assert_equal([1, "a", nil, 2.5, {:k => [true]}], result)
+    assert_equal([1, "a", nil, 2.5, :k, true, [true], {:k => [true]}, result], seen)
+    assert_equal([[nil], nil], load_seen(Marshal.dump(nil)))
+  end
+
+  def test_marshal_load_proc_and_what_is_read_again
+    # [:a, :a], the second a link: once, as in CRuby
+    seen, result = load_seen("\x04\x08[\x07:\x06a;\x00")
+    assert_equal([:a, [:a, :a]], seen)
+    # [2.5, 2.5], the second a link: at both
+    seen, result = load_seen("\x04\x08[\x07f\x082.5@\x06")
+    assert_equal([2.5, 2.5, [2.5, 2.5]], seen)
+    # an Array in itself: once, when it is whole
+    count = 0
+    ary = Marshal.load("\x04\x08[\x07@\x00i\x06", Proc.new { |obj| count += 1; obj })
+    assert_equal(2, count)
+    assert_equal(1, ary[1])
+    assert_equal(ary.object_id, ary[0].object_id)
+  end
+
+  def test_marshal_load_takes_what_the_proc_returns
+    times = Proc.new { |obj| obj.is_a?(Integer) ? obj * 10 : obj }
+    assert_equal([10, [20], {30 => 40}], Marshal.load(Marshal.dump([1, [2], {3 => 4}]), times))
+    bang = Proc.new { |obj| obj.is_a?(String) ? obj + "!" : obj }
+    str = "a"
+    assert_equal(["a!", "a!"], Marshal.load(Marshal.dump([str, str]), bang))
+    assert_nil(Marshal.load(Marshal.dump([1]), Proc.new { |obj| nil }))
+    assert_equal([1], Marshal.load(Marshal.dump([1]), nil))
+  end
+
+  def test_marshal_load_proc_from_an_io
+    bytes = Marshal.dump([1, "a"])
+    io = Readable.new(bytes + Marshal.dump(2))
+    times = Proc.new { |obj| obj.is_a?(Integer) ? obj * 10 : obj }
+    assert_equal([10, "a"], Marshal.load(io, times))
+    assert_equal(bytes.bytesize, io.pos)
+    assert_equal(20, Marshal.load(io, times))
+  end
+
+  def test_marshal_load_proc_cut_short
+    keep = Proc.new { |obj| obj }
+    assert_raise(ArgumentError) { Marshal.load("\x04", keep) }
+    assert_raise(ArgumentError) { Marshal.load("\x04\x08[\x07i\x06", keep) }
+  end
+
+  def test_marshal_load_freeze
+    value = ["a", {"k" => ["v"]}, :s, 1.5, nil]
+    loaded = Marshal.load(Marshal.dump(value), freeze: true)
+    assert_equal(value, loaded)
+    skip "no freeze on this VM" unless loaded.respond_to?(:freeze)
+    [loaded, loaded[0], loaded[1], loaded[1]["k"], loaded[1]["k"][0]].each do |obj|
+      assert_true(obj.frozen?)
+    end
+    seen = []
+    result = Marshal.load(Marshal.dump(["a"]), Proc.new { |obj| seen << obj.frozen?; obj.dup }, freeze: true)
+    assert_false(seen.include?(false))
+    assert_false(result.frozen?)
+    assert_false(Marshal.load(Marshal.dump(["a"]), freeze: false).frozen?)
+    assert_false(Marshal.load(Marshal.dump(["a"]))[0].frozen?)
+  end
+
+  def test_marshal_load_proc_and_freeze_of_objects
+    skip "no allocate on this VM" unless Object.respond_to?(:allocate)
+    seen, result = load_seen(Marshal.dump(Point.new(1, 2)))
+    assert_equal([1, 2, result], seen)
+    seen, result = load_seen(Marshal.dump(Pair.new(1)))
+    assert_equal([1, :extra, [1, :extra], result], seen)
+    word = Marshal.load(Marshal.dump([Word.new("w"), Point]), freeze: true)
+    assert_true(word[0].frozen?)
+    assert_false(Point.frozen?)
+    point = Marshal.load(Marshal.dump(Point.new("x", 2)), freeze: true)
+    assert_true(point.frozen?)
+    assert_true(point.x.frozen?)
+  end
 end

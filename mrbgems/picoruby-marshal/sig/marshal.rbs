@@ -32,7 +32,16 @@ module Marshal
   class Source
     @io: untyped
     @bytes: String
-    def initialize: (untyped io) -> void
+    @proc: untyped
+    @freeze: bool
+    @done: Hash[Integer, bool]
+    attr_reader proc: untyped
+    def initialize: (untyped io, ?String bytes) -> void
+    def hook: (untyped proc, bool freeze) -> void
+    def hooked?: () -> bool
+    def freeze?: () -> bool
+    def done: (Integer number) -> void
+    def done?: (Integer number) -> bool
     def fill: (Integer size) -> void
     def getbyte: (Integer pos) -> Integer?
     def byteslice: (Integer pos, Integer len) -> String?
@@ -50,6 +59,8 @@ module Marshal
   private def self.dump_array: (untyped ary, Array[untyped] objs, Hash[Integer, Integer] ids) -> String
   private def self.dump_hash: (untyped hash, Array[untyped] objs, Hash[Integer, Integer] ids) -> String
   private def self.need: (source data, Integer size) -> void
+  private def self.hooked?: (source data) -> bool
+  private def self.load_value: (untyped data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [untyped, Integer]
   private def self.load_object: (source data, Integer pos, Array[Symbol] symbols, Array[untyped] objects) -> [marshalable, Integer]
   private def self.load_integer: (source data, Integer pos) -> [Integer, Integer]
   private def self.decode_fixnum: (source data, Integer pos) -> [Integer, Integer]
