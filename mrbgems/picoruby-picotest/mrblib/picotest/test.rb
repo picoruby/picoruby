@@ -102,6 +102,44 @@ module Picotest
       clear_doubles
     end
 
+    # The result as the generated script prints it. allow_nan: a failed
+    # assertion reports its values, which may be Infinity or NaN. They may
+    # be binary data too, which JSON cannot have.
+    def result_json
+      JSON.generate(@result, allow_nan: true)
+    rescue JSON::GeneratorError
+      JSON.generate(printable(@result), allow_nan: true)
+    end
+
+    # obj with each String that is not UTF-8 escaped as inspect does
+    def printable(obj)
+      if obj.is_a?(Hash)
+        hash = {} #: Hash[untyped, untyped]
+        keys = obj.keys
+        i = 0
+        while i < keys.size
+          hash[printable(keys[i].to_s)] = printable(obj[keys[i]])
+          i += 1
+        end
+        hash
+      elsif obj.is_a?(Array)
+        ary = [] #: Array[untyped]
+        i = 0
+        while i < obj.size
+          ary << printable(obj[i])
+          i += 1
+        end
+        ary
+      else
+        begin
+          JSON.generate(obj, allow_nan: true)
+          obj
+        rescue JSON::GeneratorError
+          obj.to_s.inspect[1..-2].to_s
+        end
+      end
+    end
+
     def self.ruby_command
       ENV['RUBY'] || ENV['PICORUBY_COMMAND'] || ""
     end

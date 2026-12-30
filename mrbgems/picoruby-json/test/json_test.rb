@@ -313,13 +313,51 @@ class JsonAsciiOnlyTest < Picotest::Test
     text = "caf\u00e9 \u65e5\u672c \u{1F600}"
     assert_equal(text, JSON.parse(JSON.generate([text], ascii_only: true))[0])
   end
+end
 
+class JsonMalformedUtf8Test < Picotest::Test
   # A lone byte, a cut sequence, an overlong one, a surrogate, and a code
   # past U+10FFFF
+  MALFORMED = ["\xFF", "\x80", "\xC3", "a\xE3\x81", "\xE3a\x81", "\xE3\x81a", "\xF0\x9F\x98", "\xF0\x9F\x98a",
+               "\xC0\x80", "\xC1\xBF", "\xE0\x9F\xBF", "\xF0\x8F\xBF\xBF", "\xED\xA0\x80", "\xED\xBF\xBF",
+               "\xF4\x90\x80\x80", "\xF8\x88\x80\x80\x80"]
+
+  # A VM built without UTF-8 has no such method, or one that is always true
+  def skip_without_utf8
+    str = "\xFF"
+    skip "no UTF-8 on this VM" if !str.respond_to?(:valid_encoding?) || str.valid_encoding?
+  end
+
   def test_ascii_only_malformed
-    ["\xFF", "\x80", "a\xE3\x81", "\xC0\x80", "\xE0\x80\x80", "\xED\xA0\x80", "\xF4\x90\x80\x80", "\xE3a"].each do |str|
+    MALFORMED.each do |str|
       assert_raise(JSON::GeneratorError) { JSON.generate(str, ascii_only: true) }
     end
+  end
+
+  def test_generate_malformed
+    skip_without_utf8
+    MALFORMED.each do |str|
+      assert_raise(JSON::GeneratorError) { JSON.generate(str) }
+      assert_raise(JSON::GeneratorError) { JSON.generate({str => 1}) }
+    end
+    assert_raise(JSON::GeneratorError) { JSON.dump(["\xFF"]) }
+  end
+
+  # Not marked as UTF-8, but it may be
+  def test_generate_binary
+    skip_without_utf8
+    skip "no force_encoding on this VM" unless "".respond_to?(:force_encoding)
+    str = "\u3042".dup.force_encoding("ASCII-8BIT")
+    assert_equal("\"\u3042\"", JSON.generate(str))
+    assert_equal("ASCII-8BIT", str.encoding.to_s)
+    assert_raise(JSON::GeneratorError) { JSON.generate("\xFF".dup.force_encoding("ASCII-8BIT")) }
+  end
+
+  def test_generate_wellformed
+    ["\u0080", "\u07ff", "\u0800", "\ud7ff", "\ue000", "\uffff", "\u{10000}", "\u{10ffff}", "a\u00e9b\u3042\u{1f600}c"].each do |str|
+      assert_equal('"' + str + '"', JSON.generate(str))
+    end
+    assert_equal("\"\u3042\\n\u3044\"", JSON.generate("\u3042\n\u3044"))
   end
 end
 

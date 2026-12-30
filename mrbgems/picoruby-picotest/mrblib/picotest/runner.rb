@@ -131,9 +131,7 @@ module Picotest
           end
           f.puts "puts"
           f.print 'puts "', SEPARATOR, '"', "\n"
-          # allow_nan: a failed assertion reports its values, which may be
-          # Infinity or NaN
-          f.puts "puts JSON.generate(my_test.result, allow_nan: true)"
+          f.puts "puts my_test.result_json"
           f.puts "if RUBY_PLATFORM.include?(\"wasm\") && defined?(JS)"
           f.puts "  JS.eval(\"globalThis.__picotestDone = true\")"
           f.puts "end"

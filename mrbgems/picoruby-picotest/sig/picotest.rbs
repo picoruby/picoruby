@@ -69,6 +69,8 @@ module Picotest
     def setup: () -> void
     def teardown: () -> void
     def finish_test: () -> void
+    def result_json: () -> String
+    def printable: (untyped obj) -> untyped
     def assert:(bool result) -> void
     def assert_true: (bool result) -> void
     def assert_false: (bool result) -> void

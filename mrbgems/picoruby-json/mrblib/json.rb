@@ -623,6 +623,7 @@ module JSON
     # bytes of a multibyte character pass through, so a UTF-8 string
     # costs no per-character work, unless ascii_only has it escaped.
     def generate_string(str)
+      check_utf8(str)
       result = '"'
       state = @state
       script_safe = state ? state.script_safe? : false
@@ -655,6 +656,17 @@ module JSON
       result << str.byteslice(run_start, index - run_start).to_s if run_start < index
       result << '"'
       result
+    end
+
+    # JSON is UTF-8. A binary String passes when its bytes are, though it is
+    # not marked so. On a VM built without UTF-8 there is nothing to ask.
+    def check_utf8(str)
+      return unless str.respond_to?(:valid_encoding?)
+      if str.respond_to?(:force_encoding) && str.encoding.to_s == "ASCII-8BIT"
+        str = str.dup.force_encoding("UTF-8")
+      end
+      return if str.valid_encoding?
+      raise JSON::GeneratorError.new("source sequence is illegal/malformed utf-8")
     end
 
     # The bytes of the character that begins with a byte from 128 on
