@@ -52,9 +52,18 @@ class YAMLMultilineScalarTest < Picotest::Test
     assert_equal({"a" => "x: y # z b: 1"}, YAML.load("a: 'x: y\n  # z\n  b: 1'\n"))
   end
 
+  # No YAML: read line by line
+  def test_quoted_that_nothing_closes
+    assert_equal({"a" => "\"foo", "b" => 1}, YAML.load("a: \"foo\nb: 1\n"))
+    assert_equal({"a" => "\"foo", "b" => "ok"}, YAML.load("a: \"foo\nb: \"ok\"\n"))
+    assert_equal({"a" => "'foo", "b" => "ok"}, YAML.load("a: 'foo\nb: 'ok'\n"))
+  end
+
   def test_escaped_line_break
     assert_equal({"a" => "foobar"}, YAML.load("a: \"foo\\\n  bar\"\n"))
     assert_equal({"a" => "foo  bar"}, YAML.load("a: \"foo \\\n  \\ bar\"\n"))
+    assert_equal({"a" => "foo\nbar"}, YAML.load("a: \"foo\\\n\n  bar\"\n"))
+    assert_equal({"a" => "abc"}, YAML.load("a: \"a\\\n  b\\\n  c\"\n"))
     assert_equal({"a" => "foo\\ bar"}, YAML.load("a: \"foo\\\\\n  bar\"\n"))
     assert_equal({"a" => "foo\n bar"}, YAML.load("a: \"foo\\n\n  bar\"\n"))
     assert_equal({"a" => "x foo  bar"}, YAML.load("a: \"x\n  foo\\ \n  bar\"\n"))

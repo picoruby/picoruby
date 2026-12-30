@@ -538,7 +538,7 @@ module YAML
       return [value, li] if c && 32 < c
     end
     return [value, li] unless strip_comment(value) == value
-    out = value
+    out = "" << value
     breaks = 0
     i = li
     while i < lines.size
@@ -553,7 +553,7 @@ module YAML
       break if indent < 0 && (document_marker?(line, "---") || document_marker?(line, "..."))
       break if mapping_item?(text)
       plain = strip_comment(text)
-      out += fold(breaks) + plain
+      out << fold(breaks) << plain
       breaks = 0
       li = i
       break unless plain == text
@@ -562,39 +562,47 @@ module YAML
   end
 
   # A scalar in the quote q goes on to the line that closes it. value is
-  # returned as it is when none does.
+  # returned as it is when none does, or when text follows the quote there: it
+  # may be the opening quote of another value.
   def self.join_quoted(value, lines, li, start, q)
     e = scan_quoted(value, start, q)
     return [value, li] if 0 <= e
-    out = value
-    if e == -2 && (space = space_at_end(lines[li - 1]))
-      out += space
-      e = -1
-    end
+    out = ""
+    text = value
+    line = lines[li - 1]
     breaks = 0
     i = li
-    while i < lines.size
-      line = lines[i]
-      break if document_marker?(line, "---") || document_marker?(line, "...")
-      i += 1
-      text = line.strip
-      if text.empty?
-        breaks += 1
-        next
+    while i <= lines.size
+      # a \ at the end escapes the space after it, or else the line break,
+      # and then neither of them is in the text
+      escaped = false
+      if e == -2
+        space = space_at_end(line)
+        if space
+          text += space
+        else
+          text = text.byteslice(0, text.bytesize - 1).to_s
+          escaped = true
+        end
       end
-      if e == -2 # a \ before the break: the break is not in the text
-        out = out.byteslice(0, out.bytesize - 1).to_s
-        out += "\n" * breaks
-      else
-        out += fold(breaks)
+      out << text
+
+      text = ""
+      while text.empty?
+        return [value, li] if lines.size <= i
+        line = lines[i]
+        return [value, li] if document_marker?(line, "---") || document_marker?(line, "...")
+        i += 1
+        text = line.strip
+        breaks += 1 if text.empty?
       end
+      out << fold(breaks) unless escaped && breaks == 0
       breaks = 0
       e = scan_quoted(text, 0, q)
-      out += text
-      return [out, i] if 0 <= e
-      if e == -2 && (space = space_at_end(line))
-        out += space
-        e = -1
+      if 0 <= e
+        rest = text.byteslice(e + 1, text.bytesize - e - 1).to_s.strip
+        return [value, li] unless rest.empty? || rest.start_with?("#")
+        return [out << text, i]
       end
     end
     [value, li]
