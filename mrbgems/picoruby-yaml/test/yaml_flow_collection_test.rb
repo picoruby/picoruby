@@ -60,6 +60,8 @@ class YAMLFlowCollectionTest < Picotest::Test
     assert_equal(["don't", "b"], YAML.load("[don't, b]\n"))
     assert_equal({"a" => ["don't", "it's 'x"], "b" => 1}, YAML.load("a: [don't,\n  it's 'x]\nb: 1\n"))
     assert_equal({"k" => "it's", "j" => "a, b"}, YAML.load("{k: it's, \"j\":\"a, b\"}\n"))
+    assert_equal(["a':'", "b\":\"c"], YAML.load("[a':', b\":\"c]\n"))
+    assert_equal({"a" => "b, c", "d" => "e, f"}, YAML.load("{'a':'b, c', \"d\":\"e, f\"}\n"))
     assert_equal(["it's", "a, b"], YAML.load("['it''s', &x \"a, b\"]\n"))
   end
 

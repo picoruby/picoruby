@@ -585,7 +585,7 @@ module YAML
         else
           c = out.getbyte(pos)
           if c == 34 || c == 39
-            quote = c if quote_opens?(out, pos)
+            quote = c if quote_opens?(out, pos, after)
           elsif c == 91 || c == 123
             depth += 1
           elsif (c == 93 || c == 125) && 0 < depth
@@ -646,14 +646,16 @@ module YAML
   def self.scan_flow(string, start)
     close = string.getbyte(start) == 91 ? 93 : 125
     depth = 0
+    after = -1 # the index after the last quoted scalar
     i = start + 1
     n = string.bytesize
     while i < n
       c = string.getbyte(i)
       if c == 34 || c == 39
-        if quote_opens?(string, i)
+        if quote_opens?(string, i, after)
           i = scan_quoted(string, i + 1, c)
           return -1 if i < 0
+          after = i + 1
         end
       elsif c == 91 || c == 123
         depth += 1
@@ -669,8 +671,8 @@ module YAML
 
   # whether the quote at i in a flow collection opens a scalar, and is not a
   # character of a plain one, as in [don't]: only an indicator, an anchor or
-  # a tag is before it
-  def self.quote_opens?(string, i)
+  # a tag is before it. after is as in comment_opens?.
+  def self.quote_opens?(string, i, after)
     while true
       i -= 1
       spaced = blank?(string.getbyte(i))
@@ -679,11 +681,8 @@ module YAML
       end
       return true if i < 0
       c = string.getbyte(i)
-      if c == 58 # the : of a key: a space or a quote is next to it
-        return true if spaced
-        c = string.getbyte(i - 1)
-        return c == 34 || c == 39
-      end
+      # the : of a key: a space is after it, or a quoted key before it
+      return spaced || i == after if c == 58
       return true if flow_indicator?(c)
       return false unless spaced
       first = c
@@ -1312,15 +1311,17 @@ module YAML
   def self.parse_flow(value, close, anchors, aliases = true)
     items = [] #: Array[String]
     depth = 0
+    after = -1 # the index after the last quoted scalar
     start = 1
     i = 1
     n = value.bytesize
     while i < n
       c = value.getbyte(i)
       if c == 34 || c == 39
-        if quote_opens?(value, i)
+        if quote_opens?(value, i, after)
           i = scan_quoted(value, i + 1, c)
           return nil if i < 0
+          after = i + 1
         end
       elsif c == 91 || c == 123
         depth += 1
