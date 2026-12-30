@@ -85,7 +85,7 @@ module OpenThread
       self.__role_queue = queue
     end
     deadline = timeout_ms
-    while deadline > 0
+    while 0 < deadline
       started = Machine.board_millis
       popped = queue.pop(false, timeout_ms: deadline)
       __role_event_popped unless popped.nil?
