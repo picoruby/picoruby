@@ -69,6 +69,11 @@ module YAML
   private def self.assign: (Hash[untyped, untyped], untyped, untyped) -> void
   private def self.quoted?: (String) -> bool
   private def self.quote_end: (String) -> Integer?
+  private def self.scan_quoted: (String, Integer, Integer?) -> Integer
+  private def self.join_lines: (String, Array[String], Integer, Integer) -> [String, Integer]
+  private def self.join_plain: (String, Array[String], Integer, Integer) -> [String, Integer]
+  private def self.join_quoted: (String, Array[String], Integer, Integer, Integer) -> [String, Integer]
+  private def self.fold: (Integer) -> String
   private def self.mapping_item?: (String) -> bool
   private def self.plain?: (String) -> bool
   private def self.other_value_in_psych?: (String) -> bool
