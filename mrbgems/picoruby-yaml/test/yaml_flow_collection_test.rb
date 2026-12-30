@@ -68,6 +68,39 @@ class YAMLFlowCollectionTest < Picotest::Test
     assert_equal(["it's", "a, b"], YAML.load("['it''s', &x \"a, b\"]\n"))
   end
 
+  def test_a_pair_in_a_sequence
+    assert_equal([{"a" => 1}], YAML.load("[a: 1]\n"))
+    assert_equal([{"a" => 1}, "b", {"c" => nil}], YAML.load("[a: 1, b, c: ]\n"))
+    assert_equal([{"y" => "b"}, {"z" => "c"}, {"w" => nil}], YAML.load(%q(["y": b, 'z':c, "w" : ]) + "\n"))
+    assert_equal([{"a" => [{"b" => 1}]}], YAML.load("[a: [b: 1]]\n"))
+    assert_equal([{"a:b" => "c"}, "d:e", "http://x/y"], YAML.load("[a:b: c, d:e, http://x/y]\n"))
+    assert_equal({"k" => [{"a" => 1}, {"a" => 2}]}, YAML.load("k: [a: 1,\n  a:\n  2]\n"))
+    # no pair
+    assert_equal(["a: b", "c"], YAML.load(%q(["a: b", 'c']) + "\n"))
+    assert_equal([{"a" => 1}, :b], YAML.load("[{a: 1}, :b]\n"))
+  end
+
+  def test_a_quoted_key
+    assert_equal({"1:x" => nil, "a: b" => nil}, YAML.load(%q({"1:x", 'a: b'}) + "\n"))
+    assert_equal({"a: b" => "c", "d" => 1}, YAML.load(%q({"a: b" : c, 'd':1}) + "\n"))
+    assert_equal({"" => 1}, YAML.load(%q({"":1}) + "\n"))
+  end
+
+  def test_an_anchor_a_tag_and_an_alias_on_a_key
+    assert_equal({"a" => 1}, YAML.load("{&x a: 1}\n"))
+    assert_equal({"a" => 1, "b" => "a"}, YAML.load("{&x a: 1, b: *x}\n", aliases: true))
+    assert_equal([{"a" => 1}, "a"], YAML.load("[&x 'a': 1, *x ]\n", aliases: true))
+    assert_equal(["a", {"a" => 2}], YAML.load("[&x a, *x : 2]\n", aliases: true))
+    assert_equal({"1" => 2, "b" => 3}, YAML.load(%q({!!str 1: 2, ! "b": 3}) + "\n"))
+    assert_raise(YAML::AliasesNotEnabled) { YAML.load("[&x a, *x : 2]\n") }
+  end
+
+  def test_a_flow_collection_as_a_key
+    # a key is a String
+    assert_equal({"{a: 1}" => 2, "[b, c]" => 3}, YAML.load("{{a: 1}: 2, [b, c]: 3}\n"))
+    assert_equal([{"[1]" => 2}], YAML.load("[[1]: 2]\n"))
+  end
+
   def test_not_closed
     ["a: [1\nb: 2\n", "a: [1", "[1,\n--- 2]\n", "- {a: 1\n- 2\n", "a: [\"1]\n", "a: [1\n  ] x\n"].each do |yaml|
       assert_raise(YAML::SyntaxError) { YAML.load(yaml) }
