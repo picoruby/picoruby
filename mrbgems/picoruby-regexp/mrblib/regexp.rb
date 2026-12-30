@@ -414,6 +414,8 @@ if RUBY_ENGINE == "mruby/c"
       return nil unless md
       removed = md[group]
       return nil unless removed
+      # [] counts a negative number from the end; byteoffset takes none
+      group += md.size if group.is_a?(Integer) && group < 0
       pair = md.byteoffset(group) #: [Integer, Integer]
       b = pair[0]
       e = pair[1]
