@@ -33,7 +33,9 @@ puts result  # => "Alice"
   in it; on FemtoRuby, which cannot freeze an object, it has no effect
 - `JSON.generate(object)` - Generate JSON string from Ruby object. A String that is not valid UTF-8
   raises `JSON::GeneratorError`
-- `JSON.dump(object, io = nil)` - `JSON.generate` that also writes `NaN` and `Infinity`, to `io` when given
+- `JSON.dump(object, io = nil, limit = nil)` - `JSON.generate` that also writes `NaN` and `Infinity`, to `io`
+  when given. Arrays and Hashes nested deeper than `limit` raise `JSON::NestingError`; it is 100 by default,
+  and 0 sets none. `JSON.dump(object, limit)` and options such as `ascii_only: true` work too
 - `JSON(object)` - Parse a String, generate from anything else
 
 ### JSON::Digger

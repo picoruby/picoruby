@@ -76,7 +76,7 @@ module JSON
   def self.fast_generate: (untyped obj, ?untyped opts) -> String
   def self.pretty_generate: (untyped obj, ?untyped opts) -> String
   def self.pretty_unparse: (untyped obj, ?untyped opts) -> String
-  def self.dump: (untyped obj, ?untyped io, ?untyped limit) -> untyped
+  def self.dump: (untyped obj, ?untyped io, ?untyped limit, ?untyped opts) -> untyped
   def self.state: () -> singleton(State)
   def self.parser: () -> singleton(Parser)
   def self.generator: () -> singleton(Generator)
