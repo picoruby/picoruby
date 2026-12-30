@@ -27,6 +27,9 @@ MRuby::Build.new do |conf|
   # `nil?` as a condition calls the method, for a class that redefines it.
   # Without this, `if x.nil?` tests for nil itself, which is faster
   conf.cc.defines << "MRC_CALL_NIL_P"
+  # `a, b = obj` and a block's `|a, b|` call to_ary on an object that is not
+  # an Array. Without this, the object is a single value and b is nil
+  conf.cc.defines << "MRB_USE_TO_ARY"
 
   # the libc allocator instead of estalloc: estalloc's heap is a fixed block
   # of 6,400 KB unless PICORUBY_HEAP_SIZE says otherwise, and a large library
