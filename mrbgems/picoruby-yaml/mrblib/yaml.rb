@@ -397,7 +397,7 @@ module YAML
           filled.push(false)
           keys.push(nil)
           li -= 1
-          lines[li] = " " * (indent + line_strip.length - value.length) + value
+          lines[li] = " " * (indent + line_strip.length - value.length) + value + space_at_end(line).to_s
         elsif block_header(value).nil? && mapping_item?(value)
           # `- key: value` opens a Hash item. Its other keys follow at
           # the column of this key, so the item stays on the stack at the
@@ -829,7 +829,7 @@ module YAML
     return nil if value == "~"
     # :name is a Symbol; :8080 and ::1 stay Strings
     second = value.getbyte(1)
-    if first == 58 && second && !value.include?(" ") &&
+    if first == 58 && second && !value.include?(" ") && !value.include?("\n") &&
        (second == 95 || (65 <= second && second <= 90) || (97 <= second && second <= 122))
       return value.byteslice(1, value.bytesize - 1).to_s.to_sym
     end

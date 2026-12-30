@@ -18,6 +18,8 @@ class YAMLMultilineScalarTest < Picotest::Test
   def test_plain_takes_what_is_a_value_of_its_own_on_one_line
     assert_equal({"a" => "1 2"}, YAML.load("a: 1\n  2\n"))
     assert_equal({"a" => "true ~"}, YAML.load("a: true\n  ~\n"))
+    assert_equal({"a" => "1\n2"}, YAML.load("a: 1\n\n  2\n"))
+    assert_equal({"a" => ":foo\nbar"}, YAML.load("a: :foo\n\n  bar\n"))
     assert_equal({"a" => "foo - bar [x] \"y\""}, YAML.load("a: foo\n  - bar\n  [x]\n  \"y\"\n"))
   end
 
@@ -65,6 +67,8 @@ class YAMLMultilineScalarTest < Picotest::Test
     assert_equal({"a" => "x foo\t bar"}, YAML.load("a: \"x\n  foo\\\t\n  bar\"\n"))
     assert_equal(["foo  bar"], YAML.load("- &x \"foo\\  \n  bar\"\n"))
     assert_equal("foo  bar", YAML.load("\"foo\\ \nbar\"\n"))
+    assert_equal([["foo  bar"]], YAML.load("- - \"foo\\ \n    bar\"\n"))
+    assert_equal([[["foo\t bar"]]], YAML.load("- - - \"foo\\\t\n      bar\"\n"))
     assert_equal({"a" => "foobar"}, YAML.load("a: \"foo\\\r\n  bar\"\r\n"))
   end
 
