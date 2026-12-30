@@ -555,6 +555,51 @@ class JsonParserNestingTest < Picotest::Test
 end
 
 # Kernel#JSON parses a String and generates for the rest
+class JsonDumpTest < Picotest::Test
+  class Output
+    attr_reader :text
+
+    def write(text)
+      @text = text
+    end
+  end
+
+  def test_limit
+    assert_equal('[[1]]', JSON.dump([[1]], 2))
+    assert_equal('[1]', JSON.dump([1], 1))
+    assert_equal('[[1]]', JSON.dump([[1]], 0))
+    assert_equal('[[1]]', JSON.dump([[1]], nil))
+    assert_raise(JSON::NestingError) { JSON.dump([[1]], 1) }
+    assert_raise(JSON::NestingError) { JSON.dump({"a" => {"b" => 1}}, 1) }
+  end
+
+  def test_io_and_limit
+    out = Output.new
+    assert_equal(out, JSON.dump([[1]], out))
+    assert_equal('[[1]]', out.text)
+    out = Output.new
+    assert_equal(out, JSON.dump([[1]], out, 2))
+    assert_equal('[[1]]', out.text)
+    out = Output.new
+    assert_raise(JSON::NestingError) { JSON.dump([[1]], out, 1) }
+    assert_nil(out.text)
+  end
+
+  def test_limit_that_is_none
+    assert_raise(ArgumentError) { JSON.dump([1], -1) }
+    assert_raise(TypeError) { JSON.dump([1], "x") }
+  end
+
+  def test_options
+    assert_equal('["\\u3042"]', JSON.dump(["あ"], ascii_only: true))
+    assert_raise(JSON::NestingError) { JSON.dump([[1]], max_nesting: 1) }
+    out = Output.new
+    JSON.dump(["あ"], out, ascii_only: true)
+    assert_equal('["\\u3042"]', out.text)
+    assert_equal('[NaN]', JSON.dump([0.0 / 0.0], 1))
+  end
+end
+
 class JsonKernelTest < Picotest::Test
   def test_parse
     assert_equal([1, {"a" => nil}], JSON('[1, {"a": null}]'))

@@ -256,10 +256,32 @@ module JSON
     pretty_generate(obj, opts)
   end
 
-  # dump(obj, io = nil) -> the JSON text, written to io when given. Unlike
-  # generate, it writes NaN and Infinity, which load reads.
-  def self.dump(obj, io = nil, limit = nil)
-    text = generate(obj, allow_nan: true)
+  # dump(obj, io = nil, limit = nil, opts = nil) -> the JSON text, written to
+  # io when given. Unlike generate, it writes NaN and Infinity, which load
+  # reads. limit is the max_nesting: of generate, 0 for none; dump(obj, limit)
+  # and dump(obj, opts) leave out what is before them.
+  def self.dump(obj, io = nil, limit = nil, opts = nil)
+    if opts.nil?
+      if limit.is_a?(Hash)
+        opts = limit
+        limit = nil
+      elsif limit.nil? && io.is_a?(Hash)
+        opts = io
+        io = nil
+      end
+    end
+    if limit.nil? && io && !io.respond_to?(:write)
+      limit = io
+      io = nil
+    end
+    state = State.new(allow_nan: true)
+    if limit
+      raise TypeError, "limit must be an Integer" unless limit.is_a?(Integer)
+      raise ArgumentError, "limit must be >= 0 (got #{limit})" if limit < 0
+      state.max_nesting = limit
+    end
+    state.configure(opts) if opts
+    text = generate(obj, state)
     if io
       io.write(text)
       io
