@@ -59,6 +59,15 @@ class YAMLMultilineScalarTest < Picotest::Test
     assert_equal({"a" => "foo\\ bar"}, YAML.load("a: 'foo\\\n  bar'\n"))
   end
 
+  def test_escaped_space_at_the_end_of_a_line
+    assert_equal({"a" => "foo  bar"}, YAML.load("a: \"foo\\ \n  bar\"\n"))
+    assert_equal({"a" => "foo\t bar"}, YAML.load("a: \"foo\\\t\n  bar\"\n"))
+    assert_equal({"a" => "x foo\t bar"}, YAML.load("a: \"x\n  foo\\\t\n  bar\"\n"))
+    assert_equal(["foo  bar"], YAML.load("- &x \"foo\\  \n  bar\"\n"))
+    assert_equal("foo  bar", YAML.load("\"foo\\ \nbar\"\n"))
+    assert_equal({"a" => "foobar"}, YAML.load("a: \"foo\\\r\n  bar\"\r\n"))
+  end
+
   def test_anchors
     yaml = "a: &x foo\n  bar\nb: *x\nc: &y \"foo\n\n  baz\"\nd: *y\n"
     expected = {"a" => "foo bar", "b" => "foo bar", "c" => "foo\nbaz", "d" => "foo\nbaz"}

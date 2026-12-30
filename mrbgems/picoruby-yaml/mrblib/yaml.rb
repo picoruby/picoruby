@@ -567,6 +567,10 @@ module YAML
     e = scan_quoted(value, start, q)
     return [value, li] if 0 <= e
     out = value
+    if e == -2 && (space = space_at_end(lines[li - 1]))
+      out += space
+      e = -1
+    end
     breaks = 0
     i = li
     while i < lines.size
@@ -588,16 +592,20 @@ module YAML
       e = scan_quoted(text, 0, q)
       out += text
       return [out, i] if 0 <= e
-      if e == -2
-        # the \ may escape a space at the end of the line
-        after = line.getbyte(count_leading_spaces(line) + text.bytesize)
-        if after == 32 || after == 9
-          out += " "
-          e = -1
-        end
+      if e == -2 && (space = space_at_end(line))
+        out += space
+        e = -1
       end
     end
     [value, li]
+  end
+
+  # The space or the tab that strip takes first from the end of line, and that
+  # a \ before it escapes; nil when there is none
+  def self.space_at_end(line)
+    c = line.getbyte(count_leading_spaces(line) + line.strip.bytesize)
+    return " " if c == 32
+    c == 9 ? "\t" : nil
   end
 
   # [anchor, tag, indicators] of the header of a block scalar, as in
