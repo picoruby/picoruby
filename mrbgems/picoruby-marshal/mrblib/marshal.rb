@@ -48,6 +48,8 @@ module Marshal
   # freeze:, for it carries them.
   class Source
     attr_reader :proc
+    # The number of the object that _load made last
+    attr_accessor :made
 
     def initialize(io, bytes = "")
       @io = io
@@ -55,6 +57,7 @@ module Marshal
       @proc = nil
       @freeze = false
       @done = {}
+      @made = 0
     end
 
     def hook(proc, freeze)
@@ -554,13 +557,7 @@ module Marshal
           # _load makes after it, whatever 'I' are around it
           inner = start
           inner += 1 while data.getbyte(inner) == 73   # 'I'
-          if data.getbyte(inner) == 117   # 'u'
-            # the instance variables of an outer 'I' come after it
-            first = number
-            number = objects.size - 1
-            id = obj.object_id
-            number -= 1 while first < number && objects[number].object_id != id
-          end
+          number = data.made if data.getbyte(inner) == 117   # 'u'
           data.done(number)
         end
         obj.freeze if data.freeze? && type != 99 && type != 109   # 'c', 'm'
@@ -624,6 +621,7 @@ module Marshal
         name, pos = load_typed_symbol(data, pos, symbols, objects)
         str, pos = load_string(data, pos)
         obj = load_userdef(path_to_class(name), str, {})
+        data.made = objects.size if data.is_a?(Source)
         objects << obj
         [obj, pos]
       when 99, 109   # 'c', 'm'
@@ -908,6 +906,8 @@ module Marshal
       count, pos = decode_fixnum(data, pos)
       ivars = {} #: Hash[Symbol, untyped]
       hooked = hooked?(data)
+      # _load may make others for the variables
+      made = data.made if data.is_a?(Source)
       i = 0
       while i < count
         ivar, pos = load_typed_symbol(data, pos, symbols, objects)
@@ -919,8 +919,10 @@ module Marshal
       tag_encoding(obj, "UTF-8") if obj.is_a?(String) && ivars.has_key?(:E)
       if klass
         obj = load_userdef(klass, str, ivars)
+        made = objects.size
         objects << obj
       end
+      data.made = made || 0 if data.is_a?(Source)
       [obj, pos]
     end
   end

@@ -36,6 +36,7 @@ module Marshal
     @freeze: bool
     @done: Hash[Integer, bool]
     attr_reader proc: untyped
+    attr_accessor made: Integer
     def initialize: (untyped io, ?String bytes) -> void
     def hook: (untyped proc, bool freeze) -> void
     def hooked?: () -> bool

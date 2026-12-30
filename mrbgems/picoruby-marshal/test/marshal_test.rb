@@ -401,6 +401,12 @@ class MarshalTest < Picotest::Test
     assert_equal true, time.utc?
   end
 
+  class Same
+    def self._load(_str)
+      @same ||= new
+    end
+  end
+
   class NoLoad
     def _dump(_level)
       ""
@@ -882,5 +888,15 @@ class MarshalTest < Picotest::Test
     assert_equal([1, 2], Marshal.load("\x04\x08[\x07II#{name}\x06#{ivar}\x00@\x07", number))
     count = 0
     assert_equal([1, 2], Marshal.load("\x04\x08[\x07II#{name}\x06#{ivar}\x06:\x07@w[\x00@\x07", number))
+  end
+
+  # [same, a link to it], with another record of the same object in the
+  # instance variable of an outer 'I'
+  def test_marshal_load_proc_and_one_object_made_twice
+    skip "no instance variable of a class on this VM" if RUBY_ENGINE == "mruby/c"
+    count = 0
+    number = Proc.new { |obj| obj.is_a?(Same) ? count += 1 : obj }
+    name = ":#{(Same.to_s.bytesize + 5).chr}#{Same}"
+    assert_equal([2, 3], Marshal.load("\x04\x08[\x07IIu#{name}\x06w\x00\x06:\x07@wu;\x00\x06w@\x06", number))
   end
 end
