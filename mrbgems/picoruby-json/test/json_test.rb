@@ -452,6 +452,59 @@ class JsonParseOptionsTest < Picotest::Test
   end
 end
 
+class JsonLoadProcTest < Picotest::Test
+  def test_called_with_each_value
+    seen = []
+    source = '{"a":[1,"x",null,true],"b":{"c":2.5},"d":[]}'
+    result = JSON.load(source, Proc.new { |value| seen << value; value })
+    assert_equal(JSON.parse(source), result)
+    expected = [
+      "a", 1, "x", nil, true, [1, "x", nil, true],
+      "b", "c", 2.5, {"c" => 2.5},
+      "d", [], result
+    ]
+    assert_equal(expected, seen)
+  end
+
+  def test_result_takes_the_place_of_the_value
+    times = Proc.new { |value| value.is_a?(Integer) ? value * 10 : value }
+    assert_equal([10, [20, 30], {"a" => 40}], JSON.load('[1,[2,3],{"a":4}]', times))
+    bang = Proc.new { |value| value.is_a?(String) ? value + "!" : value }
+    assert_equal({"a!" => ["b!"]}, JSON.load('{"a":["b"]}', bang))
+    assert_equal(7, JSON.load('[1,[2]]', Proc.new { |value| 7 }))
+    assert_nil(JSON.load('[1,[2]]', Proc.new { |value| nil }))
+  end
+
+  def test_nil_and_false
+    drop = Proc.new { |value| value.is_a?(String) ? nil : value }
+    assert_equal({nil => {nil => [1, nil]}}, JSON.load('{"a":{"b":[1,"c"]}}', drop))
+    flip = Proc.new { |value| value == true ? false : value }
+    assert_equal([false, {"a" => false}, 1], JSON.load('[true,{"a":true},1]', flip))
+  end
+
+  def test_empty_source
+    [nil, "", "null"].each do |source|
+      seen = []
+      assert_equal(3, JSON.load(source, Proc.new { |value| seen << value; 3 }))
+      assert_equal([nil], seen)
+    end
+  end
+
+  def test_options
+    seen = []
+    JSON.load('{"a":1}', Proc.new { |value| seen << value; value }, symbolize_names: true)
+    assert_equal([:a, 1, {a: 1}], seen)
+    assert_equal({a: 1}, JSON.load('{"a":1}', symbolize_names: true))
+  end
+
+  def test_on_load
+    increment = Proc.new { |value| value.is_a?(Integer) ? value + 1 : value }
+    assert_equal([2, [3]], JSON.parse('[1,[2]]', on_load: increment))
+    assert_equal([2], JSON.parse!('[1]', on_load: increment))
+    assert_equal([1], JSON.parse('[1]', on_load: nil))
+  end
+end
+
 class JsonParserNestingTest < Picotest::Test
   def nested(open, close, depth)
     open * depth + "1" + close * depth

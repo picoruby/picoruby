@@ -25,12 +25,15 @@ puts result  # => "Alice"
 
 ### Module Methods
 
-- `JSON.parse(string, symbolize_names: false, max_nesting: 100, allow_nan: false, allow_trailing_comma: false, freeze: false)` - Parse JSON string and return Ruby object.
+- `JSON.parse(string, symbolize_names: false, max_nesting: 100, allow_nan: false, allow_trailing_comma: false, freeze: false, on_load: nil)` - Parse JSON string and return Ruby object.
   Arrays and Hashes nested deeper than `max_nesting` raise `JSON::NestingError`; `false` sets no limit,
   and `JSON.load` and `JSON.parse!` have none by default. `allow_nan: true` reads `NaN`, `Infinity` and
   `-Infinity`, as `JSON.load` and `JSON.parse!` do by default. `allow_trailing_comma: true` takes one
   comma after the last element of an Array or a Hash. `freeze: true` freezes the value and all that is
-  in it; on FemtoRuby, which cannot freeze an object, it has no effect
+  in it; on FemtoRuby, which cannot freeze an object, it has no effect. `on_load` is called with each
+  value, the inner ones and the keys first, and what it returns takes the place of the value
+- `JSON.load(source, proc = nil)` - Parse a String or what `read` of an IO returns; `nil` for an empty one.
+  `proc` is the `on_load` of `JSON.parse`
 - `JSON.generate(object)` - Generate JSON string from Ruby object. A String that is not valid UTF-8
   raises `JSON::GeneratorError`
 - `JSON.dump(object, io = nil)` - `JSON.generate` that also writes `NaN` and `Infinity`, to `io` when given
