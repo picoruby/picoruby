@@ -41,6 +41,14 @@ class YAMLFlowCollectionTest < Picotest::Test
     assert_equal({"a" => ["x#y", "# z"]}, YAML.load("a: [x#y,\n  \"# z\"]\n"))
   end
 
+  def test_a_comment_without_a_space_before_it
+    assert_equal({"a" => [1, 2], "b" => 3}, YAML.load("a: [# one, ]\n  1,# two\n  2]# three\nb: 3\n"))
+    assert_equal([[1], "x", 2], YAML.load("[[1]# one, ]\n, \"x\"# two, ]\n, 2]\n"))
+    assert_equal({"a" => 1, "b" => 2}, YAML.load("{\"a\":# one, }\n  1,# two\n  b: 2}\n"))
+    assert_equal([{"a" => 1}, 2], YAML.load("- {a: 1}# note\n- 2\n"))
+    assert_equal(["a:#b", "don't# c"], YAML.load("[a:#b,\n  don't# c]\n"))
+  end
+
   def test_scalars_of_several_lines
     assert_equal({"a" => ["foo bar", 1]}, YAML.load("a: [foo\n  bar, 1]\n"))
     assert_equal({"a" => ["foo\nbar", 1]}, YAML.load("a: [foo\n\n  bar, 1]\n"))

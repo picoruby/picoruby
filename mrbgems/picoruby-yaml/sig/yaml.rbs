@@ -77,6 +77,7 @@ module YAML
   private def self.join_flow_line: (String, Array[String], Integer) -> [String, Integer]
   private def self.node_start: (String) -> Integer
   private def self.only_comment?: (String, Integer) -> bool
+  private def self.comment_opens?: (String, Integer, Integer) -> bool
   private def self.scan_flow: (String, Integer) -> Integer
   private def self.quote_opens?: (String, Integer) -> bool
   private def self.blank?: (Integer?) -> bool

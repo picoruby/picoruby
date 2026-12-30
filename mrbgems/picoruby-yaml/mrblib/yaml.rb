@@ -502,8 +502,8 @@ module YAML
 
   # whether nothing but a comment is in string from i on
   def self.only_comment?(string, i)
-    rest = string.byteslice(i, string.bytesize - i).to_s
-    strip_comment(rest).strip.empty?
+    rest = string.byteslice(i, string.bytesize - i).to_s.strip
+    rest.empty? || rest.getbyte(0) == 35
   end
 
   # The node that value starts, and the index of the line after it: a scalar
@@ -558,6 +558,7 @@ module YAML
     pos = start + 1
     depth = 0
     quote = 0   # the quote of the scalar that the line ends in
+    after = -1  # the index after the last quoted scalar
     breaks = 0
     i = li
     while i <= lines.size
@@ -580,6 +581,7 @@ module YAML
           end
           quote = 0
           pos = e
+          after = e + 1
         else
           c = out.getbyte(pos)
           if c == 34 || c == 39
@@ -594,7 +596,7 @@ module YAML
               raise SyntaxError, "found text after the #{close.chr} of a flow collection"
             end
             return [out.byteslice(0, pos + 1).to_s, i]
-          elsif c == 35 && blank?(out.getbyte(pos - 1))
+          elsif c == 35 && comment_opens?(out, pos, after)
             out = out.byteslice(0, pos).to_s.strip
             break
           end
@@ -628,6 +630,15 @@ module YAML
       out << text
     end
     [value, li]
+  end
+
+  # whether the # at i in a flow collection starts a comment, and is not a
+  # character of a plain scalar, as in [a#b]. after is the index after the last
+  # quoted scalar.
+  def self.comment_opens?(string, i, after)
+    c = string.getbyte(i - 1)
+    return i - 1 == after if c == 58 # the : of a quoted key
+    blank?(c) || flow_indicator?(c) || i == after
   end
 
   # The index of the bracket that closes the flow collection opening at
