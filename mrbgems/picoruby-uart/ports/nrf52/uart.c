@@ -1,22 +1,7 @@
 /*
- * nRF52 port: UARTE0 and UARTE1.
- *
- * UARTE is EasyDMA-driven, so it has no readable FIFO the way the RP2040
- * UART does. The receiver runs as a one-byte DMA that re-arms itself
- * through the ENDRX_STARTRX shortcut: every character raises ENDRX, the
- * handler copies it into the gem's ring, and the hardware is already
- * receiving the next one. That is the shape this contract wants -- the
- * shared layer owns the ring, the port only has to produce bytes.
- *
- * The cost is one interrupt per character, and a byte is lost if the
- * handler cannot read the landing buffer within one character time
- * (87 us at 115200, 8.7 us at 1 Mbaud). Fine for a console or a GPS
- * module, not for sustained high-rate bursts; a port that needs those
- * would have to double-buffer and count RXDRDY.
- *
- * Note this is a *peripheral* UART, unrelated to the console. On R2P2-nRF
- * the console is USB CDC and lives in the product's own HAL, so both
- * UARTE instances are free here.
+ * nRF52 port: UARTE0 and UARTE1, the peripheral UARTs, not the console.
+ * The receiver is a one-byte DMA re-armed by the ENDRX_STARTRX shortcut,
+ * so every character raises an interrupt; the README gives the limits.
  */
 
 #include <stdint.h>
@@ -44,17 +29,10 @@ static const IRQn_Type irq_numbers[UART_INSTANCE_COUNT] = {
   UARTE0_UART0_IRQn, UARTE1_IRQn
 };
 
-/* One landing byte per unit. EasyDMA writes here, so it must be RAM and
-   must outlive the transfer. */
+/* One landing byte per unit; EasyDMA writes it. */
 static volatile uint8_t rx_byte[UART_INSTANCE_COUNT];
 
-/*
- * A transmit buffer that is guaranteed to be in RAM. Unlike picoruby-i2c,
- * the UART glue hands RSTRING_PTR() straight through, so a string that
- * lives in flash would reach EasyDMA and transmit nothing useful. Copying
- * in chunks costs a memcpy per 64 bytes against 5.5 ms of line time at
- * 115200 -- not worth detecting the RAM case to avoid.
- */
+/* EasyDMA cannot read flash, and the glue passes RSTRING_PTR() through. */
 static uint8_t tx_chunk[UART_INSTANCE_COUNT][UART_TX_CHUNK_MAX];
 
 static bool opened[UART_INSTANCE_COUNT];
@@ -69,26 +47,16 @@ drain_rx(int unit_num)
   bool stored = false;
 
   while (nrf_uarte_event_check(uarte, NRF_UARTE_EVENT_ENDRX)) {
-    /*
-     * Read the byte first, then clear. Clearing first opens a window in
-     * which the shortcut's restart can land the next character and raise
-     * ENDRX again -- the loop would then read the same byte twice and
-     * invent a character that was never sent. Read-then-clear can only
-     * ever drop one, which is the honest failure for a receiver that
-     * fell a whole character time behind.
-     */
+    /* Read before clearing, or a byte landing in between is read twice. */
     uint8_t ch = rx_byte[unit_num];
     bool complete = (nrf_uarte_rx_amount_get(uarte) == 1);
     nrf_uarte_event_clear(uarte, NRF_UARTE_EVENT_ENDRX);
 
-    /* A transfer cut short by STOPRX reports fewer bytes than the buffer
-       holds; whatever is in the landing byte then is stale. */
+    /* Fewer than one byte means STOPRX cut it short: stale. */
     if (complete && rx && UART_pushBuffer(rx, ch)) {
       stored = true;
     }
   }
-  /* Signal once for the burst, and only when something is actually
-     there to read: a dropped byte is nothing new to drain. */
   if (stored) {
     UART_signal_rx(unit_num);
   }
@@ -118,12 +86,7 @@ UART_unit_name_to_unit_num(const char *name)
   return UART_ERROR_INVALID_UNIT;
 }
 
-/*
- * The baud rate register holds a pre-computed divisor, not a frequency,
- * so only the tabulated rates exist. Pick the nearest rather than
- * rounding one way: a UART link fails at roughly 2% error in either
- * direction, so being deliberately low is no safer than being high.
- */
+/* Only the tabulated rates exist; pick the nearest. */
 static nrf_uarte_baudrate_t
 baudrate_from_hz(uint32_t baudrate, uint32_t *actual)
 {
@@ -181,21 +144,12 @@ UART_open(int unit_num, uint32_t txd_pin, uint32_t rxd_pin)
     return;
   }
   if (txd_pin >= NUMBER_OF_PINS && rxd_pin >= NUMBER_OF_PINS) {
-    return;  /* a unit with neither direction has nothing to open */
+    return;
   }
 
   NRF_UARTE_Type *uarte = instances[unit_num];
 
-  /*
-   * Reopening applies new pins and format but must not start a second
-   * producer -- hence the split with producer_started below.
-   *
-   * Stopping the receiver takes more than STOPRX: the ENDRX_STARTRX
-   * shortcut would turn the ENDRX that STOPRX raises straight back into
-   * a restart, so the stop would not stick. Nordic's driver disables the
-   * short first for exactly this reason, then waits for RXTO before
-   * touching ENABLE.
-   */
+  /* Disable the shortcut before STOPRX, or the receiver restarts. */
   if (opened[unit_num]) {
     if (producer_started[unit_num]) {
       NVIC_DisableIRQ(irq_numbers[unit_num]);
@@ -208,15 +162,13 @@ UART_open(int unit_num, uint32_t txd_pin, uint32_t rxd_pin)
         }
       }
       nrf_uarte_event_clear(uarte, NRF_UARTE_EVENT_RXTO);
-      /* The stopped transfer leaves ENDRX set over a stale landing byte.
-         Drop both rather than let the handler deliver it again. */
+      /* Drop the stale byte the stopped transfer leaves. */
       nrf_uarte_event_clear(uarte, NRF_UARTE_EVENT_ENDRX);
     }
     nrf_uarte_disable(uarte);
   }
 
-  /* TXD idles high; driving it low would look like a start bit to the
-     device at the other end the moment the pin is configured. */
+  /* Set TXD high before driving it, so it does not look like a start bit. */
   if (txd_pin < NUMBER_OF_PINS) {
     nrf_gpio_pin_set(txd_pin);
     nrf_gpio_cfg_output(txd_pin);
@@ -228,12 +180,8 @@ UART_open(int unit_num, uint32_t txd_pin, uint32_t rxd_pin)
     (txd_pin < NUMBER_OF_PINS) ? txd_pin : NRF_UARTE_PSEL_DISCONNECTED,
     (rxd_pin < NUMBER_OF_PINS) ? rxd_pin : NRF_UARTE_PSEL_DISCONNECTED);
 
-  /*
-   * Baud rate and frame format go in before ENABLE. nrf_uarte_configure
-   * overwrites CONFIG wholesale, so it has to run before any format the
-   * caller set, and enabling the receiver before both are in place would
-   * put whatever is on the wire into the ring at the wrong settings.
-   */
+  /* Baud rate and format before ENABLE; nrf_uarte_configure overwrites
+     CONFIG, so it runs only on the first open. */
   if (current_baudrate[unit_num] == 0) {
     UART_set_baudrate(unit_num, DEFAULT_BAUDRATE);
   } else {
@@ -247,25 +195,18 @@ UART_open(int unit_num, uint32_t txd_pin, uint32_t rxd_pin)
   opened[unit_num] = true;
 
   if (rxd_pin < NUMBER_OF_PINS) {
-    /*
-     * One byte per DMA, re-armed in hardware. Setting the shortcut before
-     * the first STARTRX means there is never a gap where a character
-     * could arrive with no buffer pointed at it.
-     */
+    /* The shortcut is set before the first STARTRX. */
     nrf_uarte_rx_buffer_set(uarte, (uint8_t *)&rx_byte[unit_num], 1);
     nrf_uarte_shorts_enable(uarte, NRF_UARTE_SHORT_ENDRX_STARTRX);
     nrf_uarte_event_clear(uarte, NRF_UARTE_EVENT_ENDRX);
     nrf_uarte_int_enable(uarte, NRF_UARTE_INT_ENDRX_MASK);
-    /* Priority 6, matching app_timer and nrfx_usbd. The default of 0
-       would let a character interrupt preempt the USB stack. */
+    /* As app_timer and USBD, so a character does not preempt USB. */
     NVIC_SetPriority(irq_numbers[unit_num], 6);
     NVIC_ClearPendingIRQ(irq_numbers[unit_num]);
     NVIC_EnableIRQ(irq_numbers[unit_num]);
     nrf_uarte_task_trigger(uarte, NRF_UARTE_TASK_STARTRX);
     producer_started[unit_num] = true;
   } else {
-    /* Reopened with no RXD: leave the receiver stopped rather than
-       restarting it against a disconnected pin. */
     producer_started[unit_num] = false;
   }
 }
@@ -273,10 +214,7 @@ UART_open(int unit_num, uint32_t txd_pin, uint32_t rxd_pin)
 void
 UART_set_flow_control(int unit_num, bool cts, bool rts)
 {
-  /* Not supported. UARTE has hardware flow control, but this contract
-   * carries no CTS/RTS pin numbers and nRF52 has no fixed pins to fall
-   * back on -- every signal is routed by writing a pin into PSEL. There
-   * is nothing to enable. */
+  /* Not supported: the API carries no CTS/RTS pins. */
   (void)unit_num; (void)cts; (void)rts;
 }
 
@@ -286,9 +224,7 @@ UART_set_format(int unit_num, uint32_t data_bits, uint32_t stop_bits, uint8_t pa
   if (unit_num < 0 || UART_INSTANCE_COUNT <= unit_num) {
     return;
   }
-  /* UARTE frames 8 data bits and nothing else, and its parity is
-     even-or-none: PARITYTYPE does not exist on this part. Anything else
-     is left as it was rather than silently approximated. */
+  /* 8 data bits only, and no odd parity: leave the format unchanged. */
   if (data_bits != 8 || parity == PARITY_ODD) {
     return;
   }
@@ -300,8 +236,7 @@ UART_set_format(int unit_num, uint32_t data_bits, uint32_t stop_bits, uint8_t pa
   if (parity == PARITY_EVEN) {
     config |= (uint32_t)NRF_UARTE_PARITY_INCLUDED;
   }
-  /* The HAL's configure() only reaches parity and flow control, so the
-     stop-bit field is written directly. */
+  /* nrf_uarte_configure does not reach the stop bits. */
   config |= ((stop_bits == 2) ? UARTE_CONFIG_STOP_Two : UARTE_CONFIG_STOP_One)
             << UARTE_CONFIG_STOP_Pos;
   uarte->CONFIG = config;
@@ -310,17 +245,14 @@ UART_set_format(int unit_num, uint32_t data_bits, uint32_t stop_bits, uint8_t pa
 void
 UART_set_function(uint32_t pin)
 {
-  /* Not supported, and nothing to support: nRF52 has no per-pin function
-   * mux. The peripheral claims the pin through PSEL, which UART_open
-   * already did. */
+  /* No pin mux: UART_open routes the pins through PSEL. */
   (void)pin;
 }
 
 bool
 UART_is_writable(int unit_num)
 {
-  /* Writes block until EasyDMA reports the buffer sent, so a unit that is
-     open can always accept more. */
+  /* Writes block, so an open unit is always writable. */
   return (0 <= unit_num && unit_num < UART_INSTANCE_COUNT && opened[unit_num]);
 }
 
@@ -345,18 +277,11 @@ UART_write_blocking(int unit_num, const uint8_t *src, size_t len)
     nrf_uarte_tx_buffer_set(uarte, tx_chunk[unit_num], (uint8_t)chunk);
     nrf_uarte_task_trigger(uarte, NRF_UARTE_TASK_STARTTX);
 
-    /*
-     * Bounded so a unit whose TXD was never routed cannot wedge the VM.
-     * 64 bytes at the slowest rate this port offers (1200 baud) is about
-     * 530 ms; the budget is generous against that and irrelevant at any
-     * realistic rate.
-     */
+    /* Bounded, so an unrouted TXD cannot wedge the VM. */
     uint32_t budget = 40000000u;
     while (!nrf_uarte_event_check(uarte, NRF_UARTE_EVENT_ENDTX)) {
       if (budget-- == 0) {
-        /* Wait for the DMA to actually stop before returning: the next
-           call rewrites TXD.PTR, and EasyDMA must not still be reading
-           the chunk buffer when it does. */
+        /* Let the DMA stop before the buffer is reused. */
         nrf_uarte_event_clear(uarte, NRF_UARTE_EVENT_TXSTOPPED);
         nrf_uarte_task_trigger(uarte, NRF_UARTE_TASK_STOPTX);
         for (uint32_t g = 1000000u; g > 0; g--) {
@@ -369,12 +294,7 @@ UART_write_blocking(int unit_num, const uint8_t *src, size_t len)
       }
     }
     nrf_uarte_event_clear(uarte, NRF_UARTE_EVENT_ENDTX);
-    /*
-     * Stop the transmitter between chunks. UARTE keeps drawing current
-     * while TX is running -- Nordic triggers STOPTX on every ENDTX for
-     * that reason -- and leaving it live means a later disable tears down
-     * a running state machine.
-     */
+    /* Stop TX between chunks, as Nordic's driver does. */
     nrf_uarte_event_clear(uarte, NRF_UARTE_EVENT_TXSTOPPED);
     nrf_uarte_task_trigger(uarte, NRF_UARTE_TASK_STOPTX);
     for (uint32_t guard = 1000000u; guard > 0; guard--) {
@@ -390,8 +310,7 @@ UART_write_blocking(int unit_num, const uint8_t *src, size_t len)
 bool
 UART_is_readable(int unit_num)
 {
-  /* There is no readable FIFO to consult: EasyDMA has already moved every
-     received byte into the gem's ring, which the shared layer owns. */
+  /* Received bytes are already in the ring. */
   (void)unit_num;
   return false;
 }
@@ -399,8 +318,7 @@ UART_is_readable(int unit_num)
 size_t
 UART_read_nonblocking(int unit_num, uint8_t *dst, size_t len)
 {
-  /* Same reason as UART_is_readable: reads come from the ring, not from
-     the peripheral. */
+  /* Reads come from the ring. */
   (void)unit_num; (void)dst; (void)len;
   return 0;
 }
@@ -408,17 +326,14 @@ UART_read_nonblocking(int unit_num, uint8_t *dst, size_t len)
 void
 UART_break(int unit_num, uint32_t interval)
 {
-  /* Not supported: UARTE can only send a break by holding TXD low, and
-   * it offers no task to do so. Emulating it would mean unrouting the
-   * pin, driving it, and rerouting -- which races the receiver. */
+  /* Not supported: UARTE has no task to hold TXD low. */
   (void)unit_num; (void)interval;
 }
 
 void
 UART_flush(int unit_num)
 {
-  /* Writes are already blocking, so anything handed to this port has left
-     the shift register by the time the call returned. */
+  /* Writes already block. */
   (void)unit_num;
 }
 
@@ -428,8 +343,7 @@ UART_clear_rx_buffer(int unit_num)
   if (unit_num < 0 || UART_INSTANCE_COUNT <= unit_num) {
     return;
   }
-  /* The ring itself is the shared layer's to clear. All that belongs here
-     is the byte the DMA may have landed but the handler has not taken. */
+  /* The shared layer clears the ring; drop a byte not yet taken. */
   nrf_uarte_event_clear(instances[unit_num], NRF_UARTE_EVENT_ENDRX);
 }
 
