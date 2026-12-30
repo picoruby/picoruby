@@ -94,6 +94,7 @@ GPIO_set_dir(uint8_t pin, uint8_t dir)
 void
 GPIO_open_drain(uint8_t pin)
 {
+  if (NUMBER_OF_PINS <= pin) return;
   uint32_t pin_number = pin;
   NRF_GPIO_Type *reg = nrf_gpio_pin_port_decode(&pin_number);
   uint32_t cnf = reg->PIN_CNF[pin_number];
