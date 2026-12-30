@@ -107,9 +107,8 @@ pkey = MbedTLS::PKey.new
   which leaves the hardware's bias correction on. `MBEDTLS_ENTROPY_HARDWARE_ALT`
   is enabled, so this is the library's only entropy source.
 - The DTLS retransmission timer reads the wall clock through
-  `gettimeofday`, so it is exactly as good as the platform's clock. It
-  measures intervals with unsigned arithmetic and therefore survives a
-  wrapping clock, as long as a single timeout is shorter than the wrap
-  period.
+  `gettimeofday`, so it is exactly as good as the platform's clock. If the
+  clock is set back to before the time a running timer started, that timer
+  expires at once.
 - Hardware acceleration is not used. The nRF52840 has a CryptoCell CC310,
   but nothing here is routed through it yet.

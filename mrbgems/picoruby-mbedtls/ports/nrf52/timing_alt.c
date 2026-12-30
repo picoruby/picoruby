@@ -58,10 +58,8 @@ mbedtls_timing_get_delay(void *data)
     return -1;
   }
 
-  /* Unsigned elapsed, so a clock that wraps still yields the right
-     interval as long as the interval itself is shorter than the wrap.
-     DTLS timeouts are seconds; the shortest wrap on this platform is
-     several minutes. */
+  /* A clock set back to before start_ms makes this a huge number, so
+     the timer expires at once. */
   uint64_t elapsed = now_ms() - ctx->start_ms;
 
   if (elapsed >= ctx->fin_ms) {
