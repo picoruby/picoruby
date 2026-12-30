@@ -108,21 +108,22 @@ clock_start(void)
   clock_started = true;
 }
 
-/* Retry if the counter wraps between the two reads, and count an
-   overflow whose handler has not run yet. */
+/* Retry if the handler runs during the reads, and count an overflow
+   it has not handled yet. */
 static uint64_t
 ticks_now(void)
 {
   uint32_t overflows;
   uint32_t counter;
+  bool pending;
 
   do {
     overflows = rtc_overflows;
     counter = nrf_rtc_counter_get(NRF_RTC0);
+    pending = nrf_rtc_event_pending(NRF_RTC0, NRF_RTC_EVENT_OVERFLOW);
   } while (overflows != rtc_overflows);
 
-  if (nrf_rtc_event_pending(NRF_RTC0, NRF_RTC_EVENT_OVERFLOW) &&
-      counter < RTC_COUNTER_HALF) {
+  if (pending && counter < RTC_COUNTER_HALF) {
     overflows++;
   }
   return ((uint64_t)overflows << RTC_COUNTER_BITS) | counter;

@@ -139,7 +139,7 @@ Rules and fine print:
 - **nRF52** has no calendar peripheral and no backup domain, so
   `set_hwclock` / `get_hwclock` are a tick count on RTC0 with an epoch
   offset: accurate while the board runs, gone across a reset.
-  `get_hwclock` returns false until the clock has been set. RTC0 is used
+  `get_hwclock` raises `RuntimeError` until the clock has been set. RTC0 is used
   because RTC1 belongs to app_timer and RTC2 to OpenThread; a build with
   the SoftDevice cannot use it, since the SoftDevice reserves RTC0.
   `Machine.sleep` is not supported and raises.
