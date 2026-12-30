@@ -397,7 +397,7 @@ module YAML
           filled.push(false)
           keys.push(nil)
           li -= 1
-          lines[li] = " " * (indent + line_strip.length - value.length) + value
+          lines[li] = " " * (indent + line_strip.length - value.length) + value + space_at_end(line).to_s
         elsif block_header(value).nil? && mapping_item?(value)
           # `- key: value` opens a Hash item. Its other keys follow at
           # the column of this key, so the item stays on the stack at the
@@ -481,17 +481,139 @@ module YAML
     mapping_item?(string)
   end
 
-  # The node that value starts, and the index of the line after it: a block
-  # scalar goes on from lines[li], and any other value ends on its own line.
+  # The node that value starts, and the index of the line after it: a scalar
+  # may go on from lines[li], and a flow collection ends on its own line.
   # indent is the column of the key or the dash the node belongs to.
   def self.parse_node(value, lines, li, indent, anchors, aliases)
     header = block_header(value)
-    return [parse_value(value, anchors, aliases), li] unless header
+    unless header
+      value, li = join_lines(value, lines, li, indent)
+      return [parse_value(value, anchors, aliases), li]
+    end
     text, li = parse_block_scalar(header[2], lines, li, indent)
     text = decode_binary(text) if binary_tag?(header[1])
     anchor = header[0]
     anchors[anchor] = text if anchor
     [text, li]
+  end
+
+  # The plain or quoted scalar that value starts, as one line, and the index
+  # of the line after it.
+  def self.join_lines(value, lines, li, indent)
+    return [value, li] if lines.size <= li
+    start = 0 # of the scalar, after its anchor and its tag
+    n = value.bytesize
+    c = value.getbyte(0)
+    while c == 38 || c == 33 # & !
+      while start < n && c != 32 && c != 9
+        start += 1
+        c = value.getbyte(start)
+      end
+      while start < n && (c == 32 || c == 9)
+        start += 1
+        c = value.getbyte(start)
+      end
+    end
+    if c == 34 || c == 39 # " '
+      join_quoted(value, lines, li, start + 1, c)
+    elsif c.nil? || c == 91 || c == 123 || c == 42 || c == 35 # [ { * #
+      [value, li]
+    else
+      join_plain(value, lines, li, indent)
+    end
+  end
+
+  # What stands for the line break before a line of a scalar: a space, or a
+  # break for each empty line between
+  def self.fold(breaks)
+    breaks == 0 ? " " : "\n" * breaks
+  end
+
+  # A plain scalar goes on in the lines deeper than indent, up to a comment.
+  # A `key: value` cannot be in it, and is read as a line of its own.
+  def self.join_plain(value, lines, li, indent)
+    if 0 <= indent
+      # text at the column of indent ends it: the most common next line
+      c = lines[li].getbyte(indent)
+      return [value, li] if c && 32 < c
+    end
+    return [value, li] unless strip_comment(value) == value
+    out = "" << value
+    breaks = 0
+    i = li
+    while i < lines.size
+      line = lines[i]
+      i += 1
+      text = line.strip
+      if text.empty?
+        breaks += 1
+        next
+      end
+      break if text.getbyte(0) == 35 || count_leading_spaces(line) <= indent
+      break if indent < 0 && (document_marker?(line, "---") || document_marker?(line, "..."))
+      break if mapping_item?(text)
+      plain = strip_comment(text)
+      out << fold(breaks) << plain
+      breaks = 0
+      li = i
+      break unless plain == text
+    end
+    [out, li]
+  end
+
+  # A scalar in the quote q goes on to the line that closes it. value is
+  # returned as it is when none does, or when text follows the quote there: it
+  # may be the opening quote of another value.
+  def self.join_quoted(value, lines, li, start, q)
+    e = scan_quoted(value, start, q)
+    return [value, li] if 0 <= e
+    out = ""
+    text = value
+    line = lines[li - 1]
+    breaks = 0
+    i = li
+    while i <= lines.size
+      # a \ at the end escapes the space after it, or else the line break,
+      # and then neither of them is in the text
+      escaped = false
+      if e == -2
+        space = space_at_end(line)
+        if space
+          text += space
+        else
+          text = text.byteslice(0, text.bytesize - 1).to_s
+          escaped = true
+        end
+      end
+      out << text
+
+      text = ""
+      while text.empty?
+        return [value, li] if lines.size <= i
+        line = lines[i]
+        return [value, li] if document_marker?(line, "---") || document_marker?(line, "...")
+        i += 1
+        text = line.strip
+        breaks += 1 if text.empty?
+      end
+      out << fold(breaks) unless escaped && breaks == 0
+      breaks = 0
+      e = scan_quoted(text, 0, q)
+      if 0 <= e
+        rest = text.byteslice(e + 1, text.bytesize - e - 1).to_s.strip
+        return [value, li] unless rest.empty? || rest.start_with?("#")
+        return [out << text, i]
+      end
+    end
+    [value, li]
+  end
+
+  # The space or the tab that strip takes first from the end of line, and that
+  # a \ before it escapes; nil when there is none
+  def self.space_at_end(line)
+    c = line.getbyte(count_leading_spaces(line) + line.strip.bytesize)
+    return " " if c == 32
+    c == 9 ? "\t" : nil
   end
 
   # [anchor, tag, indicators] of the header of a block scalar, as in
@@ -715,7 +837,7 @@ module YAML
     return nil if value == "~"
     # :name is a Symbol; :8080 and ::1 stay Strings
     second = value.getbyte(1)
-    if first == 58 && second && !value.include?(" ") &&
+    if first == 58 && second && !value.include?(" ") && !value.include?("\n") &&
        (second == 95 || (65 <= second && second <= 90) || (97 <= second && second <= 122))
       return value.byteslice(1, value.bytesize - 1).to_s.to_sym
     end
@@ -896,8 +1018,13 @@ module YAML
   # the index of the quote that closes the quoted scalar string starts
   # with; nil when none does
   def self.quote_end(string)
-    q = string.getbyte(0)
-    i = 1
+    e = scan_quoted(string, 1, string.getbyte(0))
+    e < 0 ? nil : e
+  end
+
+  # the index of the quote q that closes a scalar whose text goes on at i;
+  # when none does, -1, or -2 if a \ escapes the end of the string
+  def self.scan_quoted(string, i, q)
     n = string.bytesize
     while i < n
       c = string.getbyte(i)
@@ -910,7 +1037,7 @@ module YAML
         i += 1
       end
     end
-    nil
+    n < i ? -2 : -1
   end
 
   # whether the text of a list item is a `key: value` or `key:` mapping

@@ -68,6 +68,7 @@ As in CRuby:
 - `---`, `...` and directives; the first document is loaded
 - A scalar or a flow collection as the whole document
 - Anchors (`&name`), aliases (`*name`) and `<<` merge keys (loading only)
+- Plain and quoted scalars of several lines (loading only)
 - Block scalars, `|` and `>`, with `-`, `+` and an indentation of `1` to `9`
   (loading only)
 - `!binary` and `!!binary` values, in Base64 (loading only)
@@ -76,8 +77,8 @@ As in CRuby:
 
 - This is a simple implementation, not complete YAML 1.2 spec
 - Designed to be small and simple, not fast or feature-complete
-- Does not support all YAML features (tags other than `!binary`, plain and
-  quoted scalars of several lines, etc.)
+- Does not support all YAML features (tags other than `!binary`, flow
+  collections of several lines, etc.)
 - The tables of tags and of domain types are not used to read a document:
   they are there for code that registers its classes and types in them. The
   block of a domain type is not called
