@@ -136,13 +136,15 @@ module JSON
     @max_nesting: Integer
     @allow_nan: bool
     @allow_trailing_comma: bool
+    @can_freeze: bool
     @freeze: bool
+    @on_load: untyped
 
-    def initialize: (String, ?bool symbolize_names, ?Integer max_nesting, ?bool allow_nan, ?bool allow_trailing_comma, ?bool freeze) -> void
+    def initialize: (String, ?bool symbolize_names, ?Integer max_nesting, ?bool allow_nan, ?bool allow_trailing_comma, ?bool freeze, ?untyped on_load) -> void
     def parse: () -> untyped
     private def parse_value: () -> untyped
     private def parse_nan: (String, Float) -> Float
-    private def parse_key: () -> (String | Symbol)
+    private def parse_key: () -> untyped
     private def check_nesting: (Integer) -> void
     private def parse_string: () -> String
     private def parse_number: () -> (Integer | Float)

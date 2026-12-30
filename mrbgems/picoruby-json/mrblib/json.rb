@@ -177,11 +177,13 @@ module JSON
   end
 
   # parse(source, symbolize_names: false, max_nesting: 100, allow_nan: false,
-  #   allow_trailing_comma: false, freeze: false) -> the value.
+  #   allow_trailing_comma: false, freeze: false, on_load: nil) -> the value.
   # max_nesting: false or 0 sets no limit. allow_nan: true reads NaN, Infinity
   # and -Infinity. allow_trailing_comma: true takes one ',' after the last
   # element of an Array or a Hash. freeze: true freezes the value and all that
-  # is in it, except on mruby/c, which cannot freeze an object. The other
+  # is in it, except on mruby/c, which cannot freeze an object. on_load: is
+  # called with each value, the inner ones and the keys first, and what it
+  # returns takes the place of the value. The other
   # options of CRuby's parse, such as create_additions, are accepted and ignored.
   def self.parse(json, opts = nil)
     parse_source(json, opts, 100, false)
@@ -198,24 +200,33 @@ module JSON
     symbolize = false
     trailing_comma = false
     freeze = false
+    on_load = nil #: untyped
     if opts.is_a?(Hash)
       symbolize = true if opts[:symbolize_names] || opts["symbolize_names"]
       max_nesting = opts[:max_nesting] || 0 if opts.has_key?(:max_nesting)
       allow_nan = opts[:allow_nan] ? true : false if opts.has_key?(:allow_nan)
       trailing_comma = true if opts[:allow_trailing_comma]
       freeze = true if opts[:freeze]
+      on_load = opts[:on_load]
     end
-    JSON::Parser.new(json, symbolize, max_nesting, allow_nan, trailing_comma, freeze).parse
+    JSON::Parser.new(json, symbolize, max_nesting, allow_nan, trailing_comma, freeze, on_load).parse
   end
 
   # load(source) -> the value, nil for nil or an empty source. Like parse!,
-  # it has no limit of the nesting, and reads NaN and Infinity.
+  # it has no limit of the nesting, and reads NaN and Infinity. proc is the
+  # on_load: of parse.
   def self.load(source, proc = nil, opts = nil)
+    if opts.nil? && proc.is_a?(Hash)
+      opts = proc
+      proc = nil
+    end
     source = source.read if source.respond_to?(:read)
-    return nil if source.nil? || source.to_s.strip.empty?
-    result = parse!(source, opts)
-    proc.call(result) if proc
-    result
+    source = 'null' if source.nil? || source.to_s.strip.empty?
+    if proc
+      options = {on_load: proc} #: Hash[untyped, untyped]
+      opts = opts ? options.merge(opts) : options
+    end
+    parse!(source, opts)
   end
 
   def self.[](object, opts = nil)
@@ -730,7 +741,7 @@ module JSON
     include JSON::Common
 
     def initialize(json, symbolize_names = false, max_nesting = 100, allow_nan = false,
-                   allow_trailing_comma = false, freeze = false)
+                   allow_trailing_comma = false, freeze = false, on_load = nil)
       @json = json
       @index = 0
       @symbolize_names = symbolize_names
@@ -738,7 +749,9 @@ module JSON
       @allow_nan = allow_nan
       @allow_trailing_comma = allow_trailing_comma
       # mruby/c has no freeze
-      @freeze = freeze && json.respond_to?(:freeze)
+      @can_freeze = json.respond_to?(:freeze) ? true : false
+      @freeze = freeze && @can_freeze
+      @on_load = on_load
     end
 
     # The whole source, with nothing but white space after the value
@@ -762,6 +775,7 @@ module JSON
       keys = [] #: Array[untyped]
       container = nil #: untyped
       key = nil #: untyped
+      closing = 93 # what ends the container: ']', or '}' of a Hash
       while true
         skip_whitespace
         byte = json.getbyte(@index)
@@ -777,6 +791,7 @@ module JSON
             keys.push(key)
             check_nesting(stack.size)
             container = value
+            closing = byte + 2
             key = byte == 123 ? parse_key : nil
             next
           end
@@ -806,25 +821,26 @@ module JSON
         # that the next value.
         while true
           value.freeze if @freeze
+          value = @on_load.call(value) if @on_load
           return value if container.nil?
-          if key
+          if closing == 125
             container[key] = value
           else
             container << value
           end
           skip_whitespace
-          closing = key ? 125 : 93 # '}', ']'
           if json.getbyte(@index) != closing
             expect(44) # ','
             skip_whitespace if @allow_trailing_comma
             unless @allow_trailing_comma && json.getbyte(@index) == closing
-              key = parse_key if key
+              key = parse_key if closing == 125
               break
             end
           end
           @index += 1
           value = container
           container = stack.pop
+          closing = container.is_a?(Hash) ? 125 : 93
           key = keys.pop
         end
       end
@@ -847,7 +863,12 @@ module JSON
       key = parse_string
       skip_whitespace
       expect(58) # ':'
-      @symbolize_names ? key.to_sym : key
+      name = @symbolize_names ? key.to_sym : key #: untyped
+      if @on_load
+        name.freeze if @can_freeze
+        name = @on_load.call(name)
+      end
+      name
     end
 
     # An empty Array or Hash is no level of its own, as in CRuby
