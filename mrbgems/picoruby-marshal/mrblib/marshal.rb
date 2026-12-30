@@ -44,14 +44,47 @@ module Marshal
   end
 
   # What load reads of an IO, by the position from where it began, as from a
-  # String
+  # String. It is what load reads of a String too when it has a proc or
+  # freeze:, for it carries them.
   class Source
-    def initialize(io)
+    attr_reader :proc
+    # The number of the object that _load made last
+    attr_accessor :made
+
+    def initialize(io, bytes = "")
       @io = io
-      @bytes = ""
+      @bytes = bytes
+      @proc = nil
+      @freeze = false
+      @done = {}
+      @made = 0
+    end
+
+    def hook(proc, freeze)
+      @proc = proc
+      # mruby/c has no freeze
+      @freeze = freeze && @bytes.respond_to?(:freeze) ? true : false
+    end
+
+    def hooked?
+      @proc || @freeze ? true : false
+    end
+
+    def freeze?
+      @freeze
+    end
+
+    # The numbers of the objects that are read to their end
+    def done(number)
+      @done[number] = true
+    end
+
+    def done?(number)
+      @done[number] ? true : false
     end
 
     def fill(size)
+      raise ArgumentError, "marshal data too short" if @io.nil? && @bytes.bytesize < size
       while @bytes.bytesize < size
         bytes = @io.read(size - @bytes.bytesize)
         raise EOFError, "end of file reached" if bytes.nil? || bytes.empty?
@@ -92,16 +125,30 @@ module Marshal
     # Do not load data from an untrusted source: the data names the classes
     # to allocate and the instance variables to set, and calls their
     # marshal_load or _load, as in CRuby. data is a String, or an IO, of
-    # which one object is read and no byte after it. CRuby's proc and freeze:
-    # are not taken.
-    def load(data) # steep:ignore MethodArityMismatch
+    # which one object is read and no byte after it.
+    #
+    # proc is called with each object, what is in it first, and what it
+    # returns takes the place of the object. freeze: true freezes all of them
+    # but classes and modules, before proc has them; it has no effect on
+    # mruby/c, which cannot freeze an object.
+    def load(data, proc = nil, opts = nil) # steep:ignore MethodArityMismatch
       # @type var data: untyped
+      # @type var proc: untyped
+      if opts.nil? && proc.is_a?(Hash)
+        opts = proc
+        proc = nil
+      end
+      freeze = opts && opts[:freeze] ? true : false
       unless data.is_a?(String)
         unless data.respond_to?(:getbyte) && data.respond_to?(:read)
           raise TypeError, "instance of IO needed"
         end
         data.binmode if data.respond_to?(:binmode)
         data = Source.new(data)
+      end
+      if proc || freeze
+        data = Source.new(nil, data) if data.is_a?(String)
+        data.hook(proc, freeze)
       end
       need(data, 2)
 
@@ -118,7 +165,8 @@ module Marshal
       # the objects, for '@': all but nil, true, false, symbols and the
       # Integers of an 'i' record
       objects = [] #: Array[untyped]
-      obj, pos = load_object(data, pos, symbols, objects)
+      hooked = hooked?(data)
+      obj, pos = hooked ? load_value(data, pos, symbols, objects) : load_object(data, pos, symbols, objects)
       obj
     end
 
@@ -486,6 +534,38 @@ module Marshal
       end
     end
 
+    def hooked?(data)
+      data.is_a?(Source) && data.hooked?
+    end
+
+    # load_object, and then the freeze: and the proc of load. Only a load that
+    # has one of them comes here.
+    def load_value(data, pos, symbols, objects)
+      start = pos
+      number = objects.size
+      obj, pos = load_object(data, pos, symbols, objects)
+      type = data.getbyte(start)
+      # CRuby's proc has a symbol once, but an object at each link to it. One
+      # that a link in itself refers to is not ready for it.
+      return [obj, pos] if type == 59   # ';'
+      if type == 64   # '@'
+        index, _ = decode_fixnum(data, start + 1)
+        return [obj, pos] unless data.done?(index)
+      else
+        if number < objects.size
+          # an object has its number before what is in it, but one that
+          # _load makes after it, whatever 'I' are around it
+          inner = start
+          inner += 1 while data.getbyte(inner) == 73   # 'I'
+          number = data.made if data.getbyte(inner) == 117   # 'u'
+          data.done(number)
+        end
+        obj.freeze if data.freeze? && type != 99 && type != 109   # 'c', 'm'
+      end
+      obj = data.proc.call(obj) if data.proc
+      [obj, pos]
+    end
+
     def load_object(data, pos, symbols, objects)
       need(data, pos + 1)
 
@@ -533,13 +613,15 @@ module Marshal
         name, pos = load_typed_symbol(data, pos, symbols, objects)
         obj = allocate(path_to_class(name))
         objects << obj
-        value, pos = load_object(data, pos, symbols, objects)
+        hooked = hooked?(data)
+        value, pos = hooked ? load_value(data, pos, symbols, objects) : load_object(data, pos, symbols, objects)
         obj.marshal_load(value)
         [obj, pos]
       when 117   # 'u'
         name, pos = load_typed_symbol(data, pos, symbols, objects)
         str, pos = load_string(data, pos)
         obj = load_userdef(path_to_class(name), str, {})
+        data.made = objects.size if data.is_a?(Source)
         objects << obj
         [obj, pos]
       when 99, 109   # 'c', 'm'
@@ -675,9 +757,10 @@ module Marshal
       len, pos = decode_length(data, pos)
       ary = [] #: Array[untyped]
       objects << ary
+      hooked = hooked?(data)
       i = 0
       while i < len
-        elem, pos = load_object(data, pos, symbols, objects)
+        elem, pos = hooked ? load_value(data, pos, symbols, objects) : load_object(data, pos, symbols, objects)
         ary << elem
         i += 1
       end
@@ -688,10 +771,11 @@ module Marshal
       len, pos = decode_length(data, pos)
       hash = {} #: Hash[untyped, untyped]
       objects << hash
+      hooked = hooked?(data)
       i = 0
       while i < len
-        key, pos = load_object(data, pos, symbols, objects)
-        value, pos = load_object(data, pos, symbols, objects)
+        key, pos = hooked ? load_value(data, pos, symbols, objects) : load_object(data, pos, symbols, objects)
+        value, pos = hooked ? load_value(data, pos, symbols, objects) : load_object(data, pos, symbols, objects)
         hash[key] = value
         i += 1
       end
@@ -750,10 +834,11 @@ module Marshal
       number = objects.size
       objects << obj
       count, pos = decode_fixnum(data, pos)
+      hooked = hooked?(data)
       i = 0
       while i < count
         ivar, pos = load_object(data, pos, symbols, objects)
-        value, pos = load_object(data, pos, symbols, objects)
+        value, pos = hooked ? load_value(data, pos, symbols, objects) : load_object(data, pos, symbols, objects)
         if obj.is_a?(Exception) && ivar == :mesg
           if value
             obj = obj.exception(value)     # another object
@@ -820,10 +905,13 @@ module Marshal
 
       count, pos = decode_fixnum(data, pos)
       ivars = {} #: Hash[Symbol, untyped]
+      hooked = hooked?(data)
+      # _load may make others for the variables
+      made = data.made if data.is_a?(Source)
       i = 0
       while i < count
         ivar, pos = load_typed_symbol(data, pos, symbols, objects)
-        value, pos = load_object(data, pos, symbols, objects)
+        value, pos = hooked ? load_value(data, pos, symbols, objects) : load_object(data, pos, symbols, objects)
         ivars[ivar.to_sym] = value
         i += 1
       end
@@ -831,8 +919,10 @@ module Marshal
       tag_encoding(obj, "UTF-8") if obj.is_a?(String) && ivars.has_key?(:E)
       if klass
         obj = load_userdef(klass, str, ivars)
+        made = objects.size
         objects << obj
       end
+      data.made = made || 0 if data.is_a?(Source)
       [obj, pos]
     end
   end
