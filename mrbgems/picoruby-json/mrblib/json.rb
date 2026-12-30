@@ -176,10 +176,13 @@ module JSON
     end
   end
 
-  # parse(source, symbolize_names: false, max_nesting: 100, allow_nan: false)
-  # -> the value. max_nesting: false or 0 sets no limit. allow_nan: true reads
-  # NaN, Infinity and -Infinity. The other options of CRuby's parse
-  # (create_additions, freeze) are accepted and ignored.
+  # parse(source, symbolize_names: false, max_nesting: 100, allow_nan: false,
+  #   allow_trailing_comma: false, freeze: false) -> the value.
+  # max_nesting: false or 0 sets no limit. allow_nan: true reads NaN, Infinity
+  # and -Infinity. allow_trailing_comma: true takes one ',' after the last
+  # element of an Array or a Hash. freeze: true freezes the value and all that
+  # is in it, except on mruby/c, which cannot freeze an object. The other
+  # options of CRuby's parse, such as create_additions, are accepted and ignored.
   def self.parse(json, opts = nil)
     parse_source(json, opts, 100, false)
   end
@@ -193,12 +196,16 @@ module JSON
   def self.parse_source(json, opts, max_nesting, allow_nan)
     raise TypeError, "no implicit conversion of nil into String" if json.nil?
     symbolize = false
+    trailing_comma = false
+    freeze = false
     if opts.is_a?(Hash)
       symbolize = true if opts[:symbolize_names] || opts["symbolize_names"]
       max_nesting = opts[:max_nesting] || 0 if opts.has_key?(:max_nesting)
       allow_nan = opts[:allow_nan] ? true : false if opts.has_key?(:allow_nan)
+      trailing_comma = true if opts[:allow_trailing_comma]
+      freeze = true if opts[:freeze]
     end
-    JSON::Parser.new(json, symbolize, max_nesting, allow_nan).parse
+    JSON::Parser.new(json, symbolize, max_nesting, allow_nan, trailing_comma, freeze).parse
   end
 
   # load(source) -> the value, nil for nil or an empty source. Like parse!,
@@ -722,12 +729,16 @@ module JSON
   class Parser
     include JSON::Common
 
-    def initialize(json, symbolize_names = false, max_nesting = 100, allow_nan = false)
+    def initialize(json, symbolize_names = false, max_nesting = 100, allow_nan = false,
+                   allow_trailing_comma = false, freeze = false)
       @json = json
       @index = 0
       @symbolize_names = symbolize_names
       @max_nesting = max_nesting
       @allow_nan = allow_nan
+      @allow_trailing_comma = allow_trailing_comma
+      # mruby/c has no freeze
+      @freeze = freeze && json.respond_to?(:freeze)
     end
 
     # The whole source, with nothing but white space after the value
@@ -794,6 +805,7 @@ module JSON
         # Put the value where it belongs. One that ends its container makes
         # that the next value.
         while true
+          value.freeze if @freeze
           return value if container.nil?
           if key
             container[key] = value
@@ -801,10 +813,14 @@ module JSON
             container << value
           end
           skip_whitespace
-          if json.getbyte(@index) != (key ? 125 : 93) # '}', ']'
+          closing = key ? 125 : 93 # '}', ']'
+          if json.getbyte(@index) != closing
             expect(44) # ','
-            key = parse_key if key
-            break
+            skip_whitespace if @allow_trailing_comma
+            unless @allow_trailing_comma && json.getbyte(@index) == closing
+              key = parse_key if key
+              break
+            end
           end
           @index += 1
           value = container
