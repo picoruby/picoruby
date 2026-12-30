@@ -551,8 +551,10 @@ module Marshal
       else
         if number < objects.size
           # an object has its number before what is in it, but one that
-          # _load makes after it
-          number = objects.size - 1 if type == 117 || (type == 73 && data.getbyte(start + 1) == 117)
+          # _load makes after it, whatever 'I' are around it
+          inner = start
+          inner += 1 while data.getbyte(inner) == 73   # 'I'
+          number = objects.size - 1 if data.getbyte(inner) == 117   # 'u'
           data.done(number)
         end
         obj.freeze if data.freeze? && type != 99 && type != 109   # 'c', 'm'

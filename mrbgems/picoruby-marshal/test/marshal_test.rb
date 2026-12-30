@@ -868,4 +868,17 @@ class MarshalTest < Picotest::Test
     assert_true(point.frozen?)
     assert_true(point.x.frozen?)
   end
+
+  # An object that _load makes has its number after its instance variables,
+  # and a link to it calls the proc again
+  def test_marshal_load_proc_and_a_link_to_what_load_made
+    count = 0
+    number = Proc.new { |obj| obj.is_a?(Word) ? count += 1 : obj }
+    # [word, a link to it], where word has an instance variable [0]
+    ivar = ":\x07@v[\x06i\x00"
+    name = "u:#{(Word.to_s.bytesize + 5).chr}#{Word}\x06w"
+    assert_equal([1, 2], Marshal.load("\x04\x08[\x07I#{name}\x06#{ivar}@\x07", number))
+    count = 0
+    assert_equal([1, 2], Marshal.load("\x04\x08[\x07II#{name}\x06#{ivar}\x00@\x07", number))
+  end
 end
