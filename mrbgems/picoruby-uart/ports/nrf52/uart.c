@@ -225,7 +225,8 @@ UART_set_format(int unit_num, uint32_t data_bits, uint32_t stop_bits, uint8_t pa
     return;
   }
   /* 8 data bits only, and no odd parity: leave the format unchanged. */
-  if (data_bits != 8 || parity == PARITY_ODD) {
+  if (data_bits != 8 || (stop_bits != 1 && stop_bits != 2) ||
+      (parity != PARITY_NONE && parity != PARITY_EVEN)) {
     return;
   }
 
