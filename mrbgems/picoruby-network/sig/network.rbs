@@ -2,9 +2,6 @@ module Network
   class ConnectTimeout < RuntimeError
   end
 
-  # The Thread link (OpenThread) on nRF52.
-  Thread: untyped
-
   type wifi_t = (::CYW43 | ::ESP32::WiFi)
   class WiFi
     # Mirrors CYW43::Auth and ESP32::WiFi::Auth. The values differ between

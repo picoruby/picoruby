@@ -16,14 +16,6 @@ module Network
       ConnectTimeout = ESP32::ConnectTimeout
     rescue LoadError # Only LoadError should be rescued
     end
-  when "NRF52"
-    begin
-      require "openthread"
-      # Beside WiFi, not in its place: a Thread mesh has no SSID or IPv4.
-      Thread = OpenThread
-      ConnectTimeout = OpenThread::ConnectTimeout
-    rescue LoadError # Only LoadError should be rescued
-    end
   when "POSIX"
     # no-op. Calling Network:WiFi raises error
   else

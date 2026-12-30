@@ -32,13 +32,8 @@ sock.close
   be decoded first.
 - `role` is one of `:disabled`, `:detached`, `:child`, `:router` and
   `:leader`. `attached?` is true for the last three.
-
-## Network::Thread
-
-On nRF52, `require 'network'` defines `Network::Thread` as `OpenThread`.
-It stands beside `Network::WiFi`, not in its place, because a Thread mesh
-has no SSID, DHCP or IPv4. The `ifconfig` shell command shows the role and
-the addresses of the Thread link.
+- The `ifconfig` shell command shows the role and the addresses of the
+  Thread link.
 
 ## UDP
 

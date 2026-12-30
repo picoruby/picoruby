@@ -1,27 +1,19 @@
 # ifconfig - display network interface configuration
 
 begin
-  require 'network'
+  require 'openthread'
+  thread = true
 rescue LoadError
-  puts "Network interface not available"
-  return
-end
-
-# picoruby-network defines Network::Thread or Network::WiFi, not both.
-# A rescue, because const_defined? needs picoruby-metaprog.
-thread = begin
-  Network::Thread
-rescue NameError
-  nil
+  thread = false
 end
 
 if thread
   puts "Link: Thread"
-  puts "  Role: #{thread.role}"
-  if thread.attached?
+  puts "  Role: #{OpenThread.role}"
+  if OpenThread.attached?
     puts "  Status: UP"
-    puts "  Mesh-local EID: #{thread.eid || 'unassigned'}"
-    addresses = thread.addresses
+    puts "  Mesh-local EID: #{OpenThread.eid || 'unassigned'}"
+    addresses = OpenThread.addresses
     if addresses.empty?
       puts "  Addresses: none"
     else
@@ -39,14 +31,10 @@ if thread
   return
 end
 
-wifi = begin
-  Network::WiFi
-rescue NameError
-  nil
-end
-
-unless wifi
-  puts "No network link on this platform"
+begin
+  require 'network'
+rescue LoadError
+  puts "Network interface not available"
   return
 end
 
