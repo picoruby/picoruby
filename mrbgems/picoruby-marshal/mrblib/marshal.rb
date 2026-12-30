@@ -554,7 +554,13 @@ module Marshal
           # _load makes after it, whatever 'I' are around it
           inner = start
           inner += 1 while data.getbyte(inner) == 73   # 'I'
-          number = objects.size - 1 if data.getbyte(inner) == 117   # 'u'
+          if data.getbyte(inner) == 117   # 'u'
+            # the instance variables of an outer 'I' come after it
+            first = number
+            number = objects.size - 1
+            id = obj.object_id
+            number -= 1 while first < number && objects[number].object_id != id
+          end
           data.done(number)
         end
         obj.freeze if data.freeze? && type != 99 && type != 109   # 'c', 'm'

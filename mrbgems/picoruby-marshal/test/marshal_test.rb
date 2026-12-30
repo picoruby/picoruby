@@ -880,5 +880,7 @@ class MarshalTest < Picotest::Test
     assert_equal([1, 2], Marshal.load("\x04\x08[\x07I#{name}\x06#{ivar}@\x07", number))
     count = 0
     assert_equal([1, 2], Marshal.load("\x04\x08[\x07II#{name}\x06#{ivar}\x00@\x07", number))
+    count = 0
+    assert_equal([1, 2], Marshal.load("\x04\x08[\x07II#{name}\x06#{ivar}\x06:\x07@w[\x00@\x07", number))
   end
 end
