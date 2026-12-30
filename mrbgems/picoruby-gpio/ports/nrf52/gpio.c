@@ -86,7 +86,7 @@ GPIO_set_dir(uint8_t pin, uint8_t dir)
 
 /*
  * Standard '0', disconnect '1' -- the pin drives low and floats high,
- * so an external pull-up sets the idle level. Read-modify-write rather
+ * so a pull-up sets the idle level. Read-modify-write rather
  * than nrf_gpio_cfg(), which rewrites the whole PIN_CNF: mrblib calls
  * open_drain after set_dir and the pulls, and a full rewrite would
  * silently drop them.
@@ -104,16 +104,30 @@ GPIO_open_drain(uint8_t pin)
   reg->PIN_CNF[pin_number] = cnf;
 }
 
+/* Read-modify-write too, so the direction set before stays as it is. */
+static void
+set_pull(uint8_t pin, nrf_gpio_pin_pull_t pull)
+{
+  if (NUMBER_OF_PINS <= pin) return;
+  uint32_t pin_number = pin;
+  NRF_GPIO_Type *reg = nrf_gpio_pin_port_decode(&pin_number);
+  uint32_t cnf = reg->PIN_CNF[pin_number];
+
+  cnf &= ~(uint32_t)GPIO_PIN_CNF_PULL_Msk;
+  cnf |= (uint32_t)pull << GPIO_PIN_CNF_PULL_Pos;
+  reg->PIN_CNF[pin_number] = cnf;
+}
+
 void
 GPIO_pull_up(uint8_t pin)
 {
-  nrf_gpio_cfg_input(pin, NRF_GPIO_PIN_PULLUP);
+  set_pull(pin, NRF_GPIO_PIN_PULLUP);
 }
 
 void
 GPIO_pull_down(uint8_t pin)
 {
-  nrf_gpio_cfg_input(pin, NRF_GPIO_PIN_PULLDOWN);
+  set_pull(pin, NRF_GPIO_PIN_PULLDOWN);
 }
 
 int
