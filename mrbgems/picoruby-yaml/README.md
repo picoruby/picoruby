@@ -68,6 +68,7 @@ As in CRuby:
 - `---`, `...` and directives; the first document is loaded
 - A scalar or a flow collection as the whole document
 - Anchors (`&name`), aliases (`*name`) and `<<` merge keys (loading only)
+- A key that is the text `<<`, quoted or as `!!str <<`, which merges nothing
 - Plain and quoted scalars and flow collections of several lines (loading only)
 - Block scalars, `|` and `>`, with `-`, `+` and an indentation of `1` to `9`
   (loading only)

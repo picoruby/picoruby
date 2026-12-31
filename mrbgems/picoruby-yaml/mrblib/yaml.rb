@@ -333,6 +333,7 @@ module YAML
       while indent <= indent_stack.last && 1 < stack.size
         break if is_list_item && by_key.last && indent == indent_stack.last
         replace_container(stack, keys, anchors, nil) unless filled.last
+        merge_container(stack, keys)
         indent_stack.pop
         by_key.pop
         filled.pop
@@ -364,11 +365,7 @@ module YAML
         end
         node, li = parse_node(line_strip, lines, li, indent_stack.last, anchors, aliases)
         replace_container(stack, keys, anchors, node)
-        parent = stack[-2]
-        if parent.is_a?(Hash) && parent.has_key?("<<") && parent["<<"].object_id == node.object_id
-          parent.delete("<<")
-          assign(parent, "<<", node)
-        end
+        merge_container(stack, keys)
         indent_stack.pop
         by_key.pop
         filled.pop
@@ -427,7 +424,7 @@ module YAML
           anchor = anchor_only(item_value)
           if item_value.nil? || item_value.empty? || anchor
             nested = {} #: Hash[untyped, untyped]
-            new_item[item_key] = nested
+            new_item[item_key] = nested unless item_key == MERGE_KEY
             anchors[anchor] = nested if anchor
             stack.push(nested)
             indent_stack.push(key_indent)
@@ -447,7 +444,7 @@ module YAML
         anchor = anchor_only(value)
         if value.nil? || value.empty? || anchor
           new_item = {} #: Hash[untyped, untyped]
-          current_object[key] = new_item
+          current_object[key] = new_item unless key == MERGE_KEY
           anchors[anchor] = new_item if anchor
           stack.push(new_item)
           indent_stack.push(indent)
@@ -464,6 +461,7 @@ module YAML
     return nil if empty
     while 1 < stack.size
       replace_container(stack, keys, anchors, nil) unless filled.last
+      merge_container(stack, keys)
       filled.pop
       keys.pop
       stack.pop
@@ -1008,7 +1006,7 @@ module YAML
     if 1 < stack.size
       parent = stack[-2]
       if parent.is_a?(Hash)
-        parent[keys[-1]] = node
+        parent[keys[-1]] = node unless keys[-1] == MERGE_KEY
       elsif parent.is_a?(Array)
         parent[parent.size - 1] = node
       end
@@ -1032,20 +1030,46 @@ module YAML
     end
   end
 
-  # hash[key] = value, except that a << key merges the Hash it is given,
+  # The container on top of the stack is read: merge it into the Hash it is
+  # in, if its key is a merge key. It was not put there before, where an
+  # alias in it could see it.
+  def self.merge_container(stack, keys)
+    assign(stack[-2], MERGE_KEY, stack[-1]) if keys.last == MERGE_KEY
+  end
+
+  # What a plain << reads as while a document is parsed. Any other key is a
+  # String, and so is a << that is quoted or has the tag !!str.
+  MERGE_KEY = :<<
+
+  def self.all_hashes?(list)
+    i = 0
+    size = list.size
+    while i < size
+      return false unless list[i].is_a?(Hash)
+      i += 1
+    end
+    true
+  end
+
+  # hash[key] = value, except that a merge key merges the Hash it is given,
   # or each Hash of a list of them, the first one winning, into hash
   def self.assign(hash, key, value)
-    if key == "<<" && value.is_a?(Hash)
-      hash.merge!(value)
-    elsif key == "<<" && value.is_a?(Array)
+    if key != MERGE_KEY
+      hash[key] = value
+    elsif value.is_a?(Hash)
+      # an alias can name hash itself: that changes nothing
+      hash.merge!(value) unless hash.object_id == value.object_id
+    elsif value.is_a?(Array) && all_hashes?(value)
+      # into another Hash first, as one of them can be hash itself
+      merged = {} #: Hash[untyped, untyped]
       i = value.size - 1
       while 0 <= i
-        item = value[i]
-        hash.merge!(item) if item.is_a?(Hash)
+        merged.merge!(value[i])
         i -= 1
       end
-    else
-      hash[key] = value
+      hash.merge!(merged)
+    else # nothing to merge
+      hash["<<"] = value
     end
   end
 
@@ -1150,7 +1174,11 @@ module YAML
         key = keys[ki]
         value = object[key]
         key = key.to_s if key.is_a?(Symbol) # a key loads as a String
-        key = quote(key) if key.is_a?(String) && !plain_key?(key)
+        if key == "<<" # no merge key
+          key = '!!str "<<"'
+        elsif key.is_a?(String) && !plain_key?(key)
+          key = quote(key)
+        end
         yaml << "#{' ' * indent}#{key}:"
         if value.nil?
           yaml << " null\n"
@@ -1285,7 +1313,11 @@ module YAML
       end
     end
     key = key.strip
-    key = parse_value(key).to_s if quoted?(key)
+    if quoted?(key)
+      key = parse_value(key).to_s
+    elsif key == "<<"
+      key = MERGE_KEY
+    end
     [key, value&.strip]
   end
 
@@ -1518,26 +1550,30 @@ module YAML
   end
 
   def self.assign_pair(hash, key, value, anchors, aliases)
-    key = parse_key(key, anchors, aliases)
+    key = parse_key(key, anchors, aliases) if key.is_a?(String)
     assign(hash, key, value.empty? ? nil : parse_value(value, anchors, aliases))
   end
 
-  # A key is a String, without its tag; its anchor names the value it reads as
+  # A key is a String, without its tag, or MERGE_KEY; its anchor names the
+  # value it reads as
   def self.parse_key(key, anchors, aliases)
     start = node_start(key)
     if 0 < start
+      text = false
       names = key.byteslice(0, start).to_s.split(" ")
       # for the anchor, or the text of a !binary key
       node = parse_value(key, anchors, aliases) if key.getbyte(0) == 38 || 1 < names.size || binary_tag?(names[0])
       i = 0
       while i < names.size
         return node.to_s if binary_tag?(names[i])
+        text = true if names[i] == "!!str"
         i += 1
       end
       key = key.byteslice(start, key.bytesize - start).to_s
+      return key if text && key == "<<"
     end
     return parse_value(key, anchors, aliases).to_s if quoted?(key) || key.getbyte(0) == 42 # *
-    key
+    key == "<<" ? MERGE_KEY : key
   end
 
   # The UTF-8 character of codepoint cp. On mruby, Integer#chr gives a binary
