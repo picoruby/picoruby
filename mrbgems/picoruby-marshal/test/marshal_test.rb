@@ -390,15 +390,33 @@ class MarshalTest < Picotest::Test
     assert_equal [time, "a", { "at" => time }], Marshal.load(Marshal.dump([time, "a", { "at" => time }]))
   end
 
-  # with nanoseconds, which Time here does not keep
   def test_marshal_load_time_dumped_by_cruby
     return unless objects?
     data = "\x04\x08Iu:\x09Time\x0D\xD6\xE9\x1E\xC0@\xE2A5\x09:\x0Dnano_numi\x02\x15\x03:\x0Dnano_deni\x06" \
            ":\x0Dsubmicro\"\x07x\x90:\x09zoneI\"\x08UTC\x06:\x06EF"
     time = Marshal.load(data)
     assert_equal 1700000000, time.to_i
-    assert_equal 123456, time.usec
+    assert_equal 123456789, time.nsec
     assert_equal true, time.utc?
+  end
+
+  # the bytes are CRuby's
+  def test_marshal_time_with_nanoseconds
+    return unless objects?
+    zero = "\x04\x08Iu:\x09Time\x0D\x20\x80\x11\xC0\x00\x00\x00\x00\x09:\x0Dnano_num"
+    rest = ":\x09zoneI\"\x08UTC\x06:\x06EF"
+    assert_equal (zero + "i\x0A:\x0Dnano_deni\x06:\x0Dsubmicro\"\x07\x00P" + rest).bytes,
+                 Marshal.dump(Time.at(0, 5, :nsec).utc).bytes
+    assert_equal (zero + "i\x7D:\x0Dnano_deni\x06:\x0Dsubmicro\"\x06\x12" + rest).bytes,
+                 Marshal.dump(Time.at(0, 120, :nsec).utc).bytes
+    [Time.at(1700000000, 123456789, :nsec).utc, Time.at(-5, 1, :nsec).getlocal(32400)].each do |time|
+      s = "s"
+      loaded = Marshal.load(Marshal.dump([time, s, s, time]))
+      assert_equal [time, s, s, time], loaded
+      assert_equal time.nsec, loaded[0].nsec
+      assert_equal loaded[1].object_id, loaded[2].object_id
+      assert_equal loaded[0].object_id, loaded[3].object_id
+    end
   end
 
   class Same

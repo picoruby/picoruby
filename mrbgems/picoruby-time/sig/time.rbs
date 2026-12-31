@@ -50,6 +50,7 @@ class Time
     def to_i: () -> Integer
   end
 
+  def __add_nsec: (Integer nsec) -> Time
   module Strftime : _StrftimeFields
     def strftime: (String fmt) -> String
     def __strftime_num: (Integer value, Integer default_width, String default_pad, String? pad, Integer? width) -> String

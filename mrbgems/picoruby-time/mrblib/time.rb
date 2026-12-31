@@ -56,10 +56,6 @@ class Time
   alias day mday
   alias month mon
 
-  def nsec
-    usec * 1000
-  end
-
   alias tv_sec to_i
   alias tv_usec usec
   alias tv_nsec nsec
@@ -67,7 +63,7 @@ class Time
   # the exact time in seconds, which to_f rounds
   def to_r
     raise NotImplementedError, "Time#to_r needs Rational" unless Object.const_defined?(:Rational)
-    Rational(to_i, 1) + Rational(usec, 1000000)
+    Rational(to_i, 1) + Rational(nsec, 1000000000)
   end
 
   # "Tue Mar  4 05:06:07 2025"
@@ -77,9 +73,9 @@ class Time
   alias asctime ctime
 
   def subsec
-    u = usec
-    return 0 if u == 0
-    Object.const_defined?(:Rational) ? Rational(u, 1000000) : u / 1000000.0
+    n = nsec
+    return 0 if n == 0
+    Object.const_defined?(:Rational) ? Rational(n, 1000000000) : n / 1000000000.0
   end
 
   def to_a
@@ -108,17 +104,16 @@ class Time
   end
 
   def __adjust(digits, how)
-    return self if digits >= 6
-    scale = 10 ** (6 - digits) #: Integer
-    us = usec
-    rem = us % scale
+    return self if 9 <= digits
+    scale = 10 ** (9 - digits) #: Integer
+    rem = nsec % scale
     return self if rem == 0
     delta = case how
             when :floor then -rem
             when :ceil then scale - rem
             else (rem * 2 >= scale ? scale - rem : -rem)
             end
-    self + delta / 1000000.0
+    __add_nsec(delta)
   end
 
   # "2025-03-04T05:06:07+09:00", with `digits` decimals of a second

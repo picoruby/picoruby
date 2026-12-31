@@ -948,4 +948,115 @@ class TimeTest < Picotest::Test
     assert_raise(ArgumentError) { Time.new(s, digits: 3) }
     assert_raise(ArgumentError) { Time.at(0, precision: 3) }
   end
+
+  def test_nanoseconds
+    t = Time.at(1, 123_456_789, :nsec)
+    assert_equal [123_456_789, 123_456, 123_456_789], [t.nsec, t.usec, t.tv_nsec]
+    # floored, as to_i and usec are
+    t = Time.at(0, -1, :nsec)
+    assert_equal [-1, 999_999, 999_999_999], [t.to_i, t.usec, t.nsec]
+    assert_equal 1500, Time.at(0, 1.5).nsec
+    assert_equal 1_500_000, Time.at(0, 1.5, :millisecond).nsec
+    assert_equal 1, Time.at(0, 1.5, :nsec).nsec
+    assert_equal 123_456, Time.utc(2000, 1, 1, 0, 0, 0, 123.456).nsec
+    assert_equal 123_456_789, Time.new("2000-01-02 03:04:05.1234567899").nsec
+    assert_equal 123_456_700, Time.new("2000-01-02 03:04:05.123456789", precision: 7).nsec
+  end
+
+  def test_nanoseconds_are_kept
+    t = Time.at(1, 123_456_789, :nsec)
+    assert_equal 123_456_789, Time.at(t).nsec
+    assert_equal 123_456_789, t.dup.nsec
+    assert_equal 123_456_789, t.getutc.nsec
+    assert_equal 123_456_789, t.getlocal("+09:00").nsec
+    assert_equal 123_456_789, (t + 1).nsec
+    assert_equal 123_456_789, (t - 2).nsec
+    assert_equal "1970-01-01 00:00:01.123456789 UTC", t.getutc.inspect
+    assert_equal "1970-01-01 00:00:01.00000001 UTC", Time.at(1, 10, :nsec).getutc.inspect
+    assert_equal "123456789", t.strftime("%N")
+    assert_equal "1970-01-01T00:00:01.123456789Z", t.getutc.iso8601(9)
+  end
+
+  def test_nanoseconds_count_in_a_comparison
+    a = Time.at(1, 1, :nsec)
+    b = Time.at(1, 2, :nsec)
+    assert_equal [-1, 1, 0], [a <=> b, b <=> a, a <=> Time.at(1, 1, :nsec)]
+    assert_false a == b
+    assert_false a.eql?(b)
+    assert_true a.eql?(Time.at(1, 1, :nsec))
+    assert_equal a.hash, Time.at(1, 1, :nsec).hash
+    assert_false a.hash == b.hash
+  end
+
+  def test_nanoseconds_in_a_float
+    assert_equal 1.123456789, Time.at(1, 123_456_789, :nsec).to_f
+    assert_equal(-0.000000001, Time.at(0, -1, :nsec).to_f)
+    a = Time.at(0, 1, :nsec)
+    b = Time.at(86399, 999_999_999, :nsec)
+    assert_equal 86399.999999998, b - a
+    assert_equal(-86399.999999998, a - b)
+    assert_equal 0.000000001, Time.at(0, 2, :nsec) - a
+  end
+
+  # a Float counts by its exact value, floored to the nanosecond
+  def test_a_float_is_exact
+    assert_equal 699_999_999, Time.at(1.7).nsec
+    assert_equal 100_000_000, Time.at(0.1).nsec
+    assert_equal 899_999_999, Time.at(-0.1).nsec
+    assert_equal 248_999, Time.at(249 / 1000000.0).nsec
+    assert_equal 699_999_999, (Time.at(0) + 0.7).nsec
+    assert_equal 700_000_000, (Time.at(1) - 0.3).nsec
+    assert_equal 699_999_999, Time.utc(2000, 1, 1, 0, 0, 1.7).nsec
+    assert_equal 0, Time.at(1.0e-20).nsec
+    assert_equal [-1, 999_999_999], [Time.at(-1.0e-20).to_i, Time.at(-1.0e-20).nsec]
+  end
+
+  def test_round_floor_ceil_to_the_nanosecond
+    t = Time.at(1, 123_456_785, :nsec)
+    assert_equal [123_456_790, 123_456_780, 123_456_790], [t.round(8).nsec, t.floor(8).nsec, t.ceil(8).nsec]
+    assert_equal [123_456_785, 123_457_000], [t.round(9).nsec, t.round(6).nsec]
+    t = Time.at(1, 999_999_999, :nsec).getlocal("+09:00").round
+    assert_equal [2, 0, 32400], [t.to_i, t.nsec, t.utc_offset]
+  end
+
+  def test_nanoseconds_of_a_rational
+    skip "no Rational in this build" unless Object.const_defined?(:Rational) && respond_to?(:Rational, true)
+    assert_equal 333_333_333, Time.at(Rational(1, 3)).nsec
+    assert_equal 666_666_666, (Time.at(1) - Rational(1, 3)).nsec
+    assert_equal 333, Time.at(0, Rational(1, 3)).nsec
+    assert_equal 999_999_999, Time.utc(2000, 1, 1, 0, 0, 0, Rational(999_999_999, 1000)).nsec
+    assert_equal 1, Time.utc(2000, 1, 1, 0, 0, Rational(1, 1_000_000_000)).nsec
+    t = Time.at(1, 123_456_789, :nsec)
+    assert_equal Rational(1_123_456_789, 1_000_000_000), t.to_r
+    assert_equal Rational(123_456_789, 1_000_000_000), t.subsec
+  end
+
+  # past the 292 years that 64 bits of nanoseconds have
+  def test_nanoseconds_in_a_float_far_from_1970
+    assert_equal 10000000000.000002, Time.at(10_000_000_000, 1_999, :nsec).to_f
+    assert_equal(-9999999999.999998, Time.at(-10_000_000_000, 1_999, :nsec).to_f)
+    assert_equal 10000000001.0, Time.at(10_000_000_001).to_f
+  end
+
+  # the two together are floored, not each
+  def test_at_with_two_fractions
+    assert_equal 0, Time.at(0.5e-9, -0.5, :nsec).nsec
+    assert_equal 700_000_299, Time.at(1.7, 0.3).nsec
+    assert_equal 700_299_999, Time.at(1.7, 0.3, :millisecond).nsec
+  end
+
+  def test_microseconds_replace_the_fraction_of_the_second
+    t = Time.utc(2000, 1, 1, 0, 0, 0.6, 500000)
+    assert_equal [946684800, 0, 500_000_000], [t.to_i, t.sec, t.nsec]
+    t = Time.utc(2000, 1, 1, 0, 0, 0.999999999, 0.001)
+    assert_equal [946684800, 0, 1], [t.to_i, t.sec, t.nsec]
+    assert_equal 599_999_999, Time.utc(2000, 1, 1, 0, 0, 0.6, nil).nsec
+  end
+
+  def test_nanoseconds_at_the_first_time
+    first = Time.at(-9_223_372_036_854, -775_808)
+    t = Time.at(-9_223_372_036_854, -775_807.5) - 0.0000005
+    assert_equal [-9_223_372_036_855, 224_192_000], [t.to_i, t.nsec]
+    assert_true (first - Time.at(0, 1, :nsec)) < -9.2e12
+  end
 end

@@ -9,6 +9,7 @@ typedef struct
   long int    timezone;     /* seconds west of UTC, as the POSIX global */
   uint8_t     utc;          /* a UTC time: to_s says UTC, zone is "UTC" */
   uint8_t     fixed;        /* a fixed offset given to Time.new */
+  uint16_t    ns;           /* the nanoseconds past unixtime_us: 0 to 999 */
 } PICORB_TIME;
 
 typedef struct
@@ -72,6 +73,47 @@ month_arg(struct VM *vm, mrbc_value v)
   return Integer(v);
 }
 
+/* `sign` (1 or -1) times a number of units of so many nanoseconds, floored to
+ * the nanosecond, as *us microseconds and *ns nanoseconds. *rest is what the
+ * floor dropped, a fraction of a nanosecond in 64 bits. Returns 0 after
+ * raising. */
+static int
+number_to_span(struct VM *vm, const mrbc_value *v, int sign, uint32_t unit, mrbc_int_t *us, int *ns, uint64_t *rest)
+{
+  int64_t ip, us64;
+  uint32_t part = 0;
+  *rest = 0;
+  if (v->tt == MRBC_TT_INTEGER) {
+    ip = (int64_t)v->i * sign;
+  } else if (v->tt == MRBC_TT_FLOAT) {
+    double d = sign * (double)v->d;
+    /* 2**63; NaN fails both */
+    if (!(-9223372036854775808.0 < d && d < 9223372036854775808.0)) goto range;
+    picorb_split_float(d, unit, &ip, &part, rest);
+  } else {
+    mrbc_raise(vm, MRBC_CLASS(TypeError), "can't convert into an exact number");
+    return 0;
+  }
+  if (!picorb_split_to_us(ip, part, unit, &us64, ns)) goto range;
+  *us = (mrbc_int_t)us64;
+  return 1;
+
+range:
+  mrbc_raise(vm, MRBC_CLASS(RangeError), "time out of range");
+  return 0;
+}
+
+static void
+add_span(mrbc_int_t *us, int *ns, mrbc_int_t us2, int ns2, int carry)
+{
+  *us += us2;
+  *ns += ns2 + carry;
+  if (1000 <= *ns) {
+    *ns -= 1000;
+    (*us)++;
+  }
+}
+
 static time_t unixtime_offset = 0;
 
 /*
@@ -95,9 +137,9 @@ time_refresh(PICORB_TIME *data)
                      &data->tm, &data->timezone);
 }
 
-/* a Time like proto (NULL: a local time) at unixtime_us */
+/* a Time like proto (NULL: a local time) at unixtime_us and ns nanoseconds */
 static mrbc_value
-new_from_unixtime_us_like(struct VM *vm, mrbc_value v[], mrbc_int_t unixtime_us, const PICORB_TIME *proto)
+new_from_unixtime_us_like(struct VM *vm, mrbc_value v[], mrbc_int_t unixtime_us, int ns, const PICORB_TIME *proto)
 {
   mrbc_class *cls;
   if (v->tt == MRBC_TT_CLASS) {
@@ -109,6 +151,7 @@ new_from_unixtime_us_like(struct VM *vm, mrbc_value v[], mrbc_int_t unixtime_us,
   mrbc_value value = mrbc_instance_new(vm, cls, sizeof(PICORB_TIME));
   PICORB_TIME *data = (PICORB_TIME *)value.instance->data;
   data->unixtime_us = unixtime_us + unixtime_offset * USEC;
+  data->ns = (uint16_t)ns;
   data->utc = proto ? proto->utc : 0;
   data->fixed = proto ? proto->fixed : 0;
   data->timezone = proto ? proto->timezone : 0;
@@ -117,9 +160,9 @@ new_from_unixtime_us_like(struct VM *vm, mrbc_value v[], mrbc_int_t unixtime_us,
 }
 
 static mrbc_value
-new_from_unixtime_us(struct VM *vm, mrbc_value v[], mrbc_int_t unixtime_us)
+new_from_unixtime_us(struct VM *vm, mrbc_value v[], mrbc_int_t unixtime_us, int ns)
 {
-  return new_from_unixtime_us_like(vm, v, unixtime_us, NULL);
+  return new_from_unixtime_us_like(vm, v, unixtime_us, ns, NULL);
 }
 
 /* A Time from fields: local, UTC, or at a fixed offset. The tm is
@@ -140,6 +183,7 @@ new_from_tm(struct VM *vm, mrbc_value v[], struct tm *tm, bool utc, bool fixed, 
 #endif
   }
   data->unixtime_us = (mrbc_int_t)unixtime * USEC;
+  data->ns = 0;
   data->utc = utc;
   data->fixed = fixed;
   data->timezone = fixed ? -offset_east : 0;
@@ -200,7 +244,10 @@ time_from_fields(struct VM *vm, mrbc_value v[], int argc, bool utc, bool with_zo
   }
   bool fixed = false;
   long offset_east = 0;
+  bool has_usec = false;
   mrbc_int_t usec_extra = 0;
+  int ns_extra = 0;
+  uint64_t rest;
   if (argc == 7) {
     /* Time.new's 7th argument is the zone, Time.local's and Time.utc's
      * the microseconds */
@@ -208,17 +255,18 @@ time_from_fields(struct VM *vm, mrbc_value v[], int argc, bool utc, bool with_zo
       if (!zone_arg(vm, &v[7], &utc, &fixed, &offset_east)) return;
     } else {
       mrbc_value u = GET_ARG(7);
-      double d;
-      if (u.tt == MRBC_TT_FLOAT) d = u.d;
-      else {
-        d = (double)Integer(u);
+      has_usec = u.tt != MRBC_TT_NIL;
+      if (!has_usec) {
+        u = mrbc_integer_value(0);
+      } else if (u.tt != MRBC_TT_FLOAT) {
+        u = mrbc_integer_value(Integer(u));
         if (vm->exception.tt == MRBC_TT_EXCEPTION) return;
       }
-      if (!(0 <= d && d < USEC)) {
+      if (!number_to_span(vm, &u, 1, NSEC_PER_USEC, &usec_extra, &ns_extra, &rest)) return;
+      if (usec_extra < 0 || USEC <= usec_extra) {
         mrbc_raise(vm, MRBC_CLASS(ArgumentError), "subsecx out of range");
         return;
       }
-      usec_extra = (mrbc_int_t)d; /* truncated, as CRuby does */
     }
     argc = 6;
   } else if (zone) {
@@ -248,7 +296,8 @@ time_from_fields(struct VM *vm, mrbc_value v[], int argc, bool utc, bool with_zo
     if (min < 0 || 59 < min) mrbc_raise(vm, MRBC_CLASS(ArgumentError), "min out of range");
     tm.tm_min = min;
   } else tm.tm_min = 0;
-  int usec = 0;
+  mrbc_int_t usec = 0;
+  int ns = 0;
   if (5 < argc) {
     double sec;
     mrbc_value value = GET_ARG(6);
@@ -259,20 +308,27 @@ time_from_fields(struct VM *vm, mrbc_value v[], int argc, bool utc, bool with_zo
         return;
       }
     } else {
-      sec = (mrbc_float_t)Integer(value);
+      value = mrbc_integer_value(Integer(value));
       if (vm->exception.tt == MRBC_TT_EXCEPTION) return;
+      sec = (double)value.i;
     }
     if (sec < 0 || 60 < sec) {
       mrbc_raise(vm, MRBC_CLASS(ArgumentError), "sec out of range");
       return;
     }
-    /* truncated, as CRuby does: rounding could reach a whole second */
-    usec = (sec - (int)sec) * USEC;
-    tm.tm_sec = (int)sec;
+    number_to_span(vm, &value, 1, NSEC_PER_SEC, &usec, &ns, &rest);
+    tm.tm_sec = (int)(usec / USEC);
+    usec %= USEC;
+    if (has_usec) {
+      /* they are the whole fraction, as in CRuby */
+      usec = usec_extra;
+      ns = ns_extra;
+    }
   } else tm.tm_sec = 0;
   mrbc_value time = new_from_tm(vm, v, &tm, utc, fixed, offset_east);
   PICORB_TIME *data = (PICORB_TIME *)time.instance->data;
-  data->unixtime_us += usec + usec_extra;
+  data->unixtime_us += usec;
+  data->ns = (uint16_t)ns;
   SET_RETURN(time);
 }
 
@@ -327,11 +383,11 @@ time_from_string(struct VM *vm, mrbc_value v[], const mrbc_value *str, const mrb
     }
   }
   struct tm tm;
-  int usec;
+  int nsec;
   bool has_zone, utc;
   long offset_east;
   const char *err = picorb_parse_time_string((const char *)str->string->data, str->string->size,
-                                             &tm, &usec, &has_zone, &utc, &offset_east);
+                                             &tm, &nsec, &has_zone, &utc, &offset_east);
   if (err) {
     mrbc_raise(vm, MRBC_CLASS(ArgumentError), err);
     return;
@@ -340,12 +396,13 @@ time_from_string(struct VM *vm, mrbc_value v[], const mrbc_value *str, const mrb
     mrbc_raise(vm, MRBC_CLASS(ArgumentError), "subsecond expected after dot");
     return;
   }
-  usec = picorb_cut_usec(usec, digits);
+  nsec = picorb_cut_nsec(nsec, digits);
   bool fixed = has_zone && !utc;
   if (!has_zone && in_zone && !zone_arg(vm, in_zone, &utc, &fixed, &offset_east)) return;
   mrbc_value time = new_from_tm(vm, v, &tm, utc, fixed, offset_east);
   PICORB_TIME *data = (PICORB_TIME *)time.instance->data;
-  data->unixtime_us += usec;
+  data->unixtime_us += nsec / 1000;
+  data->ns = (uint16_t)(nsec % 1000);
   SET_RETURN(time);
 }
 
@@ -382,37 +439,36 @@ c_at(struct VM *vm, mrbc_value v[], int argc)
   }
   const mrbc_value *in_zone;
   if (!time_keywords(vm, v, argc, &in_zone, NULL)) return;
-  mrbc_int_t us;
-  if (v[1].tt == MRBC_TT_FLOAT) {
-    us = (mrbc_int_t)(v[1].d * USEC + (v[1].d < 0 ? -0.5 : 0.5));
-  } else if (v[1].tt == MRBC_TT_INTEGER) {
-    us = (mrbc_int_t)v[1].i * USEC;
-  } else if (argc == 1 && v[1].tt == MRBC_TT_OBJECT && mrbc_obj_is_kind_of(&v[1], class_Time)) {
+  if (argc == 1 && v[1].tt == MRBC_TT_OBJECT && mrbc_obj_is_kind_of(&v[1], class_Time)) {
     const PICORB_TIME *from = (const PICORB_TIME *)v[1].instance->data;
-    mrbc_value time = new_from_unixtime_us_like(vm, v, from->unixtime_us - unixtime_offset * USEC, from);
+    mrbc_value time = new_from_unixtime_us_like(vm, v, from->unixtime_us - unixtime_offset * USEC, from->ns, from);
     if (in_zone && !time_set_zone(vm, &time, in_zone)) {
       mrbc_decref(&time);
       return;
     }
     SET_RETURN(time);
     return;
-  } else {
-    mrbc_raise(vm, MRBC_CLASS(TypeError), "can't convert into an exact number");
-    return;
   }
+  mrbc_int_t us;
+  int ns;
+  uint64_t rest;
+  if (!number_to_span(vm, &v[1], 1, NSEC_PER_SEC, &us, &ns, &rest)) return;
   if (argc >= 2) {
-    double sub = v[2].tt == MRBC_TT_FLOAT ? v[2].d : (double)v[2].i;
-    double scale = 1.0;
+    uint32_t scale = NSEC_PER_USEC;
     if (argc == 3) {
       const char *u = v[3].tt == MRBC_TT_SYMBOL ? mrbc_symbol_cstr(&v[3]) : (v[3].tt == MRBC_TT_STRING ? mrbc_string_cstr(&v[3]) : "");
-      if (strcmp(u, "millisecond") == 0) scale = 1000.0;
-      else if (strcmp(u, "usec") == 0 || strcmp(u, "microsecond") == 0) scale = 1.0;
-      else if (strcmp(u, "nsec") == 0 || strcmp(u, "nanosecond") == 0) scale = 0.001;
+      if (strcmp(u, "millisecond") == 0) scale = NSEC_PER_MSEC;
+      else if (strcmp(u, "usec") == 0 || strcmp(u, "microsecond") == 0) scale = NSEC_PER_USEC;
+      else if (strcmp(u, "nsec") == 0 || strcmp(u, "nanosecond") == 0) scale = 1;
       else { mrbc_raise(vm, MRBC_CLASS(ArgumentError), "unexpected unit"); return; }
     }
-    us += (mrbc_int_t)(sub * scale);
+    mrbc_int_t sub_us;
+    int sub_ns;
+    uint64_t sub_rest;
+    if (!number_to_span(vm, &v[2], 1, scale, &sub_us, &sub_ns, &sub_rest)) return;
+    add_span(&us, &ns, sub_us, sub_ns, UINT64_MAX - rest < sub_rest);
   }
-  mrbc_value time = new_from_unixtime_us(vm, v, us - (mrbc_int_t)unixtime_offset * USEC);
+  mrbc_value time = new_from_unixtime_us(vm, v, us - (mrbc_int_t)unixtime_offset * USEC, ns);
   if (in_zone && !time_set_zone(vm, &time, in_zone)) {
     mrbc_decref(&time);
     return;
@@ -430,11 +486,11 @@ c_now(struct VM *vm, mrbc_value v[], int argc)
 #if defined(NO_CLOCK_GETTIME)
   struct timeval tv;
   gettimeofday(&tv, 0);
-  SET_RETURN(new_from_unixtime_us(vm, v, (mrbc_int_t)(tv.tv_sec * USEC + tv.tv_usec)));
+  SET_RETURN(new_from_unixtime_us(vm, v, (mrbc_int_t)(tv.tv_sec * USEC + tv.tv_usec), 0));
 #else
   struct timespec ts;
   clock_gettime(CLOCK_REALTIME, &ts);
-  SET_RETURN(new_from_unixtime_us(vm, v, (mrbc_int_t)(ts.tv_sec * USEC + ts.tv_nsec / 1000)));
+  SET_RETURN(new_from_unixtime_us(vm, v, (mrbc_int_t)(ts.tv_sec * USEC + ts.tv_nsec / 1000), (int)(ts.tv_nsec % 1000)));
 #endif
 }
 
@@ -481,7 +537,7 @@ static void
 c_to_f(struct VM *vm, mrbc_value v[], int argc)
 {
   PICORB_TIME *data = (PICORB_TIME *)v->instance->data;
-  SET_FLOAT_RETURN((mrbc_float_t)data->unixtime_us / USEC);
+  SET_FLOAT_RETURN((mrbc_float_t)picorb_us_to_f(data->unixtime_us, data->ns));
 }
 
 #define INSPECT_LENGTH 80
@@ -539,8 +595,6 @@ c_inspect(struct VM *vm, mrbc_value v[], int argc)
   } else {
     sprintf(str, "%d", year);
   }
-  long int frac = (long int)(data->unixtime_us % USEC);
-  if (frac < 0) frac += USEC;
   sprintf(str + strlen(str), "-%02d-%02d %02d:%02d:%02d",
     tm->tm_mon + 1,
     tm->tm_mday,
@@ -548,15 +602,7 @@ c_inspect(struct VM *vm, mrbc_value v[], int argc)
     tm->tm_min,
     tm->tm_sec
   );
-  if (frac) {
-    /* CRuby prints the fraction without trailing zeros */
-    char fs[8];
-    sprintf(fs, "%06ld", frac);
-    int n = 6;
-    while (n > 0 && fs[n - 1] == '0') n--;
-    fs[n] = '\0';
-    sprintf(str + strlen(str), ".%s", fs);
-  }
+  picorb_cat_fraction(str, picorb_nsec(data->unixtime_us, data->ns));
   if (data->utc) {
     strcat(str, " UTC");
   } else {
@@ -607,6 +653,12 @@ c_usec(struct VM *vm, mrbc_value v[], int argc)
   SET_INT_RETURN(usec);
 }
 static void
+c_nsec(struct VM *vm, mrbc_value v[], int argc)
+{
+  PICORB_TIME *data = (PICORB_TIME *)v->instance->data;
+  SET_INT_RETURN(picorb_nsec(data->unixtime_us, data->ns));
+}
+static void
 c_wday(struct VM *vm, mrbc_value v[], int argc)
 {
   SET_INT_RETURN(((PICORB_TIME *)v->instance->data)->tm.tm_wday);
@@ -654,7 +706,7 @@ c_getutc(struct VM *vm, mrbc_value v[], int argc)
   proto.utc = 1;
   proto.fixed = 0;
   proto.timezone = 0;
-  SET_RETURN(new_from_unixtime_us_like(vm, v, data->unixtime_us - unixtime_offset * USEC, &proto));
+  SET_RETURN(new_from_unixtime_us_like(vm, v, data->unixtime_us - unixtime_offset * USEC, data->ns, &proto));
 }
 
 /* Time#dup: Object#dup of mruby/c makes the copy with no data area (it
@@ -697,7 +749,7 @@ c_getlocal(struct VM *vm, mrbc_value v[], int argc)
   proto.utc = utc;
   proto.fixed = fixed;
   proto.timezone = fixed ? -offset_east : 0;
-  SET_RETURN(new_from_unixtime_us_like(vm, v, data->unixtime_us - unixtime_offset * USEC, &proto));
+  SET_RETURN(new_from_unixtime_us_like(vm, v, data->unixtime_us - unixtime_offset * USEC, data->ns, &proto));
 }
 
 static void
@@ -732,7 +784,7 @@ c_hash(struct VM *vm, mrbc_value v[], int argc)
 {
   PICORB_TIME *data = (PICORB_TIME *)v->instance->data;
   mrbc_int_t us = data->unixtime_us;
-  SET_INT_RETURN(us ^ (us >> 16));
+  SET_INT_RETURN(us ^ (us >> 16) ^ ((mrbc_int_t)data->ns << 20));
 }
 
 static int
@@ -748,7 +800,9 @@ mrbc_time_compare(mrbc_value *self, mrbc_value *other)
   } else if (other_unixtime_us < self_unixtime_us) {
     return 1;
   } else {
-    return 0;
+    int other_ns = ((PICORB_TIME *)other->instance->data)->ns;
+    int self_ns = ((PICORB_TIME *)self->instance->data)->ns;
+    return (other_ns < self_ns) - (self_ns < other_ns);
   }
 }
 
@@ -846,56 +900,55 @@ c_gte(struct VM *vm, mrbc_value v[], int argc)
   }
 }
 
+/* v[0] plus `sign` times v[1] units of so many nanoseconds */
+static void
+time_plus(struct VM *vm, mrbc_value v[], int sign, uint32_t unit)
+{
+  PICORB_TIME *data = (PICORB_TIME *)v[0].instance->data;
+  mrbc_int_t us;
+  int ns;
+  uint64_t rest;
+  if (!number_to_span(vm, &v[1], sign, unit, &us, &ns, &rest)) return;
+  add_span(&us, &ns, data->unixtime_us - unixtime_offset * USEC, data->ns, 0);
+  SET_RETURN(new_from_unixtime_us_like(vm, v, us, ns, data));
+}
+
 static void
 c_sub(struct VM *vm, mrbc_value v[], int argc)
 {
-  PICORB_TIME *self_data = (PICORB_TIME *)v[0].instance->data;
-  mrbc_int_t self_unixtime_us = self_data->unixtime_us;
-  mrbc_int_t base = self_unixtime_us - unixtime_offset * USEC;
-  switch (v[1].tt) {
-    case MRBC_TT_INTEGER:
-    {
-      SET_RETURN(new_from_unixtime_us_like(vm, v, base - (mrbc_int_t)v[1].i * USEC, self_data));
-      break;
+  if (v[1].tt == MRBC_TT_OBJECT && v[0].instance->cls == v[1].instance->cls) {
+    PICORB_TIME *self_data = (PICORB_TIME *)v[0].instance->data;
+    PICORB_TIME *other_data = (PICORB_TIME *)v[1].instance->data;
+    int64_t us = self_data->unixtime_us;
+    int64_t other_us = other_data->unixtime_us;
+    int ns = self_data->ns - other_data->ns;
+    double d;
+    /* <=: one is left for the borrow */
+    if (other_us < 0 ? INT64_MAX + other_us < us : us <= INT64_MIN + other_us) {
+      d = ((double)us - (double)other_us) / USEC;
+    } else {
+      us -= other_us;
+      if (ns < 0) { ns += 1000; us--; }
+      d = picorb_us_to_f(us, ns);
     }
-    case MRBC_TT_FLOAT:
-    {
-      SET_RETURN(new_from_unixtime_us_like(vm, v, base - picorb_float_usec(v[1].d), self_data));
-      break;
-    }
-    default:
-    {
-      if (v[1].tt == MRBC_TT_OBJECT && v[0].instance->cls == v[1].instance->cls) {
-        mrbc_int_t other_unixtime_us = ((PICORB_TIME *)v[1].instance->data)->unixtime_us;
-        mrbc_float_t result = (mrbc_float_t)(self_unixtime_us - other_unixtime_us) / (mrbc_float_t)USEC;
-        mrbc_value ret = mrbc_float_value(vm, result);
-        SET_RETURN(ret);
-      } else {
-        mrbc_raise(vm, MRBC_CLASS(TypeError), "can't convert into an exact number");
-      }
-    }
+    mrbc_value ret = mrbc_float_value(vm, (mrbc_float_t)d);
+    SET_RETURN(ret);
+    return;
   }
+  time_plus(vm, v, -1, NSEC_PER_SEC);
 }
 
 static void
 c_add(struct VM *vm, mrbc_value v[], int argc)
 {
-  PICORB_TIME *self_data = (PICORB_TIME *)v[0].instance->data;
-  mrbc_int_t base = self_data->unixtime_us - unixtime_offset * USEC;
-  switch (v[1].tt) {
-    case MRBC_TT_INTEGER:
-    {
-      SET_RETURN(new_from_unixtime_us_like(vm, v, base + (mrbc_int_t)v[1].i * USEC, self_data));
-      break;
-    }
-    case MRBC_TT_FLOAT:
-    {
-      SET_RETURN(new_from_unixtime_us_like(vm, v, base + picorb_float_usec(v[1].d), self_data));
-      break;
-    }
-    default:
-      mrbc_raise(vm, MRBC_CLASS(TypeError), "can't convert into an exact number");
-  }
+  time_plus(vm, v, 1, NSEC_PER_SEC);
+}
+
+/* Time#__add_nsec(n): for the methods in Ruby, which have no Rational */
+static void
+c_add_nsec(struct VM *vm, mrbc_value v[], int argc)
+{
+  time_plus(vm, v, 1, 1);
 }
 
 static void
@@ -935,6 +988,8 @@ mrbc_time_init(mrbc_vm *vm)
   mrbc_define_method(vm, class_Time, "min",  c_min);
   mrbc_define_method(vm, class_Time, "sec",  c_sec);
   mrbc_define_method(vm, class_Time, "usec", c_usec);
+  mrbc_define_method(vm, class_Time, "nsec", c_nsec);
+  mrbc_define_method(vm, class_Time, "__add_nsec", c_add_nsec);
   mrbc_define_method(vm, class_Time, "wday", c_wday);
   mrbc_define_method(vm, class_Time, "yday", c_yday);
   mrbc_define_method(vm, class_Time, "isdst", c_isdst);
