@@ -33,7 +33,8 @@ class Regexp
 
   # One Regexp that matches any of the patterns. A String matches
   # itself; a Regexp keeps its own options in an inline option group,
-  # as Regexp#to_s writes it. With no pattern the result never matches.
+  # as Regexp#to_s writes it. One Regexp alone is returned as it is, and
+  # with no pattern the result never matches.
   # A byte regexp (n, or a binary String) that spells a byte past 0x7F
   # among the patterns makes the union an n regexp: CRuby gives it a
   # BINARY encoding instead. An all-ASCII byte regexp reads the same either
@@ -42,6 +43,11 @@ class Regexp
     list = patterns #: Array[untyped]
     list = list[0] if list.size == 1 && list[0].is_a?(Array)
     return Regexp.new("(?!)") if list.empty?
+    if list.size == 1
+      only = list[0]
+      return only if only.is_a?(Regexp)
+      list = [only.to_s] if only.is_a?(Symbol)
+    end
     source = ""
     bytes = false
     i = 0
@@ -52,11 +58,13 @@ class Regexp
       if pat.is_a?(Regexp)
         source << pat.to_s
         bytes = true if pat.__bytes? && pat.__has_high?
-      elsif pat.is_a?(String)
+      else
+        pat = pat.to_str if !pat.is_a?(String) && pat.respond_to?(:to_str)
+        unless pat.is_a?(String)
+          raise TypeError, "no implicit conversion of #{pat.nil? ? "nil" : pat.class} into String"
+        end
         source << Regexp.escape(pat)
         bytes = true if pat.__binary? && pat.__has_high?
-      else
-        raise TypeError, "no implicit conversion of #{pat.class} into Regexp"
       end
       i += 1
     end
@@ -317,8 +325,7 @@ if RUBY_ENGINE == "mruby/c"
       while i < n
         pre = prefixes[i] #: untyped
         if pre.is_a?(Regexp)
-          md = pre.__bmatch(self, 0)
-          md = nil if md && md.byteoffset(0)[0] != 0
+          md = pre.__smatch(self, 0, true, true)
           $~ = md
           return true if md
         elsif pre.is_a?(String)

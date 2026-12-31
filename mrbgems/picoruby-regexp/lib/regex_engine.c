@@ -275,6 +275,7 @@ enum {
   N_EOL,    /* x = RX_AT_*: $ \z \Z */
   N_WORDB,
   N_NWORDB,
+  N_KEEP,   /* \K */
   N_LOOK,   /* a; x = RX_LOOK_* bits | max length << RX_LOOK_SHIFT */
   N_CALL,   /* \g<n>: x = group number, a = its N_GROUP node (the root
                for group 0) once resolve_calls() ran, -1 before; for
@@ -324,6 +325,7 @@ typedef struct {
   int flags;          /* the options in force at the current position */
   bool bytes;         /* REGEX_BYTES: the pattern is read by byte */
   bool has_high;      /* the pattern spelled a unit past 0x7F */
+  bool has_keep;      /* the pattern has a \K */
   const char *err;    /* NULL while fine */
   size_t err_at;
 } rx_parser;
@@ -1478,6 +1480,7 @@ parse_atom(rx_parser *p, int depth)
     case 'Z': return node_new(p, N_EOL, 0, 0, RX_AT_END_NL, 0);
     case 'b': return node_new(p, N_WORDB, 0, 0, 0, 0);
     case 'B': return node_new(p, N_NWORDB, 0, 0, 0, 0);
+    case 'K': p->has_keep = true; return node_new(p, N_KEEP, 0, 0, 0, 0);
     case 'd': case 'w': case 's': case 'h': {
       int off = class_begin(p, false);
       class_add_escape(p, off, e);
@@ -1712,6 +1715,7 @@ typedef struct {
   uint64_t open;    /* bit n: group n is being written out around this point */
   int nlook;        /* OP_LOOK instructions written */
   int look_depth;   /* lookarounds being written out around this point */
+  int behind;       /* the lookbehinds among them */
   int look_depth_max;
 } rx_gen;
 
@@ -1860,6 +1864,14 @@ gen_node(rx_gen *g, const rx_parser *p, int n)
     case N_EOL:   emit(g, OP_EOL, (uint32_t)nd->x, 0); break;
     case N_WORDB: emit(g, OP_WORDB, 0, 0); break;
     case N_NWORDB: emit(g, OP_NWORDB, 0, 0); break;
+    case N_KEEP:
+      /* The match starts here: once more what the program begins with.
+       * In a lookbehind it does nothing, so a match never starts
+       * before the place the search did; a jump to the next
+       * instruction keeps emits_nothing() true to its word. */
+      if (g->behind) emit(g, OP_JMP, (uint32_t)(g->ninst + 1), 0);
+      else emit(g, OP_SAVE, 0, 0);
+      break;
     case N_BREF:  emit(g, OP_BREF, (uint32_t)nd->x, (uint32_t)nd->a); break;
     case N_GCLUSTER: emit(g, OP_GCLUSTER, 0, 0); break;
     case N_GROUP:
@@ -1911,7 +1923,10 @@ gen_node(rx_gen *g, const rx_parser *p, int n)
       int over = emit(g, OP_JMP, 0, 0);
       int body = g->ninst;
       patch(g, look, 1, body);
+      bool behind = (nd->x & RX_LOOK_BEHIND) != 0;
+      if (behind) g->behind++;
       gen(g, p, nd->a);
+      if (behind) g->behind--;
       emit(g, OP_LMATCH, 0, 0);
       patch(g, over, 1, g->ninst);
       g->look_depth--;
@@ -1942,7 +1957,7 @@ regex_compile_words(const uint8_t *src, size_t len, int flags,
   /* the work buffers start empty and grow with the pattern (rx_grow) */
   rx_parser p;
   memset(&p, 0, sizeof p);
-  flags &= ~(int)REGEX_HAS_HIGH;  /* the compiler's to set, below */
+  flags &= ~(int)(REGEX_HAS_HIGH | REGEX_HAS_KEEP);  /* the compiler's to set, below */
   p.src = src; p.len = len; p.flags = flags;
   p.bytes = (flags & (int)REGEX_BYTES) != 0;
   p.ngroups = 1;
@@ -2009,7 +2024,8 @@ regex_compile_words(const uint8_t *src, size_t len, int flags,
   if (prog) {
     prog[H_NINST] = (uint32_t)g.ninst;
     prog[H_NSAVE] = (uint32_t)(2 * p.ngroups);
-    prog[H_FLAGS] = (uint32_t)flags | (p.has_high ? REGEX_HAS_HIGH : 0u);
+    prog[H_FLAGS] = (uint32_t)flags | (p.has_high ? REGEX_HAS_HIGH : 0u) |
+                    (p.has_keep ? REGEX_HAS_KEEP : 0u);
     prog[H_CLASS_OFF] = (uint32_t)(H_WORDS + 3 * g.ninst);
     prog[H_NLOOK] = (uint32_t)g.nlook;
     prog[H_LOOK_DEPTH] = (uint32_t)g.look_depth_max;
@@ -2793,7 +2809,11 @@ regex_exec_at(const uint32_t *prog, const uint8_t *s, size_t len, size_t start,
   *sh.err = 0;
   sh.scratch = scratch + 1;
   sh.level_words = level_words(prog[H_NINST], prog[H_NSAVE], prog[H_NLOOK]);
-  if (prog[H_BACKTRACK]) return bt_exec(&sh, prog, start, out, anchored, scratch);
+  if (prog[H_BACKTRACK]) {
+    bool found = bt_exec(&sh, prog, start, out, anchored, scratch);
+    if (found && !first_only && out[1] < out[0]) out[0] = out[1];
+    return found;
+  }
   /* every thread of the main run starts with no group set */
   int32_t init[2 * RX_MAX_GROUPS];
   for (int k = 0; k < sh.nsave; k++) init[k] = -1;
@@ -2803,6 +2823,8 @@ regex_exec_at(const uint32_t *prog, const uint8_t *s, size_t len, size_t start,
     if (hit && first_only) *sh.err = 0;
     else hit = false;
   }
+  /* a \K in a lookahead can keep from past the end of the match */
+  if (hit && !first_only && out[1] < out[0]) out[0] = out[1];
   return hit;
 }
 

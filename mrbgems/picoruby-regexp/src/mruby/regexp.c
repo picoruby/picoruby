@@ -1577,9 +1577,12 @@ mrb_string_start_with(mrb_state *mrb, mrb_value self)
       picorb_regexp *re = get_regexp(mrb, pre);
       int32_t caps[PICORB_RX_MAX_NSAVE];
       mrb_value md = mrb_nil_value();
-      mrb_bool bytes;
-      if (regexp_run_bytes(mrb, re, self, 0, caps, FALSE, &bytes) && caps[0] == 0) {
+      mrb_bool bytes = regexp_bytes_p(mrb, re, self);
+      if (regex_exec_at(re->prog, (const uint8_t *)RSTRING_PTR(self), (size_t)RSTRING_LEN(self), 0, caps, FALSE, bytes, TRUE, re->scratch)) {
         md = match_data_new(mrb, pre, self, caps, (int)re->prog[1], bytes, TRUE);
+      }
+      else {
+        regexp_check_exec(mrb, re);
       }
       set_last_match(mrb, md);
       if (!mrb_nil_p(md)) return mrb_true_value();
