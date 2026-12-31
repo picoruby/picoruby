@@ -5,6 +5,22 @@ class Date
   class Error < ArgumentError
   end
 
+  class Infinity < Numeric
+    @d: Integer
+    def initialize: (?Numeric d) -> void
+    def d: () -> Integer
+    def zero?: () -> bool
+    def finite?: () -> bool
+    def infinite?: () -> Integer?
+    def nan?: () -> bool
+    def abs: () -> Infinity
+    def -@: () -> Infinity
+    def +@: () -> Infinity
+    def <=>: (untyped other) -> Integer?
+    def coerce: (untyped other) -> [Numeric, Numeric]
+    def to_f: () -> (Integer | Float)
+  end
+
   MONTHNAMES: Array[String?]
   ABBR_MONTHNAMES: Array[String?]
   DAYNAMES: Array[String]

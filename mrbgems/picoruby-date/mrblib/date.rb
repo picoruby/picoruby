@@ -592,6 +592,9 @@ class Date
   def <=>(other)
     case other
     when Date then ajd <=> other.ajd
+    when Infinity
+      order = other <=> 0
+      order && -order
     when Numeric then ajd <=> other
     else nil
     end
