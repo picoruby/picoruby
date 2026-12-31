@@ -22,6 +22,8 @@
 #define REGEX_HAS_HIGH 16u /* set in the program's flags by the compiler,
                               never passed: the pattern spelled a byte,
                               character or escape past 0x7F */
+#define REGEX_HAS_KEEP 32u /* likewise: the pattern has a \K, so a match may
+                              start behind the place where it was found */
 
 /* The flags prog was compiled with, REGEX_HAS_HIGH included */
 int regex_prog_flags(const uint32_t *prog);

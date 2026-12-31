@@ -398,6 +398,16 @@ picorb_rx_rindex(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size
   int nsave = (int)prog[1];
   bool hit = false;
   size_t pos = 0;
+  if (regex_prog_flags(prog) & (int)REGEX_HAS_KEEP) {
+    /* a match does not tell where the pattern began: try each place */
+    pos = max_start < len ? max_start : len;
+    for (;;) {
+      if (regex_exec_at(prog, s, len, pos, caps, false, bytes, true, scratch)) return true;
+      if (scratch[0] || pos == 0) return false;
+      pos--;
+      while (!bytes && 0 < pos && picorb_utf8_cont(s[pos])) pos--;
+    }
+  }
   while (pos <= len && pos <= max_start) {
     if (!regex_exec(prog, s, len, pos, found, false, bytes, scratch)) break;
     size_t b = (size_t)found[0];
@@ -412,8 +422,8 @@ picorb_rx_rindex(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size
 
 /* split: the pieces between matches, then the groups of each match
  * that took part, as CRuby does. An empty subject gives no piece. An
- * empty match splits between characters and never at the ends. With
- * limit > 0 at most limit pieces come out, the last one holding the
+ * empty match where the search began splits one character further on.
+ * With limit > 0 at most limit pieces come out, the last one holding the
  * rest; the caller drops trailing empty pieces when limit is 0. */
 static void
 picorb_rx_split(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_t len,
@@ -422,6 +432,7 @@ picorb_rx_split(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_
   int32_t caps[PICORB_RX_MAX_NSAVE];
   int nsave = (int)prog[1];
   size_t pos = 0, beg = 0;
+  bool stepped = false; /* pos is a character past beg, for an empty match there */
   long count = 0;
   /* regex_exec_error reads scratch[0]: a split that runs no search
      leaves no error from an earlier one */
@@ -431,18 +442,8 @@ picorb_rx_split(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_
     if (limit > 0 && count >= limit - 1) break;
     if (!regex_exec(prog, s, len, pos, caps, false, bytes, scratch)) break;
     size_t b = (size_t)caps[0], e = (size_t)caps[1];
-    if (e == b) {
-      if (b >= len) break;
-      size_t w = bytes ? 1 : picorb_utf8_charlen(s, len, b);
-      if (b == beg) {
-        pos = b + w;
-        continue;
-      }
-      on_piece(ctx, beg, b);
-      count++;
-      beg = b;
-      pos = b + w;
-    } else {
+    bool empty = b == e && b == pos;
+    if (!empty || stepped) {
       on_piece(ctx, beg, b);
       count++;
       for (int g = 1; 2 * g + 1 < nsave; g++) {
@@ -450,6 +451,8 @@ picorb_rx_split(const uint32_t *prog, uint32_t *scratch, const uint8_t *s, size_
       }
       pos = beg = e;
     }
+    stepped = empty;
+    if (empty) pos += bytes || len <= pos ? 1 : picorb_utf8_charlen(s, len, pos);
   }
   on_piece(ctx, beg, len);
 }

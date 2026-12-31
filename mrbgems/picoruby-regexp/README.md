@@ -91,8 +91,9 @@ or a group name as a String or Symbol. A name shared by several groups stands fo
 the last of them that took part in the match.
 
 `Regexp.union` joins Strings as literal text and Regexps as the inline option
-groups `Regexp#to_s` writes, so each keeps its own options. With no pattern
-the result never matches.
+groups `Regexp#to_s` writes, so each keeps its own options. One Regexp alone is
+returned as it is, one Symbol alone stands for its name, and with no pattern the
+result never matches.
 
 `$~` holds the MatchData of the last match, or nil after a failed match. It is
 set by `Regexp#match`, `=~` and `===`, and by the `String` methods above.
@@ -123,6 +124,7 @@ the reason and the byte offset in the pattern.
 | `\xHH` `\uHHHH` `\u{H...}` `\0` `\177` | A character by its code. From `\x80` and `\200` up, the bytes of a UTF-8 character: `\xC3\xA9` and `\303\251` are `é` |
 | `\n` `\t` `\r` `\f` `\v` `\e` `\0` | Control characters |
 | `\b` `\B` | Word boundary and its negation. A word is of ASCII characters, and of the Unicode ones too with picoruby-regexp-ext in the build |
+| `\K` | Keep: the match starts here, and what comes before only has to be there |
 | `\.` and other escaped punctuation | The literal character |
 | `*` `+` `?` `{n}` `{n,}` `{n,m}` `{,m}` | Greedy repetition. `n` and `m` go up to 256 |
 | `*?` `+?` `??` `{n,m}?` | Lazy repetition |
@@ -167,6 +169,11 @@ the reason and the byte offset in the pattern.
   on its own account: only an `n` regexp (or a copy of one) matches by
   byte, and a build without `Encoding` raises `ArgumentError` where
   `Encoding::CompatibilityError` is meant.
+- With a `\K`, `=~` returns where the match starts, as `begin(0)` and `index`
+  do. CRuby's `=~` returns where the pattern began to match.
+- A `\K` in a lookbehind does nothing. In CRuby it moves the start of the match
+  when that is behind the place where the pattern began to match, as in
+  `/..(?<=\Ka)/`.
 - `i` folds ASCII letters only. `/é/i` does not match `É`.
 - POSIX classes, and `\p{...}` with their names, are ASCII in a build
   without picoruby-regexp-ext: `[[:alpha:]]` and `\p{Alpha}` do not match
