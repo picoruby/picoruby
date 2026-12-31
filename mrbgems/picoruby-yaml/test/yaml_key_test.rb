@@ -1,5 +1,5 @@
 # Keys of block mappings. Every expected value here is what CRuby's YAML.load
-# gives, but for a flow collection as a key.
+# gives, but that a key is always a String.
 class YAMLKeyTest < Picotest::Test
   def setup
     require "yaml"
@@ -37,6 +37,21 @@ class YAMLKeyTest < Picotest::Test
     assert_equal({"a" => "b", "b" => 2}, YAML.load("a: &x b\n*x : 2\n", aliases: true))
     assert_equal(["k", {"k" => 2}], YAML.load("- &y k\n- *y : 2\n", aliases: true))
     assert_raise(YAML::AliasesNotEnabled) { YAML.load("a: &x b\n*x : 2\n") }
+  end
+
+  def test_an_alias_of_a_node_with_no_value_as_a_key
+    # the key of nil, which is a String here
+    assert_equal({"a" => nil, "" => 1}, YAML.load("a: &x\n*x : 1\n", aliases: true))
+    assert_equal([{"a" => nil, "" => 1}], YAML.load("- a: &x\n  *x : 1\n", aliases: true))
+  end
+
+  def test_an_anchor_names_the_value_of_the_key
+    assert_equal({"1" => 2, "b" => "1"}, YAML.load("&x !!str 1: 2\nb: *x\n", aliases: true))
+    assert_equal({"1" => 2, "b" => "1"}, YAML.load("!!str &x 1: 2\nb: *x\n", aliases: true))
+    assert_equal({"1" => 2, "b" => 1}, YAML.load("&x 1: 2\nb: *x\n", aliases: true))
+    assert_equal(Float, YAML.load("&x !!float 1: 2\nb: *x\n", aliases: true)["b"].class)
+    assert_equal({"" => 1, "b" => nil}, YAML.load("&x : 1\nb: *x\n", aliases: true))
+    assert_equal({"1" => 2, "b" => "1"}, YAML.load("{&x !!str 1: 2, b: *x}\n", aliases: true))
   end
 
   def test_a_flow_collection_as_a_block_key

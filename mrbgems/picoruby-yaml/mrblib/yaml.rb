@@ -330,13 +330,6 @@ module YAML
         end
       end
 
-      if is_list_item
-        key, value = parse_list_item(line_strip)
-      else
-        key, value = split_key_value(line_strip, anchors, aliases)
-      end
-      value = nil if value&.start_with?("#") # a comment, and no value yet
-
       while indent <= indent_stack.last && 1 < stack.size
         break if is_list_item && by_key.last && indent == indent_stack.last
         replace_container(stack, keys, anchors, nil) unless filled.last
@@ -346,6 +339,14 @@ module YAML
         keys.pop
         stack.pop
       end
+
+      # after that loop, which may give an anchor the nil that a key names
+      if is_list_item
+        key, value = parse_list_item(line_strip)
+      else
+        key, value = split_key_value(line_strip, anchors, aliases)
+      end
+      value = nil if value&.start_with?("#") # a comment, and no value yet
 
       current_object = stack.last
 
@@ -1508,20 +1509,14 @@ module YAML
     start = node_start(key)
     if 0 < start
       names = key.byteslice(0, start).to_s.split(" ")
+      # for the anchor, or the text of a !binary key
+      node = parse_value(key, anchors, aliases) if key.getbyte(0) == 38 || 1 < names.size || binary_tag?(names[0])
+      i = 0
+      while i < names.size
+        return node.to_s if binary_tag?(names[i])
+        i += 1
+      end
       key = key.byteslice(start, key.bytesize - start).to_s
-      i = 0
-      while i < names.size
-        return parse_value("#{names.join(" ")} #{key}", anchors, aliases) if binary_tag?(names[i])
-        i += 1
-      end
-      i = 0
-      while i < names.size
-        name = names[i]
-        if anchors && name.getbyte(0) == 38 # &
-          anchors[name.byteslice(1, name.bytesize - 1).to_s] = parse_value(key, anchors, aliases)
-        end
-        i += 1
-      end
     end
     return parse_value(key, anchors, aliases).to_s if quoted?(key) || key.getbyte(0) == 42 # *
     key
