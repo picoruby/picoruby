@@ -4,6 +4,7 @@
 #include <mruby/data.h>
 #include <mruby/string.h>
 #include <mruby/numeric.h>
+#include <mruby/proc.h>
 #include "picoruby/nocopy.h"
 
 #include <string.h>
@@ -92,6 +93,108 @@ error:
 
 #define Integer(n) mrb_Integer(mrb, n)
 
+/* a + b, or a RangeError past the 64 bits a Time has for its microseconds */
+static int64_t
+add_usec(mrb_state *mrb, int64_t a, int64_t b)
+{
+  if (0 < b ? INT64_MAX - b < a : a < INT64_MIN - b) {
+    mrb_raise(mrb, E_RANGE_ERROR, "time out of range");
+  }
+  return a + b;
+}
+
+/* sec seconds and usec (0 <= usec < USEC) microseconds */
+static int64_t
+sec_to_usec(mrb_state *mrb, int64_t sec, int64_t usec)
+{
+  if (sec < 0) { sec++; usec -= USEC; } /* sec * USEC fits when the sum does */
+  if (sec < INT64_MIN / USEC || INT64_MAX / USEC < sec) {
+    mrb_raise(mrb, E_RANGE_ERROR, "time out of range");
+  }
+  return add_usec(mrb, sec * USEC, usec);
+}
+
+/* floor(num * USEC / den), in Integers alone: a double is not exact for a
+ * large denominator. *inexact is set when there is a rest. */
+static int64_t
+ratio_to_usec(mrb_state *mrb, int64_t num, int64_t den, mrb_bool *inexact)
+{
+  int64_t sec = num / den, rem = num % den;
+  if (rem < 0) { rem += den; sec--; }
+  /* rem * USEC / den a bit of USEC at a time: r < den < 2**63, so neither
+     2 * r nor r + rem overflows */
+  uint64_t d = (uint64_t)den, r = 0, q = 0;
+  for (int bit = 19; 0 <= bit; bit--) {
+    r <<= 1;
+    q <<= 1;
+    if (d <= r) { r -= d; q++; }
+    if (USEC >> bit & 1) {
+      r += (uint64_t)rem;
+      if (d <= r) { r -= d; q++; }
+    }
+  }
+  *inexact = r != 0;
+  return sec_to_usec(mrb, sec, (int64_t)q);
+}
+
+/* `sign` (1 or -1) times a number of seconds in microseconds, floored: an
+ * Integer, a Float, a Rational, or an object that to_int and, for its
+ * fraction, to_r convert. Anything else is a TypeError, as in CRuby. */
+static int64_t
+seconds_to_usec(mrb_state *mrb, mrb_value v, int sign)
+{
+  mrb_value n = v;
+  if (mrb_float_p(n)) {
+    double us = (double)mrb_float(n) * USEC;
+    /* 2**63; NaN fails both */
+    if (!(-9223372036854775808.0 < us && us < 9223372036854775808.0)) {
+      mrb_raise(mrb, E_RANGE_ERROR, "time out of range");
+    }
+    return sign * picorb_float_usec(mrb_float(n));
+  }
+  if (!mrb_integer_p(n) && !mrb_bigint_p(n) && mrb_type(n) != MRB_TT_RATIONAL) {
+    if (mrb_nil_p(v) || mrb_string_p(v)) goto error;
+    /* CRuby's Numeric has a to_int, which is to_i, and no to_r */
+    struct RClass *numeric = mrb_class_get_id(mrb, MRB_SYM(Numeric));
+    mrb_sym to_int = MRB_SYM(to_int);
+    if (!mrb_respond_to(mrb, v, to_int)) {
+      if (!mrb_obj_is_kind_of(mrb, v, numeric)) goto error;
+      to_int = MRB_SYM(to_i);
+    }
+    struct RClass *owner = mrb_class(mrb, v);
+    mrb_method_t to_r = mrb_method_search_vm(mrb, &owner, MRB_SYM(to_r));
+    if (!MRB_METHOD_UNDEF_P(to_r) && owner != numeric) {
+      n = mrb_funcall_id(mrb, v, MRB_SYM(to_r), 0);
+    } else {
+      n = mrb_funcall_id(mrb, v, to_int, 0);
+      if (mrb_type(n) == MRB_TT_RATIONAL) goto error;
+    }
+    if (!mrb_integer_p(n) && !mrb_bigint_p(n) && mrb_type(n) != MRB_TT_RATIONAL) goto error;
+  }
+  if (mrb_type(n) == MRB_TT_RATIONAL) {
+    /* as Time.strptime("...", "%Q") passes too */
+    mrb_value num = mrb_funcall_id(mrb, n, MRB_SYM(numerator), 0);
+    mrb_value den = mrb_funcall_id(mrb, n, MRB_SYM(denominator), 0);
+    if (mrb_bigint_p(num) || mrb_bigint_p(den)) {
+      /* only the result has to fit in 64 bits; Integer#/ floors */
+      num = mrb_funcall_id(mrb, num, MRB_OPSYM(mul), 1, mrb_fixnum_value(sign * USEC));
+      return mrb_as_int64(mrb, mrb_funcall_id(mrb, num, MRB_OPSYM(div), 1, den));
+    }
+    mrb_bool inexact;
+    int64_t us = ratio_to_usec(mrb, mrb_integer(num), mrb_integer(den), &inexact);
+    if (0 < sign) return us;
+    return inexact ? ~us : add_usec(mrb, ~us, 1); /* ~us is -us - 1 */
+  }
+  /* mrb_as_int64() accepts a Bignum, which a timestamp past the fixnum
+     range becomes under MRB_INT32 */
+  return sign * sec_to_usec(mrb, mrb_as_int64(mrb, n), 0);
+
+error:
+  if (mrb_nil_p(v)) mrb_raise(mrb, E_TYPE_ERROR, "can't convert nil into an exact number");
+  mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %T into an exact number", v);
+  return 0;
+}
+
 static time_t unixtime_offset = 0;
 
 static int mrb_time_compare(mrb_state *mrb, mrb_value self, mrb_value other);
@@ -131,7 +234,7 @@ new_from_unixtime_us_like(mrb_state *mrb, mrb_value klass, int64_t unixtime_us, 
   PICORB_TIME *data = (PICORB_TIME *)mrb_malloc(mrb, sizeof(PICORB_TIME));
   mrb_value self = mrb_obj_value(Data_Wrap_Struct(mrb, cls, &mrb_time_type, data));
 
-  data->unixtime_us = unixtime_us + (int64_t)unixtime_offset * USEC;
+  data->unixtime_us = add_usec(mrb, unixtime_us, (int64_t)unixtime_offset * USEC);
   data->utc = proto ? proto->utc : 0;
   data->fixed = proto ? proto->fixed : 0;
   data->timezone = proto ? proto->timezone : 0;
@@ -400,23 +503,7 @@ mrb_s_at(mrb_state *mrb, mrb_value klass)
     if (!mrb_nil_p(in_zone)) time_set_zone(mrb, time, in_zone);
     return time;
   }
-  int64_t us;
-  if (mrb_float_p(arg)) {
-    us = (int64_t)(mrb_float(arg) * USEC + (mrb_float(arg) < 0 ? -0.5 : 0.5));
-  } else if (!mrb_integer_p(arg) && mrb_respond_to(mrb, arg, MRB_SYM(denominator))) {
-    /* a Rational, as Time.strptime("...", "%Q") passes: exact to the
-       microsecond, where a double is not at the magnitude of a timestamp */
-    int64_t num = mrb_as_int64(mrb, mrb_funcall_id(mrb, arg, MRB_SYM(numerator), 0));
-    int64_t den = mrb_as_int64(mrb, mrb_funcall_id(mrb, arg, MRB_SYM(denominator), 0));
-    if (den <= 0) mrb_raise(mrb, E_ZERODIV_ERROR, "divided by 0");
-    int64_t sec = num / den, rem = num % den;
-    if (rem < 0) { rem += den; sec--; }
-    us = sec * USEC + (den <= INT64_MAX / USEC ? rem * USEC / den : (int64_t)((double)rem * USEC / den));
-  } else {
-    /* mrb_as_int64() accepts a Bignum, which a timestamp past the fixnum
-       range becomes under MRB_INT32 */
-    us = mrb_as_int64(mrb, arg) * USEC;
-  }
+  int64_t us = seconds_to_usec(mrb, arg, 1);
   if (!mrb_nil_p(sub)) {
     double s = mrb_float_p(sub) ? mrb_float(sub) : (double)mrb_as_int64(mrb, sub);
     double scale = 1.0; /* microseconds */
@@ -427,7 +514,12 @@ mrb_s_at(mrb_state *mrb, mrb_value klass)
       else if (u == MRB_SYM(nsec) || u == MRB_SYM(nanosecond)) scale = 0.001;
       else mrb_raisef(mrb, E_ARGUMENT_ERROR, "unexpected unit: %v", unit);
     }
-    us += (int64_t)(s * scale);
+    s *= scale;
+    /* 2**63; NaN fails both */
+    if (!(-9223372036854775808.0 < s && s < 9223372036854775808.0)) {
+      mrb_raise(mrb, E_RANGE_ERROR, "time out of range");
+    }
+    us = add_usec(mrb, us, (int64_t)s);
   }
   mrb_value time = new_from_unixtime_us(mrb, klass, us - (int64_t)unixtime_offset * USEC);
   if (!mrb_nil_p(in_zone)) time_set_zone(mrb, time, in_zone);
@@ -908,19 +1000,19 @@ mrb_sub(mrb_state *mrb, mrb_value self)
   PICORB_TIME *self_data = time_data(mrb, self);
   int64_t self_unixtime_us = self_data->unixtime_us;
 
-  int64_t base = self_unixtime_us - (int64_t)unixtime_offset * USEC;
-  if (mrb_integer_p(other)) {
-    return new_from_unixtime_us_like(mrb, self, base - mrb_as_int64(mrb, other) * USEC, self_data);
-  } else if (mrb_float_p(other)) {
-    return new_from_unixtime_us_like(mrb, self, base - picorb_float_usec(mrb_float(other)), self_data);
-  } else if (mrb_obj_is_instance_of(mrb, other, mrb_obj_class(mrb, self))) {
+  int64_t base = add_usec(mrb, self_unixtime_us, -(int64_t)unixtime_offset * USEC);
+  if (mrb_data_check_get_ptr(mrb, other, &mrb_time_type)) {
     int64_t other_unixtime_us = time_data(mrb, other)->unixtime_us;
-    mrb_float result = (mrb_float)(self_unixtime_us - other_unixtime_us) / (mrb_float)USEC;
-    return mrb_float_value(mrb, result);
-  } else {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "wrong argument type");
-    return mrb_nil_value();
+    mrb_float us;
+    if (other_unixtime_us < 0 ? INT64_MAX + other_unixtime_us < self_unixtime_us
+                              : self_unixtime_us < INT64_MIN + other_unixtime_us) {
+      us = (mrb_float)self_unixtime_us - (mrb_float)other_unixtime_us;
+    } else {
+      us = (mrb_float)(self_unixtime_us - other_unixtime_us);
+    }
+    return mrb_float_value(mrb, us / (mrb_float)USEC);
   }
+  return new_from_unixtime_us_like(mrb, self, add_usec(mrb, base, seconds_to_usec(mrb, other, -1)), self_data);
 }
 
 static mrb_value
@@ -930,16 +1022,12 @@ mrb_add(mrb_state *mrb, mrb_value self)
   mrb_get_args(mrb, "o", &other);
 
   PICORB_TIME *self_data = time_data(mrb, self);
-  int64_t base = self_data->unixtime_us - (int64_t)unixtime_offset * USEC;
+  int64_t base = add_usec(mrb, self_data->unixtime_us, -(int64_t)unixtime_offset * USEC);
 
-  if (mrb_integer_p(other)) {
-    return new_from_unixtime_us_like(mrb, self, base + mrb_as_int64(mrb, other) * USEC, self_data);
-  } else if (mrb_float_p(other)) {
-    return new_from_unixtime_us_like(mrb, self, base + picorb_float_usec(mrb_float(other)), self_data);
-  } else {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "wrong argument type");
-    return mrb_nil_value();
+  if (mrb_data_check_get_ptr(mrb, other, &mrb_time_type)) {
+    mrb_raise(mrb, E_TYPE_ERROR, "time + time?");
   }
+  return new_from_unixtime_us_like(mrb, self, add_usec(mrb, base, seconds_to_usec(mrb, other, 1)), self_data);
 }
 
 static mrb_value

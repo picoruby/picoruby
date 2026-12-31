@@ -360,7 +360,7 @@ class TimeTest < Picotest::Test
     assert_equal(150, t.to_i)
     t = Time.at(100) + 1.5
     assert_in_delta(101.5, t.to_f)
-    assert_raise(ArgumentError) { Time.at(0) + "1" }
+    assert_raise(TypeError) { Time.at(0) + "1" }
   end
 
   def test_sub_scalar
@@ -377,6 +377,138 @@ class TimeTest < Picotest::Test
     assert_in_delta(100.0, d)
     d = Time.at(100) - Time.at(200)
     assert_in_delta(-100.0, d)
+  end
+
+  def test_add_and_subtract_a_rational
+    skip "no Rational in this build" unless Object.const_defined?(:Rational) && respond_to?(:Rational, true)
+    t = Time.at(100)
+    assert_equal 100_500_000, (t + Rational(1, 2)).to_i * 1_000_000 + (t + Rational(1, 2)).usec
+    assert_equal [99, 500_000], [(t - Rational(1, 2)).to_i, (t - Rational(1, 2)).usec]
+    assert_equal [99, 500_000], [(t + Rational(-1, 2)).to_i, (t + Rational(-1, 2)).usec]
+    # the time before it to the microsecond, on either side
+    assert_equal [100, 333_333], [(t + Rational(1, 3)).to_i, (t + Rational(1, 3)).usec]
+    assert_equal [99, 666_666], [(t - Rational(1, 3)).to_i, (t - Rational(1, 3)).usec]
+  end
+
+  class TimeTestInt
+    def to_int = 5
+  end
+
+  class TimeTestNumericInt < Numeric
+    def to_int = 5
+  end if RUBY_ENGINE == "mruby"
+
+  class TimeTestNumeric < Numeric
+    def to_i = 5
+    def to_f = 5.7
+  end if RUBY_ENGINE == "mruby"
+
+  class TimeTestToI
+    def to_i = 5
+  end
+
+  class TimeTestExact
+    def to_int = 2
+    def to_r = Rational(5, 2)
+  end
+
+  class TimeTestNoInt
+    def to_r = Rational(5, 2)
+  end
+
+  class TimeTestBadInt
+    def to_int = 2.5
+  end
+
+  def test_rational_arithmetic_is_exact
+    skip "no Rational in this build" unless Object.const_defined?(:Rational) && respond_to?(:Rational, true)
+    # 0.3 less one part in 2**54, which a Float rounds up
+    r = Rational(5404319552844595, 18014398509481984)
+    assert_equal 299_999, (Time.at(0) + r).usec
+    assert_equal 299_999, Time.at(r).usec
+    assert_equal [-1, 700_000], [(Time.at(0) - r).to_i, (Time.at(0) - r).usec]
+    # neither the numerator nor the denominator has to fit in 64 bits
+    r = Rational(1, 2**70)
+    assert_equal [100, 0], [(Time.at(100) + r).to_i, (Time.at(100) + r).usec]
+    assert_equal [99, 999_999], [(Time.at(100) - r).to_i, (Time.at(100) - r).usec]
+    r = Rational(2**70 + 1, 2**69)
+    assert_equal [102, 0], [(Time.at(100) + r).to_i, (Time.at(100) + r).usec]
+    assert_equal [97, 999_999], [(Time.at(100) - r).to_i, (Time.at(100) - r).usec]
+    assert_raise(RangeError) { Time.at(0) + Rational(2**140, 3) }
+    # -numerator does not fit in 64 bits
+    t = Time.at(0) - Rational(-9223372036854775808, 10000001)
+    assert_equal [922337111451, 766_435], [t.to_i, t.usec]
+  end
+
+  # A Time holds microseconds in 64 bits
+  def test_out_of_range_is_a_range_error
+    skip "the mruby/c Time does not check" if RUBY_ENGINE == "mruby/c"
+    max = 9223372036854 # seconds
+    assert_raise(RangeError) { Time.at(max + 1) }
+    assert_raise(RangeError) { Time.at(max, 1_000_000) }
+    assert_raise(RangeError) { Time.at(-max - 1, -1_000_000) }
+    assert_raise(RangeError) { Time.at(0, 1.0e20) }
+    assert_raise(RangeError) { Time.at(-max - 2) }
+    assert_raise(RangeError) { Time.at(0) + (max + 1) }
+    assert_raise(RangeError) { Time.at(0) - (max + 1) }
+    assert_raise(RangeError) { Time.at(max / 2 + 1) + (max / 2 + 1) }
+    assert_raise(RangeError) { Time.at(-max / 2 - 1) - (max / 2 + 2) }
+    assert_raise(RangeError) { Time.at(0) + 1.0e20 }
+    assert_raise(RangeError) { Time.at(-1.0e20) }
+    assert_raise(RangeError) { Time.at(0.0 / 0.0) }
+    # a difference is a Float, which has the range
+    assert_equal 18_000_000_000_000.0, Time.at(9_000_000_000_000) - Time.at(-9_000_000_000_000)
+    assert_equal(-18_000_000_000_000.0, Time.at(-9_000_000_000_000) - Time.at(9_000_000_000_000))
+    return unless Object.const_defined?(:Rational) && respond_to?(:Rational, true)
+    assert_raise(RangeError) { Time.at(0) + Rational(18446744073711, 2) }
+    assert_raise(RangeError) { Time.at(0) - Rational(18446744073711, 2) }
+    # these fit
+    us = 9223372036854775807 - 86_400_000_000 * 2
+    t = Time.at(0) - Rational(us, 1_000_000)
+    assert_equal(-us, t.to_i * 1_000_000 + t.usec)
+    t = Time.at(0) + Rational(-us, 1_000_000)
+    assert_equal(-us, t.to_i * 1_000_000 + t.usec)
+  end
+
+  def test_numbers_are_converted
+    return unless RUBY_ENGINE == "mruby"
+    t = Time.at(100)
+    assert_equal 105, (t + TimeTestInt.new).to_i
+    assert_equal 95, (t - TimeTestInt.new).to_i
+    assert_equal 5, Time.at(TimeTestInt.new).to_i
+    # a Numeric of another class is converted too, by to_i without to_int
+    assert_equal 105, (t + TimeTestNumericInt.new).to_i
+    assert_equal [105, 0], [(t + TimeTestNumeric.new).to_i, (t + TimeTestNumeric.new).usec]
+    assert_equal 95, (t - TimeTestNumeric.new).to_i
+    assert_equal 5, Time.at(TimeTestNumeric.new).to_i
+    # to_i is not enough for what is no Numeric
+    assert_raise(TypeError) { t + TimeTestToI.new }
+    # to_int gives an Integer
+    assert_raise(TypeError) { t + TimeTestBadInt.new }
+    # to_r alone is not enough, as in CRuby
+    assert_raise(TypeError) { t + TimeTestNoInt.new }
+    assert_raise(TypeError) { Time.at(TimeTestNoInt.new) }
+    return unless Object.const_defined?(:Rational) && respond_to?(:Rational, true)
+    assert_equal [102, 500_000], [(t + TimeTestExact.new).to_i, (t + TimeTestExact.new).usec]
+    assert_equal [97, 500_000], [(t - TimeTestExact.new).to_i, (t - TimeTestExact.new).usec]
+    assert_equal [2, 500_000], [Time.at(TimeTestExact.new).to_i, Time.at(TimeTestExact.new).usec]
+  end
+
+  def test_what_is_no_number_is_a_type_error
+    t = Time.at(100)
+    assert_raise(TypeError) { t + nil }
+    assert_raise(TypeError) { t - nil }
+    assert_raise(TypeError) { t + "1" }
+    assert_raise(TypeError) { t - "1" }
+    assert_raise(TypeError) { t + t }
+    return unless RUBY_ENGINE == "mruby"
+    assert_raise(TypeError) { Time.at("1") }
+    assert_raise(TypeError) { Time.at(nil) }
+  end
+
+  def test_subtract_a_time_of_a_subclass
+    return unless RUBY_ENGINE == "mruby"
+    assert_equal(-5.0, Time.at(100) - Class.new(Time).at(105))
   end
 
   def test_roundtrip_local_at
