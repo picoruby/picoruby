@@ -160,6 +160,7 @@ OT_init(void)
   }
   if (otSetStateChangedCallback(instance, ot_state_changed, NULL) != OT_ERROR_NONE) {
     otInstanceFinalize(instance);
+    otSysDeinit();
     instance = NULL;
     return false;
   }
@@ -198,8 +199,8 @@ OT_set_dataset_tlvs(const uint8_t *tlvs, size_t len)
 #define OT_TLV_NETWORK_KEY     5
 #define OT_TLV_ACTIVE_TIMESTAMP 14
 
-/* otDatasetSetActiveTlvs accepts an incomplete dataset, and a node
-   without all of these never forms a network. */
+/* otDatasetSetActiveTlvs accepts an incomplete dataset, so the fields
+   that configure leaves out get defaults here. */
 #define OT_DEFAULT_NETWORK_NAME "picoruby"
 
 bool
@@ -212,9 +213,8 @@ OT_set_dataset(const uint8_t key[16], int pan_id, int channel)
     return false;
   }
 
-  /* Timestamp 1, as OpenThread gives a new dataset. A device that joins
-     takes the leader's dataset, but keeps it across a reset only if the
-     leader's timestamp is newer. */
+  /* Timestamp 1, as OpenThread gives a new dataset. A leader sends its
+     dataset to a joining device only when the two timestamps differ. */
   tlvs[n++] = OT_TLV_ACTIVE_TIMESTAMP;
   tlvs[n++] = 8;
   tlvs[n++] = 0; tlvs[n++] = 0; tlvs[n++] = 0;
