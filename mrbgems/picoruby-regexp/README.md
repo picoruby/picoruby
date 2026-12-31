@@ -124,7 +124,7 @@ the reason and the byte offset in the pattern.
 | `\n` `\t` `\r` `\f` `\v` `\e` `\0` | Control characters |
 | `\b` `\B` | Word boundary and its negation. A word is of ASCII characters, and of the Unicode ones too with picoruby-regexp-ext in the build |
 | `\.` and other escaped punctuation | The literal character |
-| `*` `+` `?` `{n}` `{n,}` `{n,m}` | Greedy repetition. `n` and `m` go up to 256 |
+| `*` `+` `?` `{n}` `{n,}` `{n,m}` `{,m}` | Greedy repetition. `n` and `m` go up to 256 |
 | `*?` `+?` `??` `{n,m}?` | Lazy repetition |
 | `*+` `++` `?+` | Possessive repetition. `{n,m}+` is `(?:...{n,m})+`, as in Ruby |
 | `(...)` | Capture group. Up to 15 groups, or what the build sets with `REGEX_MAX_GROUPS` (at most 64, group 0 included) |
