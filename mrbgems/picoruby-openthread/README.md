@@ -43,10 +43,10 @@ sock.close
 
 - Hosts are IPv6 literals. There is no IPv4 and no DNS.
 - `recvfrom` blocks the task, not the CPU.
-- A datagram larger than `maxlen` raises and stays queued, so it can be
-  read again with a larger buffer.
-- `dropped` counts datagrams lost because the receive queue was full or
-  the datagram was larger than `OT_UDP_RX_MAX`.
+- `dropped` counts datagrams lost on arrival, because the receive queue
+  was full or the datagram was larger than `OT_UDP_RX_MAX`.
+- A datagram that was received but is larger than `maxlen` raises and
+  stays queued, so it can be read again with a larger buffer.
 
 These limits can be raised from the build config:
 
