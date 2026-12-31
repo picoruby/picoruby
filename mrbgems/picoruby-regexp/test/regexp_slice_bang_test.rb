@@ -47,4 +47,12 @@ class RegexpSliceBangTest < Picotest::Test
     assert_equal "el", s.slice!(1, 2)
     assert_equal "hlo", s
   end
+
+  def test_negative_group_number
+    s = "abc".dup
+    assert_equal "b", s.slice!(/(a)(b)/, -1)
+    assert_equal "ac", s
+    assert_nil s.slice!(/(a)(c)/, -4)
+    assert_equal "ac", s
+  end
 end

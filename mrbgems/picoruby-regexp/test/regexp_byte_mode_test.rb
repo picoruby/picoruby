@@ -12,6 +12,7 @@ class RegexpByteModeTest < Picotest::Test
     assert_equal 4, /c/.match(@s).pre_match.bytesize
     assert_equal "\xA9".b, /./.match("\xC3\xA9".b).post_match
     assert_equal 1, /./.match("\xC3\xA9".b).end(0)
+    assert_equal [0, 1], /./.match("\xC3\xA9".b).offset(0)
     assert_true /./.match("\xC3\xA9".b).__bytes?
     assert_false /./.match("é").__bytes?
   end

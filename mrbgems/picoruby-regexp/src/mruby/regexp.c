@@ -977,14 +977,16 @@ mrb_match_data_post_match(mrb_state *mrb, mrb_value self)
   return mrb_str_new(mrb, RSTRING_PTR(str) + e, RSTRING_LEN(str) - e);
 }
 
-/* the group of begin, end and byteoffset: IndexError when out of range */
+/* the group of begin, end, offset and byteoffset: IndexError when out of
+ * range, and for a negative number, which only [] counts from the end */
 static mrb_int
 md_offset_index(mrb_state *mrb, mrb_value self, picorb_match_data *md)
 {
   mrb_value arg;
   mrb_int idx;
   mrb_get_args(mrb, "o", &arg);
-  if (!md_resolve(mrb, self, md, arg, &idx)) {
+  mrb_bool named = mrb_symbol_p(arg) || mrb_string_p(arg);
+  if ((!named && mrb_as_int(mrb, arg) < 0) || !md_resolve(mrb, self, md, arg, &idx)) {
     mrb_raisef(mrb, E_INDEX_ERROR, "index %v out of matches", arg);
   }
   return idx;
@@ -1010,6 +1012,21 @@ mrb_match_data_end(mrb_state *mrb, mrb_value self)
   int32_t e = md->caps[2 * idx + 1];
   if (e < 0) return mrb_nil_value();
   return md_char_offset(mrb, self, md, e);
+}
+
+/* MatchData#offset(idx_or_name) -> [begin, end], [nil, nil] for a group
+ * that took no part in the match */
+static mrb_value
+mrb_match_data_offset(mrb_state *mrb, mrb_value self)
+{
+  picorb_match_data *md = get_match_data(mrb, self);
+  mrb_int idx = md_offset_index(mrb, self, md);
+  mrb_value pair[2] = { mrb_nil_value(), mrb_nil_value() };
+  if (0 <= md->caps[2 * idx]) {
+    pair[0] = md_char_offset(mrb, self, md, md->caps[2 * idx]);
+    pair[1] = md_char_offset(mrb, self, md, md->caps[2 * idx + 1]);
+  }
+  return mrb_ary_new_from_values(mrb, 2, pair);
 }
 
 /* MatchData#to_s -> the whole match */
@@ -1234,15 +1251,18 @@ mrb_string_has_high_p(mrb_state *mrb, mrb_value self)
   return mrb_bool_value(str_has_high(self));
 }
 
-/* MatchData#byteoffset(idx_or_name) -> [begin, end] in bytes, or nil */
+/* MatchData#byteoffset(idx_or_name) -> [begin, end] in bytes, [nil, nil]
+ * for a group that took no part in the match */
 static mrb_value
 mrb_match_data_byteoffset(mrb_state *mrb, mrb_value self)
 {
   picorb_match_data *md = get_match_data(mrb, self);
   mrb_int idx = md_offset_index(mrb, self, md);
-  int32_t b = md->caps[2 * idx];
-  if (b < 0) return mrb_nil_value();
-  mrb_value pair[2] = { mrb_int_value(mrb, b), mrb_int_value(mrb, md->caps[2 * idx + 1]) };
+  mrb_value pair[2] = { mrb_nil_value(), mrb_nil_value() };
+  if (0 <= md->caps[2 * idx]) {
+    pair[0] = mrb_int_value(mrb, md->caps[2 * idx]);
+    pair[1] = mrb_int_value(mrb, md->caps[2 * idx + 1]);
+  }
   return mrb_ary_new_from_values(mrb, 2, pair);
 }
 
@@ -1974,6 +1994,7 @@ mrb_picoruby_regexp_gem_init(mrb_state *mrb)
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(post_match), mrb_match_data_post_match, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(begin), mrb_match_data_begin, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(end), mrb_match_data_end, MRB_ARGS_REQ(1));
+  mrb_define_method_id(mrb, class_MatchData, MRB_SYM(offset), mrb_match_data_offset, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(to_s), mrb_match_data_to_s, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(inspect), mrb_match_data_inspect, MRB_ARGS_NONE());
 
