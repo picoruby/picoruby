@@ -45,7 +45,7 @@ class Time
     def yday: () -> Integer
     def nsec: () -> Integer
     def utc_offset: () -> Integer
-    def zone: () -> String?
+    def zone: () -> untyped
     def to_i: () -> Integer
   end
 
@@ -57,6 +57,7 @@ class Time
     def __strftime_offset: (Integer colons, String? pad, Integer? width) -> String
     def __strftime_frac: (Integer digits) -> String
     def __strftime_conv: (String conv, String? pad, Integer? width, Integer colons) -> String?
+    def __zone_abbr: () -> String
     def __cweek: () -> [Integer, Integer]
     def __days_in_year: (Integer y) -> Integer
   end

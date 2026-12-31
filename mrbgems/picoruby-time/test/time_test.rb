@@ -603,7 +603,153 @@ class TimeTest < Picotest::Test
     assert_equal(-5 * 3600, t.getlocal(OffsetZone.new).utc_offset)
     t.localtime(WallClockZone.new)
     assert_equal(9 * 3600, t.utc_offset)
-    assert_raise(ArgumentError) { t.getlocal(Object.new) }
+    # mruby/c has no TypeError of its own for it
+    assert_raise(RUBY_ENGINE == "mruby" ? TypeError : ArgumentError) { t.getlocal(Object.new) }
+  end
+
+  # 5 hours west of UTC, and 4 in the summer of 2005
+  class SummerZone
+    SUMMER = 1112511600 # 2005-04-03 07:00:00 UTC
+    WINTER = 1130652000 # 2005-10-30 06:00:00 UTC
+
+    def offset(i) = SUMMER <= i && i < WINTER ? -14400 : -18000
+    def utc_to_local(t) = t + offset(t.to_i)
+    def dst?(t) = offset(t.to_i) == -14400
+    def abbr(t) = dst?(t) ? "EDT" : "EST"
+
+    def local_to_utc(t)
+      as_summer = t.to_i + 14400
+      t + (SUMMER <= as_summer && as_summer < WINTER ? 14400 : 18000)
+    end
+  end
+
+  # one whose methods return seconds, and which has no name and no dst?
+  class SecondsZone
+    def utc_to_local(t) = t.to_i + 1800
+    def local_to_utc(t) = t.to_i - 1800
+  end
+
+  class OneWayZone
+    def local_to_utc(t) = t - 60
+  end
+
+  # records what it is asked with
+  class AskedZone
+    attr_reader :asked
+    def utc_to_local(t)
+      @asked = [t.hour, t.utc_offset, t.to_i, t.nsec]
+      t
+    end
+
+    def local_to_utc(t)
+      @asked = [t.hour, t.utc_offset, t.to_i, t.nsec]
+      t
+    end
+  end
+
+  def test_new_with_a_zone_object
+    return unless RUBY_ENGINE == "mruby"
+    z = SummerZone.new
+    t = Time.new(2005, 10, 30, 0, 59, 59, z)
+    assert_equal ["2005-10-30 00:59:59 -0400", 1130648399], [t.to_s, t.to_i]
+    assert_true t.zone.equal?(z)
+    assert_equal ["2005-01-01 00:00:00 -0500", 1104555600], [Time.new(2005, in: z).to_s, Time.new(2005, in: z).to_i]
+    t = Time.new("2005-07-02 03:04:05.5", in: z)
+    assert_equal ["2005-07-02 03:04:05 -0400", 500_000_000], [t.to_s, t.nsec]
+    assert_true t.zone.equal?(z)
+    # the String's own zone wins
+    t = Time.new("2005-01-02 03:04:05 +09:00", in: z)
+    assert_equal [32400, nil], [t.utc_offset, t.zone]
+    # an hour that the zone skips, and one that it has twice
+    t = Time.new(2005, 4, 3, 2, 30, 0, z)
+    assert_equal ["2005-04-03 02:30:00 -0500", 1112513400], [t.to_s, t.to_i]
+    assert_equal 1130650200, Time.new(2005, 10, 30, 1, 30, 0, z).to_i
+    t = Time.new(2000, 1, 1, 0, 0, 0, SecondsZone.new)
+    assert_equal ["2000-01-01 00:00:00 +0030", 946683000], [t.to_s, t.to_i]
+  end
+
+  def test_at_and_now_with_a_zone_object
+    return unless RUBY_ENGINE == "mruby"
+    z = SummerZone.new
+    t = Time.at(1, 250, :millisecond, in: z)
+    assert_equal ["1969-12-31 19:00:01 -0500", 250_000_000], [t.to_s, t.nsec]
+    assert_true t.zone.equal?(z)
+    assert_true Time.at(t).zone.equal?(z)
+    assert_equal [-18000, true], [Time.at(t).utc_offset, Time.at(Time.at(0), in: z).zone.equal?(z)]
+    assert_equal 1800, Time.at(0, in: SecondsZone.new).utc_offset
+    assert_true Time.now(in: z).zone.equal?(z)
+    assert_equal(-18000, Time.now(in: z).utc_offset)
+    assert_true Time.new(in: z).zone.equal?(z)
+    assert_equal 32400, Time.now(in: "+09:00").utc_offset
+    assert_true Time.now(in: "UTC").utc?
+    assert_raise(ArgumentError) { Time.now(foo: 1) }
+    assert_raise(ArgumentError) { Time.now(1) }
+  end
+
+  def test_arithmetic_asks_the_zone_object
+    return unless RUBY_ENGINE == "mruby"
+    z = SummerZone.new
+    t = Time.new(2005, 10, 30, 0, 59, 59, z)
+    assert_equal "2005-10-30 01:00:00 -0400", (t + 1).to_s
+    later = t + 3601
+    assert_equal ["2005-10-30 01:00:00 -0500", 3601.0], [later.to_s, later - t]
+    assert_equal "2005-10-30 00:59:59 -0400", (later - 3601).to_s
+    assert_true (later - 3601).zone.equal?(z)
+    r = Time.new(2005, 10, 30, 1, 59, 59.75, z).round
+    assert_equal ["2005-10-30 01:00:00 -0500", true], [r.to_s, r.zone.equal?(z)]
+    # without utc_to_local the sum is a local time
+    t = Time.new(2000, 1, 1, 5, 0, 0, OneWayZone.new)
+    assert_equal 60, t.utc_offset
+    assert_equal [t.to_i + 1, Time.at(t.to_i).utc_offset], [(t + 1).to_i, (t + 1).utc_offset]
+  end
+
+  def test_dst_and_abbreviation_of_a_zone_object
+    return unless RUBY_ENGINE == "mruby"
+    z = SummerZone.new
+    summer = Time.new(2005, 7, 1, 0, 0, 0, z)
+    winter = Time.new(2005, 1, 1, 0, 0, 0, z)
+    assert_equal [true, true, "EDT -0400"], [summer.dst?, summer.isdst, summer.strftime("%Z %z")]
+    assert_equal [false, false, "EST -0500"], [winter.dst?, winter.isdst, winter.strftime("%Z %z")]
+    assert_true summer.to_a.last.equal?(z)
+    t = Time.at(0, in: SecondsZone.new)
+    assert_equal [false, "|"], [t.dst?, t.strftime("%Z|")]
+  end
+
+  def test_the_zone_object_goes_with_the_zone
+    return unless RUBY_ENGINE == "mruby"
+    z = SummerZone.new
+    t = Time.new(2005, 10, 30, 0, 59, 59, z)
+    assert_true t.dup.zone.equal?(z)
+    assert_true t.clone.zone.equal?(z)
+    assert_equal ["UTC", nil], [t.getutc.zone, t.getlocal("+09:00").zone]
+    assert_equal ["UTC", "UTC"], [t.dup.utc.zone, (t.dup.utc + 1).zone]
+    u = t.dup.localtime("+09:00")
+    assert_equal ["2005-10-30 13:59:59 +0900", nil, 32400], [u.to_s, u.zone, (u + 1).utc_offset]
+    assert_true t.zone.equal?(z)
+    assert_true Time.at(0).localtime(z).zone.equal?(z)
+    assert_true Time.at(0).getlocal(z).zone.equal?(z)
+    assert_true t.eql?(t.getutc)
+    assert_equal t.getutc.hash, t.hash
+    assert_equal [], t.instance_variables
+  end
+
+  def test_what_a_zone_object_is_asked_with
+    return unless RUBY_ENGINE == "mruby"
+    z = AskedZone.new
+    Time.at(3600, 5, :nsec, in: z)
+    assert_equal [1, 0, 3600, 0], z.asked
+    Time.new(2000, 1, 1, 5, 0, 0.5, z)
+    assert_equal [5, 0, 946702800, 0], z.asked
+  end
+
+  def test_not_a_zone_object
+    return unless RUBY_ENGINE == "mruby"
+    assert_raise(TypeError) { Time.at(0, in: Object.new) }
+    assert_raise(TypeError) { Time.at(0, in: true) }
+    assert_raise(TypeError) { Time.at(0, in: OneWayZone.new) }
+    assert_raise(TypeError) { Time.at(0).localtime([]) }
+    assert_raise(TypeError) { Time.new(2000, 1, 1, 0, 0, 0, OffsetZone.new) }
+    assert_raise(TypeError) { Time.new("2000-01-01 00:00:00", in: Object.new) }
   end
 
   def test_getlocal_and_localtime
@@ -1067,5 +1213,52 @@ class TimeTest < Picotest::Test
     t = Time.at(-9_223_372_036_854, -775_807.5) - 0.0000005
     assert_equal [-9_223_372_036_855, 224_192_000], [t.to_i, t.nsec]
     assert_true (first - Time.at(0, 1, :nsec)) < -9.2e12
+  end
+
+  # as far from UTC as it is told
+  class FarZone
+    def initialize(offset) = @offset = offset
+    def utc_to_local(t) = t.to_i + @offset
+    def local_to_utc(t) = t.to_i - @offset
+  end
+
+  def test_an_offset_of_a_day_or_more
+    return unless RUBY_ENGINE == "mruby"
+    assert_equal [86399, -86399], [Time.at(0, in: FarZone.new(86399)).utc_offset, Time.at(0, in: -86399).utc_offset]
+    offsets = [86400, -86400, 0x3fff_ffff_ffff_ffff, 0x7fff_ffff_ffff_ffff]
+    offsets.each do |offset|
+      assert_raise(ArgumentError) { Time.at(0, in: offset) }
+      assert_raise(ArgumentError) { Time.at(0, in: FarZone.new(offset)) }
+      assert_raise(ArgumentError) { Time.new(1970, 1, 1, 0, 0, 0, FarZone.new(offset)) }
+    end
+  end
+
+  def test_fields_past_the_last_and_the_first_time
+    return unless RUBY_ENGINE == "mruby"
+    assert_raise(RangeError) { Time.utc(300_000) }
+    assert_raise(RangeError) { Time.utc(-300_000) }
+    assert_raise(RangeError) { Time.new(300_000, 1, 1, 0, 0, 0, "+09:00") }
+    assert_raise(RangeError) { Time.new(300_000, 1, 1, 0, 0, 0, SecondsZone.new) }
+  end
+
+  def test_a_zone_object_at_the_last_time
+    return unless RUBY_ENGINE == "mruby"
+    last = Time.at(9_223_372_036_854)
+    t = last.getlocal(SecondsZone.new)
+    assert_equal [last.to_i, 1800], [t.to_i, t.utc_offset]
+  end
+
+  def test_a_zone_object_at_the_first_time
+    return unless RUBY_ENGINE == "mruby"
+    first = Time.at(-9_223_372_036_854, -775_808)
+    t = first.getlocal(AskedZone.new)
+    assert_equal [first.to_i, 224_192, 0], [t.to_i, t.usec, t.utc_offset]
+    assert_true t == first
+    u = first.getutc
+    # JavaScript's Date, which has the fields on wasm, starts later
+    return if u.mday == 0
+    t = Time.new(u.year, u.mon, u.mday, u.hour, u.min, u.sec + 0.5, AskedZone.new)
+    assert_equal [first.to_i, 500_000], [t.to_i, t.usec]
+    assert_raise(RangeError) { Time.new(u.year, u.mon, u.mday, u.hour, u.min, u.sec + 0.5, OneWayZone.new) }
   end
 end

@@ -3,6 +3,7 @@
 #include <mruby/class.h>
 #include <mruby/data.h>
 #include <mruby/string.h>
+#include <mruby/variable.h>
 #include <mruby/numeric.h>
 #include <mruby/proc.h>
 #include "picoruby/nocopy.h"
@@ -274,17 +275,26 @@ new_from_unixtime_us(mrb_state *mrb, mrb_value klass, int64_t unixtime_us, int n
   return new_from_unixtime_us_like(mrb, klass, unixtime_us, ns, NULL);
 }
 
-/* A Time from fields: local (zone NULL), UTC, or at a fixed offset
- * given as a zone argument. The tm is recomputed from the unixtime so
- * wday and yday are right. */
-static mrb_value
-new_from_tm(mrb_state *mrb, mrb_value klass, struct tm *tm, bool utc, bool fixed, long offset_east)
+/* the seconds of so many microseconds, floored, and back */
+static int64_t
+us_to_sec(int64_t us)
 {
-  struct RClass *cls = mrb_class_ptr(klass);
+  return us / USEC - (us % USEC < 0);
+}
 
-  PICORB_TIME *data = (PICORB_TIME *)mrb_malloc(mrb, sizeof(PICORB_TIME));
-  mrb_value self = mrb_obj_value(Data_Wrap_Struct(mrb, cls, &mrb_time_type, data));
+static int64_t
+sec_to_us(mrb_state *mrb, int64_t sec)
+{
+  if (sec < INT64_MIN / USEC || INT64_MAX / USEC < sec) mrb_raise(mrb, E_RANGE_ERROR, "time out of range");
+  return sec * USEC;
+}
 
+/* A Time from fields: local (zone NULL), UTC, or at a fixed offset
+ * given as a zone argument, plus usec and ns, the fraction of the second.
+ * The tm is recomputed from the unixtime so wday and yday are right. */
+static mrb_value
+new_from_tm(mrb_state *mrb, mrb_value klass, struct tm *tm, bool utc, bool fixed, long offset_east, int64_t usec, int ns)
+{
   time_t unixtime;
   if (utc || fixed) {
     unixtime = (time_t)(picorb_timegm(tm) - (utc ? 0 : offset_east));
@@ -295,13 +305,27 @@ new_from_tm(mrb_state *mrb, mrb_value klass, struct tm *tm, bool utc, bool fixed
     unixtime += ENV_get_timezone_offset();
 #endif
   }
-  data->unixtime_us = (int64_t)unixtime * USEC;
-  data->ns = 0;
+  /* the first second a Time can be in has not its start */
+  int first = (int64_t)unixtime < INT64_MIN / USEC;
+  int64_t us = add_usec(mrb, sec_to_us(mrb, (int64_t)unixtime + first), usec - first * USEC);
+
+  PICORB_TIME *data = (PICORB_TIME *)mrb_malloc(mrb, sizeof(PICORB_TIME));
+  mrb_value self = mrb_obj_value(Data_Wrap_Struct(mrb, mrb_class_ptr(klass), &mrb_time_type, data));
+  data->unixtime_us = us;
+  data->ns = (uint16_t)ns;
   data->utc = utc;
   data->fixed = fixed;
   data->timezone = fixed ? -offset_east : 0;
   time_refresh(data);
   return self;
+}
+
+/* an offset from UTC in seconds: less than a day, as in CRuby */
+static long
+offset_arg(mrb_state *mrb, int64_t offset_east)
+{
+  if (offset_east <= -86400 || 86400 <= offset_east) mrb_raise(mrb, E_ARGUMENT_ERROR, "utc_offset out of range");
+  return (long)offset_east;
 }
 
 /* the zone argument of Time.new: nil, a String or an Integer offset */
@@ -314,7 +338,7 @@ zone_arg(mrb_state *mrb, mrb_value zone, bool *utc, bool *fixed, long *offset_ea
   if (mrb_nil_p(zone)) return;
   if (mrb_integer_p(zone)) {
     *fixed = true;
-    *offset_east = (long)mrb_integer(zone);
+    *offset_east = offset_arg(mrb, mrb_integer(zone));
     return;
   }
   if (mrb_symbol_p(zone)) zone = mrb_sym_str(mrb, mrb_symbol(zone));
@@ -328,18 +352,112 @@ zone_arg(mrb_state *mrb, mrb_value zone, bool *utc, bool *fixed, long *offset_ea
   mrb_raisef(mrb, E_ARGUMENT_ERROR, "\"+HH:MM\", \"-HH:MM\", \"UTC\" or \"A\"..\"I\",\"K\"..\"Z\" expected for utc_offset: %v", zone);
 }
 
-/* the zone of a Time, after the fact: Time.new(in: zone) */
-static void
-time_set_zone(mrb_state *mrb, mrb_value time, mrb_value zone)
+/* A zone object, as ActiveSupport::TimeZone and TZInfo::Timezone are, has
+ * utc_to_local and local_to_utc. A Time in one keeps it as an instance
+ * variable that Ruby does not see, and has its offset at that time as a fixed
+ * offset. nil: the time has none. */
+#define ZONE_OBJECT(time) mrb_iv_get(mrb, time, MRB_SYM(zone))
+
+/* whether a zone argument is to be a zone object, not a name or an offset */
+static bool
+zone_object_p(mrb_state *mrb, mrb_value zone)
 {
-  bool utc, fixed;
-  long offset_east;
-  zone_arg(mrb, zone, &utc, &fixed, &offset_east);
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(time);
+  if (mrb_nil_p(zone) || mrb_string_p(zone) || mrb_symbol_p(zone) || mrb_integer_p(zone)) return false;
+  return !mrb_obj_is_kind_of(mrb, zone, mrb_class_get_id(mrb, MRB_SYM(Numeric)));
+}
+
+static mrb_noreturn void
+not_a_zone(mrb_state *mrb, mrb_value zone)
+{
+  mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %T into an exact number", zone);
+}
+
+/* What a zone object's method makes of so many seconds, which it gets as a
+ * UTC time: a Time, of which utc_to_local means the wall clock, or a number
+ * of seconds */
+static int64_t
+ask_zone(mrb_state *mrb, mrb_value zone, mrb_sym method, int64_t sec)
+{
+  const PICORB_TIME utc = { .utc = 1 };
+  /* the first second a Time can be in has not its start, so ask with the next */
+  int first = sec < INT64_MIN / USEC;
+  int64_t us = sec_to_us(mrb, sec + first);
+  mrb_value arg = new_from_unixtime_us_like(mrb, mrb_obj_value(mrb_class_get_id(mrb, MRB_SYM(Time))),
+                                            us - (int64_t)unixtime_offset * USEC, 0, &utc);
+  mrb_value answer = mrb_funcall_id(mrb, zone, method, 1, arg);
+  const PICORB_TIME *time = (const PICORB_TIME *)mrb_data_check_get_ptr(mrb, answer, &mrb_time_type);
+  if (time) {
+    sec = us_to_sec(time->unixtime_us);
+    if (method == MRB_SYM(utc_to_local) && !time->utc) sec -= time->timezone;
+    return sec - first;
+  }
+  if (mrb_integer_p(answer) || mrb_bigint_p(answer)) {
+    /* it may be past the last time by the offset */
+    sec = mrb_as_int64(mrb, answer);
+    /* far enough from any time for offset_arg(), and its difference fits */
+    if (sec < INT64_MIN / 2) sec = INT64_MIN / 2;
+    if (INT64_MAX / 2 < sec) sec = INT64_MAX / 2;
+    return sec - first;
+  }
+  int ns;
+  uint64_t rest;
+  number_to_span(mrb, answer, 1, NSEC_PER_SEC, &us, &ns, &rest);
+  return us_to_sec(us) - first;
+}
+
+static void
+time_set_offset(PICORB_TIME *data, bool utc, bool fixed, long offset_east)
+{
   data->utc = utc;
   data->fixed = fixed;
   data->timezone = fixed ? -offset_east : 0;
   time_refresh(data);
+}
+
+static void
+time_drop_zone_object(mrb_state *mrb, mrb_value time)
+{
+  if (!mrb_nil_p(ZONE_OBJECT(time))) mrb_iv_remove(mrb, time, MRB_SYM(zone));
+}
+
+/* the same instant in a zone object; false if it cannot tell the local time */
+static bool
+time_enter_zone(mrb_state *mrb, mrb_value time, mrb_value zone)
+{
+  if (!mrb_respond_to(mrb, zone, MRB_SYM(utc_to_local))) return false;
+  int64_t sec = us_to_sec(time_data(mrb, time)->unixtime_us);
+  long offset_east = offset_arg(mrb, ask_zone(mrb, zone, MRB_SYM(utc_to_local), sec) - sec);
+  mrb_iv_set(mrb, time, MRB_SYM(zone), zone);
+  time_set_offset(time_data(mrb, time), false, true, offset_east);
+  return true;
+}
+
+/* A UTC time becomes the one with the same fields in a zone object */
+static void
+time_from_wall_clock(mrb_state *mrb, mrb_value time, mrb_value zone)
+{
+  if (!mrb_respond_to(mrb, zone, MRB_SYM(local_to_utc))) not_a_zone(mrb, zone);
+  PICORB_TIME *data = time_data(mrb, time);
+  int64_t wall = us_to_sec(data->unixtime_us);
+  long offset_east = offset_arg(mrb, wall - ask_zone(mrb, zone, MRB_SYM(local_to_utc), wall));
+  data->unixtime_us = add_usec(mrb, data->unixtime_us, -(int64_t)offset_east * USEC);
+  mrb_iv_set(mrb, time, MRB_SYM(zone), zone);
+  time_set_offset(data, false, true, offset_east);
+}
+
+/* the zone of a Time, after the fact: Time.new(in: zone), localtime */
+static void
+time_set_zone(mrb_state *mrb, mrb_value time, mrb_value zone)
+{
+  if (zone_object_p(mrb, zone)) {
+    if (!time_enter_zone(mrb, time, zone)) not_a_zone(mrb, zone);
+    return;
+  }
+  bool utc, fixed;
+  long offset_east;
+  zone_arg(mrb, zone, &utc, &fixed, &offset_east);
+  time_drop_zone_object(mrb, time);
+  time_set_offset(time_data(mrb, time), utc, fixed, offset_east);
 }
 
 /* a number of seconds or microseconds, by unit, among the fields: a String is
@@ -394,11 +512,16 @@ time_from_fields(mrb_state *mrb, mrb_value klass, mrb_value *argv, mrb_int argc,
   }
   bool fixed = false;
   long offset_east = 0;
+  mrb_value zone_object = mrb_nil_value();
   bool has_usec = argc == 7 && !with_zone && !mrb_nil_p(argv[6]);
   int64_t usec_extra = 0;
   int ns_extra = 0;
   if (argc == 7) {
-    if (with_zone) zone_arg(mrb, argv[6], &utc, &fixed, &offset_east);
+    if (with_zone && zone_object_p(mrb, argv[6])) {
+      zone_object = argv[6];
+      utc = true;
+    }
+    else if (with_zone) zone_arg(mrb, argv[6], &utc, &fixed, &offset_east);
     else {
       fraction_arg(mrb, argv[6], NSEC_PER_USEC, &usec_extra, &ns_extra);
       if (usec_extra < 0 || USEC <= usec_extra) mrb_raise(mrb, E_ARGUMENT_ERROR, "subsecx out of range");
@@ -463,10 +586,8 @@ time_from_fields(mrb_state *mrb, mrb_value klass, mrb_value *argv, mrb_int argc,
   } else {
     tm.tm_sec = 0;
   }
-  mrb_value time = new_from_tm(mrb, klass, &tm, utc, fixed, offset_east);
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(time);
-  data->unixtime_us += usec;
-  data->ns = (uint16_t)ns;
+  mrb_value time = new_from_tm(mrb, klass, &tm, utc, fixed, offset_east, usec, ns);
+  if (!mrb_nil_p(zone_object)) time_from_wall_clock(mrb, time, zone_object);
 
   return time;
 }
@@ -493,11 +614,11 @@ time_from_string(mrb_state *mrb, mrb_value klass, mrb_value str, mrb_value in_zo
   }
   nsec = picorb_cut_nsec(nsec, digits);
   bool fixed = has_zone && !utc;
-  if (!has_zone && !mrb_nil_p(in_zone)) zone_arg(mrb, in_zone, &utc, &fixed, &offset_east);
-  mrb_value time = new_from_tm(mrb, klass, &tm, utc, fixed, offset_east);
-  PICORB_TIME *data = (PICORB_TIME *)DATA_PTR(time);
-  data->unixtime_us += nsec / 1000;
-  data->ns = (uint16_t)(nsec % 1000);
+  bool in_object = !has_zone && zone_object_p(mrb, in_zone);
+  if (in_object) utc = true;
+  else if (!has_zone && !mrb_nil_p(in_zone)) zone_arg(mrb, in_zone, &utc, &fixed, &offset_east);
+  mrb_value time = new_from_tm(mrb, klass, &tm, utc, fixed, offset_east, nsec / 1000, nsec % 1000);
+  if (in_object) time_from_wall_clock(mrb, time, in_zone);
   return time;
 }
 
@@ -537,6 +658,7 @@ mrb_s_at(mrb_state *mrb, mrb_value klass)
     if (1 < argc) mrb_raise(mrb, E_TYPE_ERROR, "can't convert Time into an exact number");
     mrb_value time = new_from_unixtime_us_like(mrb, klass, from->unixtime_us - (int64_t)unixtime_offset * USEC, from->ns, from);
     if (!mrb_nil_p(in_zone)) time_set_zone(mrb, time, in_zone);
+    else if (!mrb_nil_p(ZONE_OBJECT(arg))) mrb_iv_set(mrb, time, MRB_SYM(zone), ZONE_OBJECT(arg));
     return time;
   }
   int64_t us;
@@ -564,7 +686,7 @@ mrb_s_at(mrb_state *mrb, mrb_value klass)
 }
 
 static mrb_value
-mrb_s_now(mrb_state *mrb, mrb_value klass)
+time_now(mrb_state *mrb, mrb_value klass)
 {
 #ifdef __EMSCRIPTEN__
   double ms = emscripten_date_now();
@@ -581,6 +703,19 @@ mrb_s_now(mrb_state *mrb, mrb_value klass)
 #endif
 }
 
+/* Time.now(in: nil) */
+static mrb_value
+mrb_s_now(mrb_state *mrb, mrb_value klass)
+{
+  const mrb_sym kw_names[1] = { MRB_SYM(in) };
+  mrb_value kw_values[1];
+  const mrb_kwargs kwargs = { 1, 0, kw_names, kw_values, NULL };
+  mrb_get_args(mrb, ":", &kwargs);
+  mrb_value now = time_now(mrb, klass);
+  if (!mrb_undef_p(kw_values[0]) && !mrb_nil_p(kw_values[0])) time_set_zone(mrb, now, kw_values[0]);
+  return now;
+}
+
 /* Time.new, Time.new(year, ..., sec, zone = nil, in: nil),
  * Time.new(string, in: nil) */
 static mrb_value
@@ -595,7 +730,7 @@ mrb_s_new(mrb_state *mrb, mrb_value klass)
   mrb_value in_zone = mrb_undef_p(kw_values[0]) ? mrb_nil_value() : kw_values[0];
 
   if (argc == 0) {
-    mrb_value now = mrb_s_now(mrb, klass);
+    mrb_value now = time_now(mrb, klass);
     if (!mrb_nil_p(in_zone)) time_set_zone(mrb, now, in_zone);
     return now;
   }
@@ -799,6 +934,11 @@ static mrb_value
 mrb_isdst(mrb_state *mrb, mrb_value self)
 {
   PICORB_TIME *data = time_data(mrb, self);
+  mrb_value zone = ZONE_OBJECT(self);
+  if (!mrb_nil_p(zone)) {
+    return mrb_bool_value(mrb_respond_to(mrb, zone, MRB_SYM_Q(dst)) &&
+                          mrb_test(mrb_funcall_id(mrb, zone, MRB_SYM_Q(dst), 1, self)));
+  }
   return mrb_bool_value(data->tm.tm_isdst > 0);
 }
 
@@ -807,10 +947,8 @@ static mrb_value
 mrb_time_utc(mrb_state *mrb, mrb_value self)
 {
   PICORB_TIME *data = time_data(mrb, self);
-  data->utc = 1;
-  data->fixed = 0;
-  data->timezone = 0;
-  time_refresh(data);
+  time_drop_zone_object(mrb, self);
+  time_set_offset(data, true, false, 0);
   return self;
 }
 
@@ -850,38 +988,27 @@ mrb_time_init_copy(mrb_state *mrb, mrb_value copy)
   return copy;
 }
 
-/* Time#localtime(zone = nil): the local zone, or the given offset, in place */
+/* Time#localtime(zone = nil): the local zone, or the given one, in place */
 static mrb_value
 mrb_time_localtime(mrb_state *mrb, mrb_value self)
 {
   mrb_value zone = mrb_nil_value();
   mrb_get_args(mrb, "|o", &zone);
-  PICORB_TIME *data = time_data(mrb, self);
-  bool utc, fixed;
-  long offset_east;
-  zone_arg(mrb, zone, &utc, &fixed, &offset_east);
-  data->utc = utc;
-  data->fixed = fixed;
-  data->timezone = fixed ? -offset_east : 0;
-  time_refresh(data);
+  time_data(mrb, self);
+  time_set_zone(mrb, self, zone);
   return self;
 }
 
-/* Time#getlocal(zone = nil): a copy in the local zone or the given offset */
+/* Time#getlocal(zone = nil): a copy in the local zone or the given one */
 static mrb_value
 mrb_time_getlocal(mrb_state *mrb, mrb_value self)
 {
   mrb_value zone = mrb_nil_value();
   mrb_get_args(mrb, "|o", &zone);
   PICORB_TIME *data = time_data(mrb, self);
-  PICORB_TIME proto = *data;
-  bool utc, fixed;
-  long offset_east;
-  zone_arg(mrb, zone, &utc, &fixed, &offset_east);
-  proto.utc = utc;
-  proto.fixed = fixed;
-  proto.timezone = fixed ? -offset_east : 0;
-  return new_from_unixtime_us_like(mrb, self, data->unixtime_us - (int64_t)unixtime_offset * USEC, data->ns, &proto);
+  mrb_value time = new_from_unixtime_us(mrb, self, data->unixtime_us - (int64_t)unixtime_offset * USEC, data->ns);
+  if (!mrb_nil_p(zone)) time_set_zone(mrb, time, zone);
+  return time;
 }
 
 static mrb_value
@@ -899,14 +1026,14 @@ mrb_time_utc_offset(mrb_state *mrb, mrb_value self)
   return mrb_int_value(mrb, data->utc ? 0 : (mrb_int)-data->timezone);
 }
 
-/* Time#zone: "UTC", the local zone's abbreviation, or nil for a fixed
- * offset and on a platform that does not know the abbreviation */
+/* Time#zone: "UTC", the zone object, the local zone's abbreviation, or nil for
+ * a fixed offset and on a platform that does not know the abbreviation */
 static mrb_value
 mrb_time_zone(mrb_state *mrb, mrb_value self)
 {
   PICORB_TIME *data = time_data(mrb, self);
   if (data->utc) return mrb_str_new_lit(mrb, "UTC");
-  if (data->fixed) return mrb_nil_value();
+  if (data->fixed) return ZONE_OBJECT(self);
   const char *zone = picorb_local_zone(&data->tm);
   return zone ? mrb_str_new_cstr(mrb, zone) : mrb_nil_value();
 }
@@ -1036,7 +1163,10 @@ time_plus_unit(mrb_state *mrb, mrb_value self, mrb_value number, int sign, uint3
   number_to_span(mrb, number, sign, unit, &us, &ns, &rest);
   PICORB_TIME *data = time_data(mrb, self); /* after to_r and to_int */
   add_span(mrb, &us, &ns, add_usec(mrb, data->unixtime_us, -(int64_t)unixtime_offset * USEC), data->ns, 0);
-  return new_from_unixtime_us_like(mrb, self, us, ns, data);
+  mrb_value time = new_from_unixtime_us_like(mrb, self, us, ns, data);
+  mrb_value zone = ZONE_OBJECT(self);
+  if (!mrb_nil_p(zone) && !time_enter_zone(mrb, time, zone)) time_set_offset(time_data(mrb, time), false, false, 0);
+  return time;
 }
 
 static mrb_value
@@ -1097,7 +1227,7 @@ mrb_time_methods(mrb_state *mrb, mrb_value self)
   struct RClass *class_TimeMethods = mrb_class_get_under_id(mrb, class_Time, MRB_SYM(TimeMethods));
 
   prb_time_methods *m = (prb_time_methods *)mrb_malloc(mrb, sizeof(prb_time_methods));
-  m->time_now = mrb_s_now;
+  m->time_now = time_now;
 
   mrb_value methods = mrb_obj_value(Data_Wrap_Struct(mrb, class_TimeMethods, &mrb_time_methods_type, m));
   return methods;
@@ -1120,7 +1250,7 @@ mrb_picoruby_time_gem_init(mrb_state *mrb)
   mrb_define_class_method_id(mrb, class_Time, MRB_SYM(utc), mrb_s_utc, MRB_ARGS_ARG(1, 9));
   mrb_define_class_method_id(mrb, class_Time, MRB_SYM(gm), mrb_s_utc, MRB_ARGS_ARG(1, 9));
   mrb_define_class_method_id(mrb, class_Time, MRB_SYM(at), mrb_s_at, MRB_ARGS_ARG(1, 2)|MRB_ARGS_KEY(1, 0));
-  mrb_define_class_method_id(mrb, class_Time, MRB_SYM(now), mrb_s_now, MRB_ARGS_NONE());
+  mrb_define_class_method_id(mrb, class_Time, MRB_SYM(now), mrb_s_now, MRB_ARGS_KEY(1, 0));
   mrb_define_class_method_id(mrb, class_Time, MRB_SYM(new), mrb_s_new, MRB_ARGS_ANY());
   mrb_define_method_id(mrb, class_Time, MRB_SYM(to_i), mrb_to_i, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_Time, MRB_SYM(to_f), mrb_to_f, MRB_ARGS_NONE());
