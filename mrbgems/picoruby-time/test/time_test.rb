@@ -4,6 +4,22 @@ class TimeTest < Picotest::Test
     assert_equal(Time.new(2000, 1, 2, 3).to_i, Time.new("2000", 1, "2", "3").to_i)
   end
 
+  def test_env_without_tz
+    saved = ENV["TZ"]
+    ENV.delete("TZ")
+    Time.local(2005, 1, 1) # mktime() reads TZ whatever ENV does
+    offset = Time.at(0).utc_offset
+    other = offset == 0 ? "EST5" : "UTC0"
+    ENV["TZ"] = other
+    ENV.delete("TZ")
+    assert_equal offset, Time.at(0).utc_offset
+    ENV["TZ"] = other
+    ENV["TZ"] = nil
+    assert_equal offset, Time.at(0).utc_offset
+  ensure
+    ENV["TZ"] = saved
+  end
+
   def test_before_1970_with_a_fraction
     t = Time.at(-0.5)
     assert_equal(-1, t.to_i)

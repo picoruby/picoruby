@@ -23,6 +23,14 @@ c_env_aref(struct VM *vm, mrbc_value v[], int argc)
   SET_RETURN(value);
 }
 
+/* remove the variable; the C library reads TZ again only when told */
+static void
+env_unset(const char *name)
+{
+  ENV_unsetenv(name);
+  if (strcmp(name, "TZ") == 0) tzset();
+}
+
 static void
 c_env_delete(struct VM *vm, mrbc_value v[], int argc)
 {
@@ -39,7 +47,7 @@ c_env_delete(struct VM *vm, mrbc_value v[], int argc)
   mrbc_value value = mrbc_hash_remove(&env->hash, &key);
   mrbc_incref(&value);
   SET_RETURN(value);
-  ENV_unsetenv((const char *)GET_STRING_ARG(1));
+  env_unset((const char *)GET_STRING_ARG(1));
 }
 
 static void
@@ -59,7 +67,7 @@ c_env_aset(struct VM *vm, mrbc_value v[], int argc)
     /* ENV[key] = nil removes the variable, as in CRuby */
     mrbc_value old = mrbc_hash_remove(&env->hash, &key);
     mrbc_decref(&old);
-    ENV_unsetenv((const char *)key.string->data);
+    env_unset((const char *)key.string->data);
     SET_NIL_RETURN();
     return;
   }
