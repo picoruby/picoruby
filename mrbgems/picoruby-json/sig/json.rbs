@@ -28,6 +28,7 @@ module JSON
     private def expect_sequence: (String) -> void
   end
 
+  VERSION: String
   PRETTY_STATE_PROTOTYPE: Hash[Symbol, String]
 
   class State
@@ -42,6 +43,7 @@ module JSON
     attr_accessor depth: Integer
     attr_accessor script_safe: bool
     attr_accessor strict: bool
+    attr_accessor as_json: untyped
 
     def self.from_state: (untyped opts) -> State
     def initialize: (?Hash[untyped, untyped]? opts) -> void
@@ -64,6 +66,18 @@ module JSON
     def initialize: (String json) -> void
     def to_json: (*untyped) -> String
     def ==: (untyped other) -> bool
+  end
+
+  class Coder
+    @opts: untyped
+    @state: State
+
+    def initialize: (?untyped opts) ?{ (untyped object, bool is_key) -> untyped } -> void
+    def dump: (untyped object, ?untyped io) -> untyped
+    alias generate dump
+    def load: (String source) -> untyped
+    alias parse load
+    def load_file: (String path) -> untyped
   end
 
   def self.parse: (String json, ?untyped opts) -> untyped
@@ -112,9 +126,15 @@ module JSON
     @obj: untyped
     @state: State?
     @depth: Integer
+    @strict: bool
 
     def initialize: (untyped, ?State? state) -> void
     def generate: (?untyped) -> String
+    private def strict_value: (untyped) -> untyped
+    private def strict_key: (untyped) -> (String | Symbol)
+    private def class_name: (untyped) -> String
+    private def json_value?: (untyped) -> bool
+    private def special_float?: (Float) -> bool
     private def generate_object: (Hash[String, untyped]) -> String
     private def generate_array: (Array[untyped]) -> String
     private def generate_string: (String) -> String

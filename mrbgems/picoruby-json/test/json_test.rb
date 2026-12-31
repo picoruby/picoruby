@@ -618,3 +618,157 @@ class JsonKernelTest < Picotest::Test
     assert_equal("[1]", JSON.generate([1]))
   end
 end
+
+# Apart from JsonTest, which mruby/c skips
+class JsonCoderTest < Picotest::Test
+  class CoderPoint
+    def initialize(x)
+      @x = x
+    end
+
+    def to_s
+      "pt#{@x}"
+    end
+
+    def to_json(*)
+      '"not in strict"'
+    end
+  end
+
+  def test_strict
+    assert_equal('{"a":["b",1,1.5,null,true,"c"]}', JSON.generate({a: ["b", 1, 1.5, nil, true, :c]}, strict: true))
+    assert_equal('[{x}]', JSON.generate([JSON::Fragment.new("{x}")], strict: true))
+    assert_raise(JSON::GeneratorError) { JSON.generate(CoderPoint.new(1), strict: true) }
+    assert_raise(JSON::GeneratorError) { JSON.generate({1 => 2}, strict: true) }
+    assert_equal('{"1":"not in strict"}', JSON.generate({1 => CoderPoint.new(1)}))
+  end
+
+  def test_coder_dump
+    log = []
+    coder = JSON::Coder.new do |object, is_key|
+      log << [object.to_s, is_key]
+      (is_key ? "K" : "V") + object.to_s
+    end
+    assert_equal('{"a":1,"b":[null,true,1.5,"s","sym"]}', coder.dump({a: 1, "b" => [nil, true, 1.5, "s", :sym]}))
+    assert_equal([], log)
+    assert_equal('"Vpt1"', coder.dump(CoderPoint.new(1)))
+    assert_equal('{"Kpt1":"Vpt2","K3":4}', coder.dump({CoderPoint.new(1) => CoderPoint.new(2), 3 => 4}))
+    assert_equal([["pt1", false], ["pt1", true], ["pt2", false], ["3", true]], log)
+    assert_equal('[1]', coder.generate([1]))
+    assert_equal('[{x}]', coder.dump([JSON::Fragment.new("{x}")]))
+  end
+
+  def test_coder_converts_what_the_block_returns
+    coder = JSON::Coder.new do |object|
+      object.is_a?(CoderPoint) ? {z: 1..2} : JSON::Fragment.new("[9]")
+    end
+    assert_equal('{"z":[9]}', coder.dump(CoderPoint.new(1)))
+  end
+
+  def test_coder_refuses_what_is_not_json
+    message = nil
+    begin
+      JSON::Coder.new.dump(CoderPoint.new(1))
+    rescue JSON::GeneratorError => e
+      message = e.message
+    end
+    assert_equal("JsonCoderTest::CoderPoint not allowed in JSON", message)
+    assert_raise(JSON::GeneratorError) { JSON::Coder.new.dump({1 => 1}) }
+    assert_raise(JSON::GeneratorError) { JSON::Coder.new { |object| object }.dump(CoderPoint.new(1)) }
+    assert_raise(JSON::GeneratorError) { JSON::Coder.new { |object| 12 }.dump({CoderPoint.new(1) => 1}) }
+    assert_equal('{"ab":1}', JSON::Coder.new { |object| :ab }.dump({1 => 1}))
+  end
+
+  def test_coder_with_nan
+    nan = 0.0 / 0.0
+    assert_equal('["x"]', JSON::Coder.new { |object| "x" }.dump([nan]))
+    assert_equal('[NaN]', JSON::Coder.new(allow_nan: true) { |object| "x" }.dump([nan]))
+    assert_raise(JSON::GeneratorError) { JSON::Coder.new { |object| object }.dump([nan]) }
+    assert_raise(JSON::GeneratorError) { JSON::Coder.new.dump([nan]) }
+    # What comes for a NaN goes to the block again
+    coder = JSON::Coder.new { |object| object.is_a?(Float) ? 1..2 : "range" }
+    assert_equal('["range"]', coder.dump([nan]))
+    coder = JSON::Coder.new { |object| object.is_a?(Float) ? "float" : nan }
+    assert_equal('["float"]', coder.dump([1..2]))
+    infinity = 1.0 / 0.0
+    coder = JSON::Coder.new { |object| object == infinity ? -infinity : infinity }
+    assert_raise(JSON::NestingError) { coder.dump(infinity) } unless femtoruby?
+  end
+
+  # An object of a subclass is not taken for the JSON value. mruby/c has no
+  # subclass of a built-in class.
+  def test_coder_with_a_subclass
+    skip "no subclass of Hash on this VM" if femtoruby?
+    coder = JSON::Coder.new { |object| object.size }
+    assert_equal('[0]', coder.dump([Class.new(Hash).new]))
+    fragment = Class.new(JSON::Fragment).new("123")
+    assert_equal('"c"', JSON::Coder.new { |object| "c" }.dump(fragment))
+    assert_raise(JSON::GeneratorError) { JSON::Coder.new.dump(fragment) }
+  end
+
+  # A key of a subclass of String is written as its to_s
+  def test_key_of_a_string_subclass
+    skip "no subclass of String on this VM" if femtoruby?
+    key = Class.new(String) { def to_s = "converted" }.new("raw").freeze
+    assert_equal('{"converted":2}', JSON::Coder.new { |object, is_key| key }.dump({1 => 2}))
+    assert_equal('{"converted":2}', JSON::Coder.new.dump({key => 2}))
+    assert_equal('{"converted":2}', JSON.generate({key => 2}))
+  end
+
+  def test_coder_options
+    coder = JSON::Coder.new(object_nl: "\n", indent: "  ", space: " ", symbolize_names: true)
+    assert_equal("{\n  \"a\": 1\n}", coder.dump({a: 1}))
+    assert_equal({a: 1}, coder.load('{"a":1}'))
+    assert_equal('"x"', JSON::Coder.new(as_json: Proc.new { |object, is_key| "x" }).dump(CoderPoint.new(1)))
+  end
+
+  def test_coder_keeps_its_options
+    opts = {allow_nan: true}
+    coder = JSON::Coder.new(opts)
+    opts[:allow_nan] = false
+    assert_equal('[Infinity]', coder.dump([1.0 / 0.0]))
+    assert_equal([1.0 / 0.0], coder.load('[Infinity]'))
+  end
+
+  # A BasicObject answers neither class nor is_a?
+  def test_coder_with_a_basic_object
+    skip "no BasicObject on this VM" if femtoruby?
+    object = BasicObject.new
+    assert_equal('["ok"]', JSON::Coder.new { |value| "ok" }.dump([object]))
+    assert_raise(JSON::GeneratorError) { JSON::Coder.new.dump([object]) }
+    assert_raise(JSON::GeneratorError) { JSON::Coder.new { |value| object }.dump([1..2]) }
+    assert_raise(JSON::GeneratorError) { JSON::Coder.new { |value| object }.dump({1 => 1}) }
+  end
+
+  def test_coder_load
+    coder = JSON::Coder.new
+    assert_equal({"a" => [1]}, coder.load('{"a":[1]}'))
+    assert_equal([1], coder.parse('[1]'))
+    assert_raise(JSON::ParserError) { coder.load('[NaN]') }
+    assert_raise(JSON::ParserError) { coder.load('') }
+    assert_raise(TypeError) { coder.load(nil) }
+  end
+
+  class CoderIO
+    attr_reader :text
+
+    def write(text)
+      @text = text
+    end
+  end
+
+  def test_coder_dump_to_an_io
+    io = CoderIO.new
+    assert_true(JSON::Coder.new.dump([1], io) == io)
+    assert_equal('[1]', io.text)
+  end
+
+  # The depth is of one dump, not of the coder
+  def test_coder_after_an_error
+    coder = JSON::Coder.new(max_nesting: 2)
+    coder.freeze if coder.respond_to?(:freeze)
+    assert_raise(JSON::GeneratorError) { coder.dump([[CoderPoint.new(1)]]) }
+    assert_raise(JSON::NestingError) { coder.dump([[[1]]]) }
+    assert_equal('[[1]]', coder.dump([[1]]))
+  end
+end

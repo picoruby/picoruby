@@ -125,6 +125,28 @@ class DateTimeTest < Picotest::Test
     assert_equal("2024-02-29T00:00:00+00:00", (t >> 1.5).to_s)
   end
 
+  # CRuby's DateTime has no + or >> of its own, so what redefines Date's
+  # reaches it
+  def test_date_arithmetic_redefined_reaches_a_date_time
+    Date.class_eval do
+      alias_method :__test_plus, :+
+      alias_method :__test_shift, :>>
+      define_method(:+) { |other| other == :week ? __test_plus(7) : __test_plus(other) }
+      define_method(:>>) { |n| n == :year ? __test_shift(12) : __test_shift(n) }
+    end
+    t = DateTime.new(2024, 1, 31, 23, 30, 0, "-05:00")
+    assert_equal("2024-02-07T23:30:00-05:00", (t + :week).to_s)
+    assert_equal("2025-01-31T23:30:00-05:00", (t >> :year).to_s)
+    assert_equal("2024-02-01T11:30:00-05:00", (t + Rational(1, 2)).to_s)
+  ensure
+    Date.class_eval do
+      alias_method :+, :__test_plus
+      alias_method :>>, :__test_shift
+      remove_method :__test_plus
+      remove_method :__test_shift
+    end
+  end
+
   def test_to_time_keeps_the_offset
     t = DateTime.new(2024, 1, 15, 23, 30, Rational(61, 2), "-05:00").to_time
     assert_equal("2024-01-15 23:30:30.500 -0500", t.strftime("%F %T.%L %z"))

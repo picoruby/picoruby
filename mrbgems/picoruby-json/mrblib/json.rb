@@ -10,6 +10,10 @@
 
 module JSON
 
+  # The version of the json gem that JSON::Coder and strict: follow. A library
+  # asks it what the block of a Coder is called with.
+  VERSION = "2.15.2"
+
   class JSONError < StandardError; end
   class ParserError < JSONError; end
   class GeneratorError < JSONError; end
@@ -67,12 +71,12 @@ module JSON
 
   # The options of generate as an object, as CRuby's JSON::State: indent,
   # space, space_before, object_nl, array_nl, allow_nan, max_nesting,
-  # ascii_only, depth. A library that formats JSON itself may pass one
-  # to to_json.
+  # ascii_only, depth, strict, as_json. A library that formats JSON itself may
+  # pass one to to_json.
   class State
     attr_accessor :indent, :space, :space_before, :object_nl, :array_nl,
                   :allow_nan, :max_nesting, :ascii_only, :depth, :script_safe,
-                  :strict
+                  :strict, :as_json
 
     def self.from_state(opts)
       case opts
@@ -94,6 +98,7 @@ module JSON
       @depth = 0
       @script_safe = false
       @strict = false
+      @as_json = false
       configure(opts) if opts
     end
 
@@ -111,6 +116,7 @@ module JSON
         when :depth then @depth = value
         when :script_safe, :escape_slash then @script_safe = value
         when :strict then @strict = value
+        when :as_json then @as_json = value || false
         end
       end
       self
@@ -148,7 +154,8 @@ module JSON
     def to_h
       { indent: @indent, space: @space, space_before: @space_before, object_nl: @object_nl,
         array_nl: @array_nl, allow_nan: @allow_nan, max_nesting: @max_nesting,
-        ascii_only: @ascii_only, depth: @depth, script_safe: @script_safe, strict: @strict }
+        ascii_only: @ascii_only, depth: @depth, script_safe: @script_safe, strict: @strict,
+        as_json: @as_json }
     end
     alias to_hash to_h
 
@@ -173,6 +180,44 @@ module JSON
 
     def ==(other)
       other.is_a?(Fragment) && other.json == @json
+    end
+  end
+
+  # The options of parse and generate in one object, with a block that turns
+  # what JSON has no value for into something it has:
+  #
+  #   coder = JSON::Coder.new { |object, is_key| object.to_s }
+  #   coder.dump([1..2])  #=> '["1..2"]'
+  #
+  # It generates with strict: true, so to_json is not called. The block gets the
+  # objects of any class but Hash, Array, String, Symbol, Integer, Float, true,
+  # false, nil and Fragment, those of a subclass too, the keys that are no
+  # String or Symbol with is_key true, and NaN and Infinity without allow_nan:.
+  class Coder
+    def initialize(opts = nil, &as_json)
+      @opts = opts ? opts.dup : nil
+      state = State.new(opts)
+      state.strict = true
+      state.as_json = as_json if as_json
+      @state = state
+    end
+
+    # dump(object, io = nil) -> the JSON text, or io when given
+    def dump(object, io = nil)
+      text = @state.generate(object)
+      return text unless io
+      io.write(text)
+      io
+    end
+    alias generate dump
+
+    def load(source)
+      JSON.parse(source, @opts)
+    end
+    alias parse load
+
+    def load_file(path)
+      load(File.read(path))
     end
   end
 
@@ -539,9 +584,11 @@ module JSON
       @obj = obj
       @state = state
       @depth = state ? state.depth : 0
+      @strict = state ? state.strict? : false
     end
 
     def generate(obj = @obj)
+      obj = strict_value(obj) if @strict
       case obj
       when Hash
         generate_object(obj)
@@ -585,8 +632,66 @@ module JSON
 
     # private
 
+    # strict: true. The value itself, or what as_json makes of an object that
+    # JSON has no value for.
+    def strict_value(obj)
+      return obj if json_value?(obj)
+      as_json = @state&.as_json
+      if as_json
+        value = as_json.call(obj, false)
+        return value if json_value?(value)
+        from_float = Float === obj
+        to_float = Float === value
+        if (from_float || to_float) && !(from_float && to_float && value.to_s == obj.to_s)
+          # A NaN or an Infinity, and what comes for one, is converted in turn
+          @depth += 1
+          check_nesting
+          value = strict_value(value)
+          @depth -= 1
+          return value
+        end
+        obj = value
+      end
+      raise JSON::GeneratorError.new("#{Float === obj ? obj : class_name(obj)} not allowed in JSON")
+    end
+
+    def strict_key(key)
+      return key if String === key || Symbol === key
+      as_json = @state&.as_json
+      if as_json
+        key = as_json.call(key, true)
+        return key if String === key || Symbol === key
+      end
+      raise JSON::GeneratorError.new("#{class_name(key)} not allowed as object key in JSON")
+    end
+
+    # A BasicObject does not answer class. inspect, as to_s of a class on
+    # mruby/c calls the to_s that the class defines for its objects.
+    def class_name(obj)
+      Object === obj ? obj.class.inspect : "BasicObject"
+    end
+
+    # Compares the class: an object of a subclass may have more to it than the
+    # JSON value, so it is for as_json to say. case comes first, as a
+    # BasicObject does not answer class.
+    def json_value?(obj)
+      case obj
+      when Float
+        return true if !special_float?(obj)
+        @state&.allow_nan? ? true : false
+      when Symbol, Integer, NilClass, TrueClass, FalseClass
+        true
+      when String, Hash, Array, Fragment
+        klass = obj.class
+        klass == String || klass == Hash || klass == Array || klass == Fragment
+      else
+        false
+      end
+    end
+
     def generate_object(obj)
       state = @state
+      strict = @strict
       keys = obj.keys
       keys_size = keys.size
       return '{}' if keys_size == 0
@@ -604,8 +709,9 @@ module JSON
           result << state.object_nl if state
         end
         key = keys[i]
+        name = strict ? strict_key(key) : key
         result << indent.to_s if state
-        result << generate_string(key.is_a?(String) ? key : key.to_s)
+        result << generate_string(name.to_s)
         result << state.space_before if state
         result << ':'
         result << state.space if state
@@ -747,8 +853,12 @@ module JSON
 
     # mruby/c has neither nan? nor infinite?: NaN is the Float that is not
     # equal to itself
+    def special_float?(obj)
+      obj != obj || obj == INFINITY || obj == -INFINITY
+    end
+
     def generate_float(obj)
-      if obj != obj || obj == INFINITY || obj == -INFINITY
+      if special_float?(obj)
         state = @state
         unless state && state.allow_nan?
           raise JSON::GeneratorError.new("#{obj} not allowed in JSON")

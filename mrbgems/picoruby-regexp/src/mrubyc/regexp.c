@@ -702,16 +702,25 @@ c_match_data_post_match(mrbc_vm *vm, mrbc_value v[], int argc)
   SET_RETURN(s);
 }
 
+/* the group of begin, end, offset and byteoffset. 0 with IndexError raised
+ * when out of range, and for a negative number, which only [] counts from
+ * the end */
+static int
+md_offset_index(mrbc_vm *vm, picorb_match_data *md, mrbc_value v[], int argc, mrbc_int_t *idx)
+{
+  int negative = 0 < argc && v[1].tt == MRBC_TT_INTEGER && v[1].i < 0;
+  if (!negative && md_index(vm, md, v, argc, idx)) return 1;
+  if (!mrbc_israised(vm)) mrbc_raise(vm, MRBC_CLASS(IndexError), "index out of matches");
+  return 0;
+}
+
 /* MatchData#begin(idx), #end(idx) -> character offset or nil */
 static void
 md_offset(mrbc_vm *vm, mrbc_value v[], int argc, int slot)
 {
   picorb_match_data *md = get_match_data(&v[0]);
   mrbc_int_t idx;
-  if (!md_index(vm, md, v, argc, &idx)) {
-    if (!mrbc_israised(vm)) mrbc_raise(vm, MRBC_CLASS(IndexError), "index out of matches");
-    return;
-  }
+  if (!md_offset_index(vm, md, v, argc, &idx)) return;
   int32_t off = md->caps[2 * idx + slot];
   if (off < 0) SET_NIL_RETURN(); else SET_INT_RETURN(md_char_offset(md, off));
 }
@@ -726,6 +735,31 @@ static void
 c_match_data_end(mrbc_vm *vm, mrbc_value v[], int argc)
 {
   md_offset(vm, v, argc, 1);
+}
+
+/* the pair of offset and byteoffset: [nil, nil] for a group that took no
+ * part in the match */
+static void
+md_offset_pair(mrbc_vm *vm, mrbc_value v[], int argc, int bytes)
+{
+  picorb_match_data *md = get_match_data(&v[0]);
+  mrbc_int_t idx;
+  if (!md_offset_index(vm, md, v, argc, &idx)) return;
+  mrbc_value pair = mrbc_array_new(vm, 2);
+  for (int slot = 0; slot < 2; slot++) {
+    int32_t off = md->caps[2 * idx + slot];
+    mrbc_value e = mrbc_nil_value();
+    if (0 <= off) e = mrbc_integer_value(bytes ? off : md_char_offset(md, off));
+    mrbc_array_push(&pair, &e);
+  }
+  SET_RETURN(pair);
+}
+
+/* MatchData#offset(idx) -> [begin, end] */
+static void
+c_match_data_offset(mrbc_vm *vm, mrbc_value v[], int argc)
+{
+  md_offset_pair(vm, v, argc, 0);
 }
 
 /* MatchData#to_s -> the whole match */
@@ -947,23 +981,11 @@ c_string_has_high_p(mrbc_vm *vm, mrbc_value v[], int argc)
   SET_BOOL_RETURN(picorb_rx_has_high((const uint8_t *)mrbc_string_cstr(&v[0]), (size_t)mrbc_string_size(&v[0])));
 }
 
-/* MatchData#byteoffset(idx) -> [begin, end] in bytes, or nil */
+/* MatchData#byteoffset(idx) -> [begin, end] in bytes */
 static void
 c_match_data_byteoffset(mrbc_vm *vm, mrbc_value v[], int argc)
 {
-  picorb_match_data *md = get_match_data(&v[0]);
-  mrbc_int_t idx;
-  if (!md_index(vm, md, v, argc, &idx)) {
-    if (!mrbc_israised(vm)) mrbc_raise(vm, MRBC_CLASS(IndexError), "index out of matches");
-    return;
-  }
-  int32_t b = md->caps[2 * idx];
-  if (b < 0) { SET_NIL_RETURN(); return; }
-  mrbc_value pair = mrbc_array_new(vm, 2);
-  mrbc_value vb = mrbc_integer_value(b), ve = mrbc_integer_value(md->caps[2 * idx + 1]);
-  mrbc_array_push(&pair, &vb);
-  mrbc_array_push(&pair, &ve);
-  SET_RETURN(pair);
+  md_offset_pair(vm, v, argc, 1);
 }
 
 typedef struct {
@@ -1442,6 +1464,7 @@ mrbc_regexp_init(mrbc_vm *vm)
   mrbc_define_method(vm, class_MatchData, "post_match", c_match_data_post_match);
   mrbc_define_method(vm, class_MatchData, "begin",      c_match_data_begin);
   mrbc_define_method(vm, class_MatchData, "end",        c_match_data_end);
+  mrbc_define_method(vm, class_MatchData, "offset",     c_match_data_offset);
   mrbc_define_method(vm, class_MatchData, "to_s",       c_match_data_to_s);
   mrbc_define_method(vm, class_MatchData, "inspect",    c_match_data_inspect);
 

@@ -1009,8 +1009,40 @@ class RegexpStringTest < Picotest::Test
     md = /b/.match("あb")
     assert_equal [3, 4], md.byteoffset(0)
     assert_equal 1, md.begin(0)
-    assert_nil(/(a)|(b)/.match("b").byteoffset(1))
+    assert_equal [nil, nil], /(a)|(b)/.match("b").byteoffset(1)
     assert_raise(IndexError) { md.byteoffset(5) }
+  end
+
+  # ---- MatchData#offset ----
+
+  def test_offset
+    md = /(b)(é)(x)?/.match("あbéc")
+    assert_equal [1, 3], md.offset(0)
+    assert_equal [1, 2], md.offset(1)
+    assert_equal [2, 3], md.offset(2)
+    assert_equal [nil, nil], md.offset(3)
+    assert_raise(IndexError) { md.offset(4) }
+  end
+
+  def test_offsets_take_no_negative_group_number
+    md = /(a)(b)/.match("ab")
+    assert_raise(IndexError) { md.offset(-1) }
+    assert_raise(IndexError) { md.byteoffset(-1) }
+    assert_raise(IndexError) { md.begin(-1) }
+    assert_raise(IndexError) { md.end(-1) }
+    assert_equal "b", md[-1]
+  end
+
+  def test_offset_of_an_empty_match
+    assert_equal [2, 2], /x*\z/.match("あb").offset(0)
+  end
+
+  def test_offset_of_a_named_group
+    md = /(?<a>é)(?<b>b)(?<c>x)?/.match("xéb")
+    assert_equal [1, 2], md.offset(:a)
+    assert_equal [2, 3], md.offset("b")
+    assert_equal [nil, nil], md.offset(:c)
+    assert_raise(IndexError) { md.offset(:zz) }
   end
 
   # ---- $~ and its readings ----

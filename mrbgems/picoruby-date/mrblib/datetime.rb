@@ -257,30 +257,25 @@ class DateTime < Date
   # Time::Strftime reads these; CRuby's DateTime has none of them
   private :usec, :nsec, :utc_offset, :to_i
 
-  def +(other)
-    case other
-    when Integer then self.class.__new_parts(@jd + other, @df, @sf, @of)
-    when Rational, Float
-      days = other.is_a?(Float) ? Date.__float_r(other, 86_400_000_000_000) : other.to_r
-      # seconds into the day, over Integers (see Date.__radd)
-      total = Date.__radd(Date.__radd(@df, @sf), Rational(days.numerator * 86400, days.denominator))
-      days = total.floor.div(86400)
-      rem = Date.__radd(total, -days * 86400)
-      secs = rem.floor
-      self.class.__new_parts(@jd + days, secs, Date.__radd(rem, -secs), @of)
-    else raise TypeError, "expected numeric"
-    end
+  def __plus_days(n)
+    self.class.__new_parts(@jd + n, @df, @sf, @of)
   end
+  protected :__plus_days
 
   def __plus_fraction(frac)
-    self + frac
+    # seconds into the day, over Integers (see Date.__radd)
+    total = Date.__radd(Date.__radd(@df, @sf), Rational(frac.numerator * 86400, frac.denominator))
+    days = total.floor.div(86400)
+    rem = Date.__radd(total, -days * 86400)
+    secs = rem.floor
+    self.class.__new_parts(@jd + days, secs, Date.__radd(rem, -secs), @of)
   end
   protected :__plus_fraction
 
-  def >>(n)
-    y, m, d = __shift_months(n)
-    self.class.__new_parts(Date.__civil_to_jd(y, m, d), __local[1] - @of, @sf, @of)
+  def __on_day(jd)
+    self.class.__new_parts(jd, __local[1] - @of, @sf, @of)
   end
+  protected :__on_day
 
   def to_date
     Date.__new_jd(jd)
