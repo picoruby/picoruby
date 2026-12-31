@@ -272,7 +272,8 @@ module YAML
     keys = [nil] #: Array[untyped]
     empty = true    # no document yet
     started = false # whether a line of its node was read
-    tag = nil       # !binary on the line of the ---, for the lines below
+    # a scalar tag on a line before the first one of the node
+    tag = nil #: String?
 
     li = 0
     while li < lines.size
@@ -287,19 +288,16 @@ module YAML
         break unless empty
         empty = false
         node = line_strip.byteslice(3, line_strip.bytesize - 3).to_s.strip
+        node = drop_lone_tag(node, lines, li, -1, true).to_s
         next if node.empty? || node.start_with?('#')
         anchor = anchor_only(node)
         if anchor
           anchors[anchor] = root
           next
         end
-        # a tag alone is of the node on the lines below
-        if node.start_with?('!')
-          node = strip_comment(node)
-          if !node.include?(" ")
-            tag = node if binary_tag?(node)
-            next
-          end
+        if node_start(node) == node.bytesize # of the node on the lines below
+          tag = node
+          next
         end
         node, li = parse_node(node, lines, li, -1, anchors, aliases)
         return [node]
@@ -312,9 +310,15 @@ module YAML
       is_list_item = line_strip == "-" || line_strip.start_with?("- ")
 
       if !started
+        line_strip = drop_lone_tag(line_strip, lines, li, -1, true).to_s
+        next if line_strip.empty?
         anchor = anchor_only(line_strip)
         if anchor # of the node on the lines below
           anchors[anchor] = root
+          next
+        end
+        if node_start(line_strip) == line_strip.bytesize
+          tag = line_strip
           next
         end
         started = true
@@ -350,6 +354,8 @@ module YAML
       line_strip, li = join_flow_line(line_strip, lines, li) unless is_list_item || filled.last
       if !is_list_item && 1 < stack.size && current_object.is_a?(Hash) &&
          current_object.empty? && !mapping_line?(line_strip)
+        line_strip = drop_lone_tag(line_strip, lines, li, indent_stack.last, by_key.last).to_s
+        next if line_strip.empty?
         anchor = anchor_only(line_strip)
         if anchor
           anchors[anchor] = current_object
@@ -379,6 +385,7 @@ module YAML
           current_object = new_array
         end
         value, li = join_flow_line(value, lines, li) if value
+        value = drop_lone_tag(value, lines, li, indent, false)
         anchor = anchor_only(value)
         if value.nil? || value.empty? || anchor
           new_item = {} #: Hash[untyped, untyped]
@@ -407,6 +414,8 @@ module YAML
           # dash's indent and a key of a nested value at its own column.
           item_key, item_value = split_key_value(value)
           item_value = nil if item_value&.start_with?("#")
+          key_indent = indent + line_strip.length - value.length
+          item_value = drop_lone_tag(item_value, lines, li, key_indent, true)
           new_item = {} #: Hash[untyped, untyped]
           current_object << new_item
           stack.push(new_item)
@@ -420,12 +429,11 @@ module YAML
             new_item[item_key] = nested
             anchors[anchor] = nested if anchor
             stack.push(nested)
-            indent_stack.push(indent + line_strip.length - value.length)
+            indent_stack.push(key_indent)
             by_key.push(true)
             filled.push(false)
             keys.push(item_key)
           else
-            key_indent = indent + line_strip.length - value.length
             node, li = parse_node(item_value, lines, li, key_indent, anchors, aliases)
             assign(new_item, item_key, node)
           end
@@ -434,6 +442,7 @@ module YAML
           current_object << node
         end
       else
+        value = drop_lone_tag(value, lines, li, indent, true)
         anchor = anchor_only(value)
         if value.nil? || value.empty? || anchor
           new_item = {} #: Hash[untyped, untyped]
@@ -459,7 +468,8 @@ module YAML
       stack.pop
     end
     # A document whose first line is a list item replaced the root Hash.
-    [started ? stack[0] : nil]
+    return [stack[0]] if started
+    [tag ? parse_value(tag, anchors, aliases) : nil]
   end
 
   # whether line is mark, --- or ..., alone or with something after a space
@@ -510,6 +520,7 @@ module YAML
   # or a flow collection may go on from lines[li].
   # indent is the column of the key or the dash the node belongs to.
   def self.parse_node(value, lines, li, indent, anchors, aliases)
+    value, li = join_tagged_line(value, lines, li, indent) if node_below?(value)
     header = block_header(value)
     unless header
       value, li = join_lines(value, lines, li, indent)
@@ -520,6 +531,72 @@ module YAML
     anchor = header[0]
     anchors[anchor] = text if anchor
     [text, li]
+  end
+
+  # A tag with its scalar on a line below, as one line
+  def self.join_tagged_line(value, lines, li, indent)
+    while node_below?(value)
+      i = next_line(lines, li)
+      break if lines.size <= i || count_leading_spaces(lines[i]) <= indent
+      text = lines[i].strip
+      text = strip_comment(text) if node_below?(text)
+      value = "#{value} #{text}"
+      li = i + 1
+    end
+    [value, li]
+  end
+
+  # whether value is an anchor or a tag, or both, and no node after them
+  def self.node_below?(value)
+    c = value.getbyte(0)
+    return false unless c == 33 || c == 38 # ! &
+    start = node_start(value)
+    value.bytesize <= start || value.getbyte(start) == 35
+  end
+
+  # the index of the line from li on that is neither empty nor a comment
+  def self.next_line(lines, li)
+    while li < lines.size
+      text = lines[li].strip
+      break unless text.empty? || text.getbyte(0) == 35
+      li += 1
+    end
+    li
+  end
+
+  # value without its tag, when the node is on the lines below: "" or the
+  # anchor. A scalar tag stays, unless those lines are a list or a mapping:
+  # they are deeper than indent, or for a key a list may be at its column.
+  def self.drop_lone_tag(value, lines, li, indent, by_key)
+    c = value&.getbyte(0)
+    return value unless value && (c == 33 || c == 38) && node_below?(value) # ! &
+    anchor = ""
+    names = value.byteslice(0, node_start(value)).to_s.split(" ")
+    i = 0
+    while i < names.size
+      name = names[i]
+      if name.getbyte(0) == 38
+        anchor = name
+      elsif scalar_tag?(name)
+        j = next_line(lines, li)
+        while j < lines.size && node_below?(lines[j].strip)
+          j = next_line(lines, j + 1)
+        end
+        return names.join(" ") if lines.size <= j
+        text = lines[j].strip
+        list = text == "-" || text.start_with?("- ")
+        column = count_leading_spaces(lines[j])
+        inside = indent < column || (list && by_key && indent == column)
+        return names.join(" ") unless inside && (list || mapping_line?(text))
+      end
+      i += 1
+    end
+    anchor
+  end
+
+  def self.scalar_tag?(tag)
+    tag == "!!str" || tag == "!!int" || tag == "!!float" || tag == "!!bool" ||
+      tag == "!!null" || binary_tag?(tag)
   end
 
   # The scalar or the flow collection that value starts, as one line, and the
@@ -996,16 +1073,7 @@ module YAML
       return node
     elsif first == 33 # !tag value
       parts = value.split(" ", 2)
-      if binary_tag?(parts[0])
-        text = parts[1].to_s.strip
-        if text.getbyte(0) == 38 && anchors # !binary &anchor value
-          rest = text.split(" ", 2)
-          return parse_value("#{rest[0]} #{parts[0]} #{rest[1]}", anchors, aliases)
-        end
-        # Base64 is text, whatever a plain value of it reads as
-        text = quoted?(text) ? parse_value(text) : strip_comment(" " + text).strip
-        return decode_binary(text)
-      end
+      return parse_tagged(parts[0], parts[1].to_s.strip, anchors, aliases)
     end
     if first == 34 # "
       r = parse_double_quoted(value)
@@ -1020,8 +1088,35 @@ module YAML
       r = parse_flow(value, 125, anchors, aliases)
       return r if r
     end
-    value = strip_comment(value)
+    parse_plain(strip_comment(value))
+  end
+
+  # The node text after tag. A tag that is not known here is as none.
+  def self.parse_tagged(tag, text, anchors, aliases)
+    first = text.getbyte(0)
+    if first == 38 && anchors # !tag &anchor value
+      rest = text.split(" ", 2)
+      return parse_value("#{rest[0]} #{tag} #{rest[1]}", anchors, aliases)
+    end
+    if binary_tag?(tag) || (tag == "!!str" && first != 91 && first != 123)
+      # text, whatever a plain value of it reads as
+      text = quoted?(text) ? parse_value(text).to_s : strip_comment(" " + text).strip
+      return binary_tag?(tag) ? decode_binary(text) : text
+    end
+    return nil if text.empty? || first == 35
+    return text if first == 33 # a node has one tag
+    node = parse_value(text, anchors, aliases)
+    if scalar_tag?(tag)
+      node = node.empty? ? nil : parse_plain(node) if quoted?(text) && node.is_a?(String)
+      node = node.to_f if tag == "!!float" && node.is_a?(Integer)
+    end
+    node
+  end
+
+  # What a plain scalar reads as
+  def self.parse_plain(value)
     return nil if value == "~"
+    first = value.getbyte(0)
     # :name is a Symbol; :8080 and ::1 stay Strings
     second = value.getbyte(1)
     if first == 58 && second && !value.include?(" ") && !value.include?("\n") &&

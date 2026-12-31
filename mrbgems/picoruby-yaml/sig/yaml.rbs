@@ -96,6 +96,13 @@ module YAML
   private def self.utf8_char: (Integer) -> String
   private def self.serialize: (Object, ?Integer) -> String
   private def self.count_leading_spaces: (String) -> Integer
+  private def self.join_tagged_line: (String, Array[String], Integer, Integer) -> [String, Integer]
+  private def self.node_below?: (String) -> bool
+  private def self.next_line: (Array[String], Integer) -> Integer
+  private def self.drop_lone_tag: (String?, Array[String], Integer, Integer, bool) -> String?
+  private def self.scalar_tag?: (String) -> bool
+  private def self.parse_tagged: (String, String, Hash[String, untyped]?, bool) -> untyped
+  private def self.parse_plain: (String) -> untyped
   private def self.split_flow_pair: (String) -> [String, String]?
   private def self.assign_flow_pair: (Hash[untyped, untyped], String, String, Hash[String, untyped]?, bool) -> void
   private def self.parse_flow_key: (String, Hash[String, untyped]?, bool) -> String
