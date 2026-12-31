@@ -158,7 +158,11 @@ OT_init(void)
   if (instance == NULL) {
     return false;
   }
-  otSetStateChangedCallback(instance, ot_state_changed, NULL);
+  if (otSetStateChangedCallback(instance, ot_state_changed, NULL) != OT_ERROR_NONE) {
+    otInstanceFinalize(instance);
+    instance = NULL;
+    return false;
+  }
   picorb_scheduler_service_add(ot_scheduler_service, NULL);
   return true;
 }
@@ -208,7 +212,9 @@ OT_set_dataset(const uint8_t key[16], int pan_id, int channel)
     return false;
   }
 
-  /* Any valid timestamp will do; joining a network replaces it. */
+  /* Timestamp 1, as OpenThread gives a new dataset. A device that joins
+     takes the leader's dataset, but keeps it across a reset only if the
+     leader's timestamp is newer. */
   tlvs[n++] = OT_TLV_ACTIVE_TIMESTAMP;
   tlvs[n++] = 8;
   tlvs[n++] = 0; tlvs[n++] = 0; tlvs[n++] = 0;
