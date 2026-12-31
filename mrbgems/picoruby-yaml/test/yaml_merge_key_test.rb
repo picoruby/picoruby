@@ -33,6 +33,21 @@ class YAMLMergeKeyTest < Picotest::Test
     assert_equal({"<<" => {"b" => 1}, "a" => 2}, YAML.load("'<<':\n  b: 1\n<<:\n  a: 2\n"))
   end
 
+  def test_an_alias_in_a_merged_block
+    assert_equal({"a" => {}}, YAML.safe_load("a: &a\n  <<:\n    <<: *a\n", aliases: true))
+    assert_equal({"a" => {"b" => 1}}, YAML.safe_load("a: &a\n  <<:\n    <<: *a\n  b: 1\n", aliases: true))
+    assert_equal([{"b" => 1}], YAML.safe_load("- &a\n  b: 1\n  <<:\n    - *a\n", aliases: true))
+  end
+
+  def test_merge_a_hash_into_itself
+    assert_equal({"a" => {"b" => 1}}, YAML.load("a: &a\n  b: 1\n  <<: *a\n", aliases: true))
+    assert_equal({"a" => {"b" => 1, "c" => 2}}, YAML.load("a: &a\n  b: 1\n  <<: [*a, {c: 2}]\n", aliases: true))
+  end
+
+  def test_an_alias_as_a_key_does_not_merge
+    assert_equal({"a" => 1, "<<" => {"b" => 2}}, YAML.load("&k <<: {a: 1}\n*k : {b: 2}\n", aliases: true))
+  end
+
   def test_nothing_to_merge
     assert_equal({"<<" => 1}, YAML.load("<<: 1\n"))
     assert_equal({"<<" => nil, "a" => 1}, YAML.load("<<:\na: 1\n"))

@@ -424,7 +424,7 @@ module YAML
           anchor = anchor_only(item_value)
           if item_value.nil? || item_value.empty? || anchor
             nested = {} #: Hash[untyped, untyped]
-            new_item[item_key] = nested
+            new_item[item_key] = nested unless item_key == MERGE_KEY
             anchors[anchor] = nested if anchor
             stack.push(nested)
             indent_stack.push(key_indent)
@@ -444,7 +444,7 @@ module YAML
         anchor = anchor_only(value)
         if value.nil? || value.empty? || anchor
           new_item = {} #: Hash[untyped, untyped]
-          current_object[key] = new_item
+          current_object[key] = new_item unless key == MERGE_KEY
           anchors[anchor] = new_item if anchor
           stack.push(new_item)
           indent_stack.push(indent)
@@ -1006,7 +1006,7 @@ module YAML
     if 1 < stack.size
       parent = stack[-2]
       if parent.is_a?(Hash)
-        parent[keys[-1]] = node
+        parent[keys[-1]] = node unless keys[-1] == MERGE_KEY
       elsif parent.is_a?(Array)
         parent[parent.size - 1] = node
       end
@@ -1031,12 +1031,10 @@ module YAML
   end
 
   # The container on top of the stack is read: merge it into the Hash it is
-  # in, if its key is a merge key.
+  # in, if its key is a merge key. It was not put there before, where an
+  # alias in it could see it.
   def self.merge_container(stack, keys)
-    return unless keys.last == MERGE_KEY
-    parent = stack[-2]
-    parent.delete(MERGE_KEY)
-    assign(parent, MERGE_KEY, stack[-1])
+    assign(stack[-2], MERGE_KEY, stack[-1]) if keys.last == MERGE_KEY
   end
 
   # What a plain << reads as while a document is parsed. Any other key is a
@@ -1053,17 +1051,22 @@ module YAML
     true
   end
 
+  # An alias can name the Hash that it is merged into: that changes nothing.
+  def self.merge_hash(hash, other)
+    hash.merge!(other) unless hash.object_id == other.object_id
+  end
+
   # hash[key] = value, except that a merge key merges the Hash it is given,
   # or each Hash of a list of them, the first one winning, into hash
   def self.assign(hash, key, value)
     if key != MERGE_KEY
       hash[key] = value
     elsif value.is_a?(Hash)
-      hash.merge!(value)
+      merge_hash(hash, value)
     elsif value.is_a?(Array) && all_hashes?(value)
       i = value.size - 1
       while 0 <= i
-        hash.merge!(value[i])
+        merge_hash(hash, value[i])
         i -= 1
       end
     else # nothing to merge

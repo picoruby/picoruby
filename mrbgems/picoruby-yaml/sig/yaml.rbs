@@ -68,6 +68,7 @@ module YAML
   private def self.replace_container: (Array[untyped], Array[untyped], Hash[String, untyped], untyped) -> void
   private def self.replace_anchor: (Hash[String, untyped], untyped, untyped) -> void
   private def self.merge_container: (Array[untyped], Array[untyped]) -> void
+  private def self.merge_hash: (Hash[untyped, untyped], Hash[untyped, untyped]) -> void
   private def self.all_hashes?: (Array[untyped]) -> bool
   private def self.assign: (Hash[untyped, untyped], untyped, untyped) -> void
   private def self.quoted?: (String) -> bool
