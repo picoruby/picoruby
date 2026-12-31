@@ -42,6 +42,10 @@ class YAMLMergeKeyTest < Picotest::Test
   def test_merge_a_hash_into_itself
     assert_equal({"a" => {"b" => 1}}, YAML.load("a: &a\n  b: 1\n  <<: *a\n", aliases: true))
     assert_equal({"a" => {"b" => 1, "c" => 2}}, YAML.load("a: &a\n  b: 1\n  <<: [*a, {c: 2}]\n", aliases: true))
+    assert_equal({"a" => {"b" => 1, "c" => 3}},
+                 YAML.load("a: &a\n  b: 1\n  <<:\n    - *a\n    - {b: 2, c: 3}\n", aliases: true))
+    assert_equal({"a" => {"b" => 2, "c" => 3}},
+                 YAML.load("a: &a\n  b: 1\n  <<:\n    - {b: 2, c: 3}\n    - *a\n", aliases: true))
   end
 
   def test_an_alias_as_a_key_does_not_merge

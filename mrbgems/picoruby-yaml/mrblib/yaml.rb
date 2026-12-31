@@ -1051,24 +1051,23 @@ module YAML
     true
   end
 
-  # An alias can name the Hash that it is merged into: that changes nothing.
-  def self.merge_hash(hash, other)
-    hash.merge!(other) unless hash.object_id == other.object_id
-  end
-
   # hash[key] = value, except that a merge key merges the Hash it is given,
   # or each Hash of a list of them, the first one winning, into hash
   def self.assign(hash, key, value)
     if key != MERGE_KEY
       hash[key] = value
     elsif value.is_a?(Hash)
-      merge_hash(hash, value)
+      # an alias can name hash itself: that changes nothing
+      hash.merge!(value) unless hash.object_id == value.object_id
     elsif value.is_a?(Array) && all_hashes?(value)
+      # into another Hash first, as one of them can be hash itself
+      merged = {} #: Hash[untyped, untyped]
       i = value.size - 1
       while 0 <= i
-        merge_hash(hash, value[i])
+        merged.merge!(value[i])
         i -= 1
       end
+      hash.merge!(merged)
     else # nothing to merge
       hash["<<"] = value
     end
