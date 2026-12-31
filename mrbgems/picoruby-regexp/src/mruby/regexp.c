@@ -803,6 +803,15 @@ md_string(mrb_state *mrb, mrb_value self)
   return mrb_iv_get(mrb, self, MRB_IVSYM(string));
 }
 
+/* len bytes of str from byte b, binary when str is */
+static mrb_value
+str_piece(mrb_state *mrb, mrb_value str, mrb_int b, mrb_int len)
+{
+  mrb_value piece = mrb_str_new(mrb, RSTRING_PTR(str) + b, len);
+  RSTR_ENC_COPY(mrb_str_ptr(piece), mrb_str_ptr(str));
+  return piece;
+}
+
 /* the text of group idx, or nil when the group did not take part */
 static mrb_value
 md_group(mrb_state *mrb, mrb_value self, picorb_match_data *md, mrb_int idx)
@@ -810,7 +819,7 @@ md_group(mrb_state *mrb, mrb_value self, picorb_match_data *md, mrb_int idx)
   int32_t b = md->caps[2 * idx], e = md->caps[2 * idx + 1];
   if (b < 0) return mrb_nil_value();
   mrb_value str = md_string(mrb, self);
-  return mrb_str_new(mrb, RSTRING_PTR(str) + b, e - b);
+  return str_piece(mrb, str, b, e - b);
 }
 
 /* the offset of byte offset boff in the subject, as md reports offsets */
@@ -964,7 +973,7 @@ mrb_match_data_pre_match(mrb_state *mrb, mrb_value self)
 {
   picorb_match_data *md = get_match_data(mrb, self);
   mrb_value str = md_string(mrb, self);
-  return mrb_str_new(mrb, RSTRING_PTR(str), md->caps[0]);
+  return str_piece(mrb, str, 0, md->caps[0]);
 }
 
 /* MatchData#post_match -> String after the match */
@@ -974,7 +983,7 @@ mrb_match_data_post_match(mrb_state *mrb, mrb_value self)
   picorb_match_data *md = get_match_data(mrb, self);
   mrb_value str = md_string(mrb, self);
   int32_t e = md->caps[1];
-  return mrb_str_new(mrb, RSTRING_PTR(str) + e, RSTRING_LEN(str) - e);
+  return str_piece(mrb, str, e, RSTRING_LEN(str) - e);
 }
 
 /* the group of begin, end, offset and byteoffset: IndexError when out of
@@ -1306,6 +1315,21 @@ pattern_regexp(mrb_state *mrb, mrb_value pattern)
   return mrb_nil_value();
 }
 
+/* The encoding of out, which sub or gsub made of self and repl: that of
+ * self, unless repl alone has bytes past 0x7F. With such bytes in both and
+ * one of them binary, which CRuby refuses, out is binary. */
+static void
+sub_result_encoding(mrb_value out, mrb_value self, mrb_value repl)
+{
+  mrb_bool self_binary = RSTR_BINARY_P(mrb_str_ptr(self));
+  mrb_bool repl_binary = RSTR_BINARY_P(mrb_str_ptr(repl));
+  mrb_bool binary = self_binary;
+  if (self_binary != repl_binary && str_has_high(repl)) {
+    binary = repl_binary || str_has_high(self);
+  }
+  if (binary) RSTR_ENCODING_SET(mrb_str_ptr(out), MRB_STR_ENCODING_BINARY);
+}
+
 /* sub / gsub with a String replacement: the new String, or nil without a
  * match; $~ follows */
 static mrb_value
@@ -1325,7 +1349,9 @@ sub_string(mrb_state *mrb, mrb_value self, mrb_value re_obj, mrb_value repl, mrb
   }
   regexp_check_exec(mrb, re);
   set_last_match(mrb, n ? match_data_new(mrb, re_obj, self, last, (int)re->prog[1], bytes, TRUE) : mrb_nil_value());
-  return n ? c.out : mrb_nil_value();
+  if (!n) return mrb_nil_value();
+  sub_result_encoding(c.out, self, repl);
+  return c.out;
 }
 
 /* The first occurrence of needle (nlen > 0) in s at byte offset pos or
@@ -1383,6 +1409,7 @@ sub_literal(mrb_state *mrb, mrb_value self, mrb_value pattern, mrb_value repl, m
     at = literal_find(s, len, last, RSTRING_PTR(pattern), plen);
   }
   mrb_str_cat(mrb, out, s + last, len - last);
+  sub_result_encoding(out, self, repl);
   int32_t caps[2] = { (int32_t)found, (int32_t)(found + plen) };
   /* a frozen copy, so that a change to the caller's String later does
    * not change $~.regexp */
@@ -1575,15 +1602,14 @@ static void
 scan_match(void *p, const int32_t *caps, int nsave)
 {
   build_ctx *c = (build_ctx *)p;
-  const char *s = RSTRING_PTR(c->subject);
   if (nsave <= 2) {
-    mrb_ary_push(c->mrb, c->out, mrb_str_new(c->mrb, s + caps[0], caps[1] - caps[0]));
+    mrb_ary_push(c->mrb, c->out, str_piece(c->mrb, c->subject, caps[0], caps[1] - caps[0]));
     return;
   }
   mrb_value groups = mrb_ary_new_capa(c->mrb, nsave / 2 - 1);
   for (int g = 1; 2 * g + 1 < nsave; g++) {
     int32_t b = caps[2 * g], e = caps[2 * g + 1];
-    mrb_ary_push(c->mrb, groups, b < 0 ? mrb_nil_value() : mrb_str_new(c->mrb, s + b, e - b));
+    mrb_ary_push(c->mrb, groups, b < 0 ? mrb_nil_value() : str_piece(c->mrb, c->subject, b, e - b));
   }
   mrb_ary_push(c->mrb, c->out, groups);
 }
@@ -1631,7 +1657,7 @@ static void
 split_piece(void *p, size_t b, size_t e)
 {
   build_ctx *c = (build_ctx *)p;
-  mrb_ary_push(c->mrb, c->out, mrb_str_new(c->mrb, RSTRING_PTR(c->subject) + b, (mrb_int)(e - b)));
+  mrb_ary_push(c->mrb, c->out, str_piece(c->mrb, c->subject, (mrb_int)b, (mrb_int)(e - b)));
 }
 
 /* String#__split(re, limit) -> Array */
@@ -1854,8 +1880,8 @@ mrb_string_slice_bang(mrb_state *mrb, mrb_value self)
   if (!mrb_nil_p(cap) && !md_resolve(mrb, md, m, cap, &idx)) return mrb_nil_value();
   int32_t b = m->caps[2 * idx], e = m->caps[2 * idx + 1];
   if (b < 0) return mrb_nil_value();
-  mrb_value removed = mrb_str_new(mrb, RSTRING_PTR(self) + b, e - b);
-  mrb_value rest = mrb_str_new(mrb, RSTRING_PTR(self), b);
+  mrb_value removed = str_piece(mrb, self, b, e - b);
+  mrb_value rest = str_piece(mrb, self, 0, b);
   mrb_str_cat(mrb, rest, RSTRING_PTR(self) + e, RSTRING_LEN(self) - e);
   mrb_funcall_argv(mrb, self, MRB_SYM(replace), 1, &rest);
   return removed;
@@ -1868,13 +1894,13 @@ partition_result(mrb_state *mrb, mrb_value str, mrb_int b, mrb_int e, mrb_bool f
 {
   mrb_value parts[3];
   if (b < 0) {
-    parts[0] = from_right ? mrb_str_new_lit(mrb, "") : mrb_str_dup(mrb, str);
-    parts[1] = mrb_str_new_lit(mrb, "");
-    parts[2] = from_right ? mrb_str_dup(mrb, str) : mrb_str_new_lit(mrb, "");
+    parts[0] = from_right ? str_piece(mrb, str, 0, 0) : mrb_str_dup(mrb, str);
+    parts[1] = str_piece(mrb, str, 0, 0);
+    parts[2] = from_right ? mrb_str_dup(mrb, str) : str_piece(mrb, str, 0, 0);
   } else {
-    parts[0] = mrb_str_new(mrb, RSTRING_PTR(str), b);
-    parts[1] = mrb_str_new(mrb, RSTRING_PTR(str) + b, e - b);
-    parts[2] = mrb_str_new(mrb, RSTRING_PTR(str) + e, RSTRING_LEN(str) - e);
+    parts[0] = str_piece(mrb, str, 0, b);
+    parts[1] = str_piece(mrb, str, b, e - b);
+    parts[2] = str_piece(mrb, str, e, RSTRING_LEN(str) - e);
   }
   return mrb_ary_new_from_values(mrb, 3, parts);
 }
