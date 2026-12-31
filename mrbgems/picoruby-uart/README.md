@@ -151,10 +151,11 @@ See [example/uart_event_picoruby.rb](example/uart_event_picoruby.rb).
   console, a GPS module or a modem; not for sustained high-rate bursts.
 - Baud rates come from a fixed table and the nearest is chosen: 1200 up to
   1000000, including 31250 (MIDI), 56000, 115200 and 921600.
-  `set_baudrate` returns what was actually applied.
+  `UART#baudrate` gives the rate actually applied.
 - 8 data bits only. Parity may be none or even -- the hardware has no odd
   parity. 1 or 2 stop bits. A request outside this leaves the format
   unchanged rather than approximating it.
-- Hardware flow control is not available: the API carries no CTS/RTS pin
-  numbers, and nRF52 has no fixed pins to fall back on.
+- Hardware flow control is not available. `FLOW_CONTROL_RTS_CTS` is
+  accepted but changes nothing, and `rts_pin:` and `cts_pin:` are not
+  routed.
 - `break` is not supported; UARTE offers no task to hold TXD low.
