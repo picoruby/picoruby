@@ -58,8 +58,8 @@ mbedtls_timing_get_delay(void *data)
     return -1;
   }
 
-  /* A clock set back to before start_ms makes this a huge number, so
-     the timer expires at once. */
+  /* A clock that reads earlier than start_ms makes this a huge number,
+     so the timer reports that it has expired. */
   uint64_t elapsed = now_ms() - ctx->start_ms;
 
   if (elapsed >= ctx->fin_ms) {
