@@ -880,7 +880,16 @@ class TimeTest < Picotest::Test
     t = Time.at(100)
     assert_true(t.between?(Time.at(99), Time.at(101)))
     assert_equal(Time.at(101), t.clamp(Time.at(101), Time.at(102)))
-    assert_equal(Time.at(101), t.succ)
+  end
+
+  # Time has no succ, so a range of times holds times but gives none out
+  def test_a_range_of_times
+    assert_false(Time.at(100).respond_to?(:succ))
+    # a Range there compares numbers and Strings only
+    return if RUBY_ENGINE == "mruby/c"
+    r = Time.at(100)..Time.at(102)
+    assert_true(r === Time.at(101))
+    assert_raise(TypeError) { r.each { |t| t } }
   end
 
   def test_subsec
