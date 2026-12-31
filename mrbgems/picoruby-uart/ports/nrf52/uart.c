@@ -36,6 +36,8 @@ static volatile uint8_t rx_byte[UART_INSTANCE_COUNT];
 static uint8_t tx_chunk[UART_INSTANCE_COUNT][UART_TX_CHUNK_MAX];
 
 static bool opened[UART_INSTANCE_COUNT];
+static uint32_t txd_of[UART_INSTANCE_COUNT];
+static uint32_t rxd_of[UART_INSTANCE_COUNT];
 static bool producer_started[UART_INSTANCE_COUNT];
 static uint32_t current_baudrate[UART_INSTANCE_COUNT];
 
@@ -171,6 +173,15 @@ UART_open(int unit_num, uint32_t txd_pin, uint32_t rxd_pin)
       nrf_uarte_event_clear(uarte, NRF_UARTE_EVENT_ENDRX);
     }
     nrf_uarte_disable(uarte);
+    /* Release the replaced pins, so an old TXD is not left driven high. */
+    if (txd_of[unit_num] < NUMBER_OF_PINS &&
+        txd_of[unit_num] != txd_pin && txd_of[unit_num] != rxd_pin) {
+      nrf_gpio_cfg_default(txd_of[unit_num]);
+    }
+    if (rxd_of[unit_num] < NUMBER_OF_PINS &&
+        rxd_of[unit_num] != txd_pin && rxd_of[unit_num] != rxd_pin) {
+      nrf_gpio_cfg_default(rxd_of[unit_num]);
+    }
   }
 
   /* Set TXD high before driving it, so it does not look like a start bit. */
@@ -198,6 +209,8 @@ UART_open(int unit_num, uint32_t txd_pin, uint32_t rxd_pin)
   nrf_uarte_enable(uarte);
 
   opened[unit_num] = true;
+  txd_of[unit_num] = txd_pin;
+  rxd_of[unit_num] = rxd_pin;
 
   if (rxd_pin < NUMBER_OF_PINS) {
     /* The shortcut is set before the first STARTRX. */
@@ -258,14 +271,16 @@ UART_set_function(uint32_t pin)
 bool
 UART_is_writable(int unit_num)
 {
-  /* Writes block, so an open unit is always writable. */
-  return (0 <= unit_num && unit_num < UART_INSTANCE_COUNT && opened[unit_num]);
+  /* Writes block, so a unit open with a TXD is always writable. */
+  return (0 <= unit_num && unit_num < UART_INSTANCE_COUNT && opened[unit_num] &&
+          txd_of[unit_num] < NUMBER_OF_PINS);
 }
 
 void
 UART_write_blocking(int unit_num, const uint8_t *src, size_t len)
 {
-  if (unit_num < 0 || UART_INSTANCE_COUNT <= unit_num || !opened[unit_num]) {
+  if (unit_num < 0 || UART_INSTANCE_COUNT <= unit_num || !opened[unit_num] ||
+      NUMBER_OF_PINS <= txd_of[unit_num]) {
     return;
   }
 
@@ -283,7 +298,7 @@ UART_write_blocking(int unit_num, const uint8_t *src, size_t len)
     nrf_uarte_tx_buffer_set(uarte, tx_chunk[unit_num], (uint8_t)chunk);
     nrf_uarte_task_trigger(uarte, NRF_UARTE_TASK_STARTTX);
 
-    /* Bounded, so an unrouted TXD cannot wedge the VM. */
+    /* Bounded, so a transfer that never ends cannot wedge the VM. */
     uint32_t budget = 40000000u;
     while (!nrf_uarte_event_check(uarte, NRF_UARTE_EVENT_ENDTX)) {
       if (budget-- == 0) {

@@ -144,7 +144,10 @@ See [example/uart_event_picoruby.rb](example/uart_event_picoruby.rb).
   `NRF52_UART1` raises `IOError`. R2P2-nRF does this in a build with
   `CONSOLE=uart`, which puts the console on UARTE1.
 - Any pin can carry TXD or RXD; the peripheral routes them from its own
-  side, so there is no fixed pin table as on RP2040.
+  side, so there is no fixed pin table as on RP2040. Reopening a unit with
+  other pins returns the old ones to their reset state.
+- A unit opened with only `rxd_pin:` ignores writes. With neither pin,
+  `UART.new` raises no error but leaves the unit as it was.
 - The receiver is a one-byte DMA that re-arms itself in hardware, so there
   is one interrupt per character and a byte can be lost if the handler is
   delayed past one character time (87 us at 115200). Suitable for a
@@ -158,4 +161,6 @@ See [example/uart_event_picoruby.rb](example/uart_event_picoruby.rb).
 - Hardware flow control is not available. `FLOW_CONTROL_RTS_CTS` is
   accepted but changes nothing, and `rts_pin:` and `cts_pin:` are not
   routed.
+- A write that the peripheral does not finish is stopped after a time
+  limit, and `write` still returns the full length.
 - `break` is not supported; UARTE offers no task to hold TXD low.
