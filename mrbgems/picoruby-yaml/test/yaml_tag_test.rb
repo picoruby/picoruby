@@ -62,6 +62,28 @@ class YAMLTagTest < Picotest::Test
     assert_equal([true, false, nil], YAML.load("- !!bool true\n- !!bool 'false'\n- !!null '~'\n"))
   end
 
+  def test_a_scalar_tag_on_the_line_above
+    assert_equal({"a" => 3.0, "b" => 3}, YAML.load("a: !!float\n  3\nb: !!int # note\n\n  '3'\n"))
+    assert_equal({"a" => true, "b" => nil}, YAML.load("a: !!bool\n  'true'\nb: !!null\n  '~'\n"))
+    assert_equal({"a" => 3.0, "b" => 3.0}, YAML.load("a: !!float &x\n  3\nb: *x\n", aliases: true))
+    assert_equal([nil, {"a" => nil, "b" => 1}], YAML.load("- !!bool\n- a: !!int\n  b: 1\n"))
+    assert_equal(3.0, YAML.load("--- !!float\n3\n"))
+  end
+
+  def test_an_empty_scalar
+    assert_equal({"a" => nil, "b" => nil}, YAML.load("a: !!null ''\nb: !!int \"\"\n"))
+    assert_equal("", YAML.load("!!str\n"))
+    assert_equal("", YAML.load("--- !!str\n...\n"))
+    assert_equal(nil, YAML.load("--- !!int\n"))
+  end
+
+  def test_a_scalar_tag_above_a_list_or_a_mapping
+    assert_equal({"a" => [1], "b" => [2], "c" => 3}, YAML.load("a: !!str\n  - 1\nb: !!int\n- 2\nc: 3\n"))
+    assert_equal([{"k" => 1, "l" => 2}, "", 3], YAML.load("- !!int\n  k: 1\n  l: 2\n- !!str\n- 3\n"))
+    assert_equal([{"a" => {"k" => 1}, "b" => 2}], YAML.load("- a: !!int\n    k: 1\n  b: 2\n"))
+    assert_equal([1], YAML.load("--- !!str\n- 1\n"))
+  end
+
   def test_in_a_flow_collection
     assert_equal(["a", "1", [2], nil], YAML.load("[!foo a, !!str 1, !foo [2], !foo ]\n"))
     assert_equal({"a" => "1", "b" => nil, "c" => {"d" => 1}}, YAML.load("{a: !!str 1, b: !foo , c: !foo {d: 1}}\n"))
