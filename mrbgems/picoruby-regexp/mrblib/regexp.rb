@@ -83,6 +83,49 @@ class MatchData
     __aref_group(idx)
   end
 
+  # The text of each group, given by number, name or a Range of numbers. A
+  # Range past the last group answers nil for each number past it.
+  def values_at(*groups)
+    list = groups #: Array[untyped]
+    result = [] #: Array[String?]
+    all = to_a
+    size = all.size
+    list_size = list.size
+    i = 0
+    while i < list_size
+      group = list[i]
+      if group.is_a?(Range)
+        # Range#first raises without a start on mruby; mruby/c has no begin
+        from = RUBY_ENGINE == "mruby/c" ? group.first : group.begin
+        from = 0 if from.nil?
+        to = RUBY_ENGINE == "mruby/c" ? group.last : group.end
+        bound = (from.is_a?(Integer) || from.is_a?(Float)) ? to : from
+        unless bound.nil? || bound.is_a?(Integer) || bound.is_a?(Float)
+          raise TypeError, "no implicit conversion of #{bound.class} into Integer"
+        end
+        from = from.to_i
+        from += size if from < 0
+        raise RangeError, "#{group.inspect} out of range" if from < 0
+        if to.nil?
+          to = size
+        else
+          to = to.to_i
+          to += size if to < 0
+          to += 1 unless group.exclude_end?
+        end
+        while from < to
+          result << all[from]
+          from += 1
+        end
+      else
+        # the C side of mruby/c takes no Float
+        result << self[group.is_a?(Float) ? group.to_i : group]
+      end
+      i += 1
+    end
+    result
+  end
+
   # A String pattern of sub or gsub has no named group. Its Regexp is made
   # only when something asks, and a long pattern makes none.
   def names
@@ -129,11 +172,23 @@ class String
   # the String and nil forms of split stay with the VM's own split
   alias __split_str split
 
-  def split(*args)
+  # With a block, each piece is yielded, and the String is the answer.
+  def split(*args, &block)
     pattern = args[0] #: untyped
-    return __split_str(*args) unless pattern.is_a?(Regexp)
-    limit = (args[1] || 0) #: Integer
-    __split(pattern, limit)
+    if pattern.is_a?(Regexp)
+      limit = (args[1] || 0) #: Integer
+      pieces = __split(pattern, limit)
+    else
+      pieces = __split_str(*args)
+    end
+    return pieces unless block
+    i = 0
+    size = pieces.size
+    while i < size
+      block.call(pieces[i])
+      i += 1
+    end
+    self
   end
 end
 
@@ -421,6 +476,36 @@ if RUBY_ENGINE == "mruby/c"
       e = pair[1]
       replace(byteslice(0, b).to_s + byteslice(e, bytesize - e).to_s)
       removed
+    end
+
+    # str[regexp] = value and str[regexp, group] = value: value takes the
+    # place of the first match, or of that group of it. Every other form
+    # stays with the VM's own []=.
+    alias __aset_str []=
+
+    def []=(*args)
+      re = args[0] #: untyped
+      return __aset_str(*args) unless re.is_a?(Regexp)
+      size = args.size
+      raise ArgumentError, "wrong number of arguments (given #{size}, expected 2..3)" if size < 2 || 3 < size
+      group = (size == 3 ? args[1] : 0) #: untyped
+      group = group.to_i if group.is_a?(Float)
+      value = args[size - 1] #: untyped
+      md = re.__bmatch(self, 0)
+      $~ = md
+      raise IndexError, "regexp not matched" unless md
+      if group.is_a?(Integer) && (group <= -md.size || md.size <= group)
+        raise IndexError, "index #{group} out of regexp"
+      end
+      raise IndexError, "regexp group #{group} not matched" unless md[group]
+      raise TypeError, "#{value.class} cannot be converted to String" unless value.is_a?(String)
+      # byteoffset takes no negative index
+      group += md.size if group.is_a?(Integer) && group < 0
+      pair = md.byteoffset(group) #: [Integer, Integer]
+      b = pair[0]
+      e = pair[1]
+      replace(byteslice(0, b).to_s + value + byteslice(e, bytesize - e).to_s)
+      value
     end
   end
 
