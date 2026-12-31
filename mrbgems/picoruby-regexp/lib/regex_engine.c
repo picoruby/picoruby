@@ -1520,7 +1520,7 @@ parse_atom(rx_parser *p, int depth)
   }
 }
 
-/* {n}, {n,}, {n,m}: false when the brace does not open a counted
+/* {n}, {n,}, {n,m}, {,m}: false when the brace does not open a counted
  * repetition (then `{` is a literal, as in Ruby) */
 static bool
 parse_braces(rx_parser *p, int *min, int *max)
@@ -1533,7 +1533,12 @@ parse_braces(rx_parser *p, int *min, int *max)
     if (n > RX_MAX_REPEAT) { perr(p, "repeat count too large"); return false; }
     p->pos++; any = true;
   }
-  if (!any) { p->pos = save; return false; }
+  /* {,m} has a minimum of 0, and {,} is literal */
+  if (!any && !(p->pos + 1 < p->len && p->src[p->pos] == ',' &&
+                p->src[p->pos + 1] >= '0' && p->src[p->pos + 1] <= '9')) {
+    p->pos = save;
+    return false;
+  }
   if (!at_end(p) && p->src[p->pos] == ',') {
     p->pos++;
     if (!at_end(p) && p->src[p->pos] >= '0' && p->src[p->pos] <= '9') {
