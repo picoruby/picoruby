@@ -26,7 +26,6 @@ class Time
   def __zone_offset: (untyped zone) -> untyped
   def clamp: (Time min, Time max) -> Time
   def subsec: () -> (Integer | Float) | ...
-  def succ: () -> Time
   def to_time: () -> Time
   def __adjust: (untyped digits, Symbol how) -> Time
   def rfc3339: (?Integer digits) -> String

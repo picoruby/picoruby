@@ -82,10 +82,6 @@ class Time
     [sec, min, hour, mday, mon, year, wday, yday, isdst, zone]
   end
 
-  def succ
-    self + 1
-  end
-
   def to_time
     self
   end
