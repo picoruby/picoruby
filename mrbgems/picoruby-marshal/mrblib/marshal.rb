@@ -341,6 +341,8 @@ module Marshal
       result << dump_symbol(:zone)
       zone = time.zone
       return result << TYPE_NIL unless zone
+      # a zone object goes by its name
+      return result << dump_object(zone.name, objs, ids) unless zone.is_a?(String)
       objs << zone
       # a zone name is US-ASCII in CRuby: E is false
       result << TYPE_IVAR << TYPE_STRING << dump_bytes(zone) << encode_fixnum(1) << dump_symbol(:E) << TYPE_FALSE

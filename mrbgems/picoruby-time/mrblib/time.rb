@@ -4,10 +4,11 @@ class Time
   class TimeMethods
   end
 
-  # getlocal and localtime take a zone object too: one with utc_to_local,
-  # as ActiveSupport::TimeZone and TZInfo::Timezone are. It stands for the
-  # offset it has at this time, which the time then keeps; CRuby keeps the
-  # object itself, and #zone returns it.
+  # On mruby a Time keeps a zone object, one with utc_to_local and
+  # local_to_utc as ActiveSupport::TimeZone and TZInfo::Timezone have. On
+  # mruby/c getlocal and localtime alone take one, and it stands for the
+  # offset it has at this time.
+  if RUBY_ENGINE == "mruby/c"
   alias __getlocal getlocal
   alias __localtime localtime
 
@@ -27,6 +28,7 @@ class Time
     return zone unless zone.respond_to?(:utc_to_local)
     local = zone.utc_to_local(getutc)
     local.to_i + local.utc_offset - to_i
+  end
   end
 
   # Comparable is not on every VM; between? and clamp are what Time needs
@@ -327,7 +329,7 @@ class Time
       when "L" then __strftime_frac(width || 3)
       when "N" then __strftime_frac(width || 9)
       when "z" then __strftime_offset(colons, pad, width)
-      when "Z" then __strftime_str(zone.to_s, pad, width)
+      when "Z" then __strftime_str(__zone_abbr, pad, width)
       when "A" then __strftime_str(Time::DAYNAMES[wday].to_s, pad, width)
       when "a" then __strftime_str(Time::DAYNAMES[wday].to_s[0, 3].to_s, pad, width)
       when "u" then __strftime_num(wday == 0 ? 7 : wday, 1, "0", pad, width)
@@ -351,6 +353,15 @@ class Time
       when "+" then strftime("%a %b %e %H:%M:%S %Z %Y")
       else nil
       end
+    end
+
+    # the name of the zone, which a zone object gives in one of three ways
+    def __zone_abbr
+      z = zone
+      return z.to_s if z.nil? || z.is_a?(String)
+      return z.abbr(self).to_s if z.respond_to?(:abbr)
+      return z.strftime("%Z", self).to_s if z.respond_to?(:strftime)
+      z.respond_to?(:name) ? z.name.to_s : ""
     end
 
     # the ISO 8601 week-based year and week number

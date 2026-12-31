@@ -46,6 +46,14 @@ converts with `utc`/`gmtime` (in place), `getutc`/`getgm`, `localtime` and
 the fields; `zone` is `"UTC"`, the platform's abbreviation for a local
 time, or nil for a fixed offset. `Time.at` takes a Time, a Float or a second
 argument in `:millisecond`, `:usec` or `:nsec`, and `in:` for the zone.
+
+On the mruby VM the zone, in `Time.new`, `Time.at`, `Time.now`, `localtime`
+and `getlocal`, can also be an object with `utc_to_local` and `local_to_utc`,
+such as a `TZInfo::Timezone`. The Time keeps it: `zone` returns it, `+`, `-`
+and `round` ask it for the offset again, and `dst?` and `strftime("%Z")` use
+its `dst?` and `abbr` if it has them. On mruby/c only `localtime` and
+`getlocal` take such an object, and the Time keeps just the offset.
+
 `strftime` is written in
 Ruby with CRuby's conversions and flags, so every target formats alike;
 it is the `Time::Strftime` mixin, which a Date or DateTime with the same

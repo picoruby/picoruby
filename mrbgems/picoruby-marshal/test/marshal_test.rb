@@ -376,6 +376,19 @@ class MarshalTest < Picotest::Test
                  Marshal.dump(Time.at(1700000000, 5).getlocal(32400))
   end
 
+  class NamedZone
+    def initialize(name) = @name = name
+    def utc_to_local(t) = t + 3600
+    def name = @name
+  end
+
+  def test_marshal_time_with_a_zone_object
+    return unless objects?
+    head = "\x04\x08Iu:\x09Time\x0D \x80\x11\x80\x00\x00\x00\x00\x07:\x0Boffseti\x02\x10\x0E:\x09zone".b
+    assert_equal head + "I\"\x08X/Y\x06:\x06ET".b, Marshal.dump(Time.at(0, in: NamedZone.new("X/Y")))
+    assert_equal head + "0".b, Marshal.dump(Time.at(0, in: NamedZone.new(nil)))
+  end
+
   def test_marshal_time_round_trip
     return unless objects?
     [Time.at(0).utc, Time.at(1700000000, 123456).utc, Time.at(-5).utc, Time.at(1700000000, 5),
