@@ -445,8 +445,10 @@ time_from_fields(mrb_state *mrb, mrb_value klass, mrb_value *argv, mrb_int argc,
 /* Time.new("2026-11-05 12:00:00[.frac][ zone]"), Time.new("2026"): the
  * string's own zone wins over in: */
 static mrb_value
-time_from_string(mrb_state *mrb, mrb_value klass, mrb_value str, mrb_value in_zone)
+time_from_string(mrb_state *mrb, mrb_value klass, mrb_value str, mrb_value in_zone, mrb_value precision)
 {
+  /* how many digits of the second's fraction count; nil or less than 0: all */
+  mrb_int digits = mrb_nil_p(precision) ? -1 : mrb_as_int(mrb, precision);
   struct tm tm;
   int usec;
   bool has_zone, utc;
@@ -457,6 +459,10 @@ time_from_string(mrb_state *mrb, mrb_value klass, mrb_value str, mrb_value in_zo
     if (strcmp(err, "can't parse") == 0) mrb_raisef(mrb, E_ARGUMENT_ERROR, "can't parse: %v", str);
     mrb_raise(mrb, E_ARGUMENT_ERROR, err);
   }
+  if (digits == 0 && memchr(RSTRING_PTR(str), '.', (size_t)RSTRING_LEN(str))) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "subsecond expected after dot: %v", str);
+  }
+  usec = picorb_cut_usec(usec, digits);
   bool fixed = has_zone && !utc;
   if (!has_zone && !mrb_nil_p(in_zone)) zone_arg(mrb, in_zone, &utc, &fixed, &offset_east);
   mrb_value time = new_from_tm(mrb, klass, &tm, utc, fixed, offset_east);
@@ -551,9 +557,9 @@ mrb_s_new(mrb_state *mrb, mrb_value klass)
 {
   mrb_value *argv;
   mrb_int argc;
-  const mrb_sym kw_names[1] = { MRB_SYM(in) };
-  mrb_value kw_values[1];
-  const mrb_kwargs kwargs = { 1, 0, kw_names, kw_values, NULL };
+  const mrb_sym kw_names[2] = { MRB_SYM(in), MRB_SYM(precision) };
+  mrb_value kw_values[2];
+  const mrb_kwargs kwargs = { 2, 0, kw_names, kw_values, NULL };
   mrb_get_args(mrb, "*:", &argv, &argc, &kwargs);
   mrb_value in_zone = mrb_undef_p(kw_values[0]) ? mrb_nil_value() : kw_values[0];
 
@@ -565,7 +571,7 @@ mrb_s_new(mrb_state *mrb, mrb_value klass)
   /* a lone String is a time to parse; Strings among other arguments are
      fields, each read with Integer() */
   if (argc == 1 && mrb_string_p(argv[0])) {
-    return time_from_string(mrb, klass, argv[0], in_zone);
+    return time_from_string(mrb, klass, argv[0], in_zone, mrb_undef_p(kw_values[1]) ? mrb_nil_value() : kw_values[1]);
   }
   if (7 < argc) {
     mrb_raisef(mrb, E_ARGUMENT_ERROR, "wrong number of arguments (given %d, expected 0..7)", argc);
