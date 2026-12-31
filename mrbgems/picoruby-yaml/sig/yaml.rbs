@@ -97,6 +97,7 @@ module YAML
   private def self.serialize: (Object, ?Integer) -> String
   private def self.count_leading_spaces: (String) -> Integer
   private def self.join_tagged_line: (String, Array[String], Integer, Integer) -> [String, Integer]
+  private def self.node_below?: (String) -> bool
   private def self.next_line: (Array[String], Integer) -> Integer
   private def self.drop_lone_tag: (String?, Array[String], Integer, Integer, bool) -> String?
   private def self.scalar_tag?: (String) -> bool

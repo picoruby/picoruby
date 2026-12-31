@@ -70,6 +70,22 @@ class YAMLTagTest < Picotest::Test
     assert_equal(3.0, YAML.load("--- !!float\n3\n"))
   end
 
+  def test_float_is_a_float
+    # 3 == 3.0
+    ["!!float 3", "!!float '3'", "!!float\n  3", "!!float &x\n  3", "!!float\n  &x\n  3"].each do |node|
+      assert_equal(Float, YAML.load("a: #{node}\n")["a"].class)
+    end
+    assert_equal(Float, YAML.load("a: !!float &x\n  3\nb: *x\n", aliases: true)["b"].class)
+    assert_equal(Float, YAML.load("--- !!float\n3\n").class)
+  end
+
+  def test_an_anchor_on_a_line_of_its_own
+    assert_equal({"a" => {"k" => 1}, "z" => 2}, YAML.load("a: !!int\n  &x\n  k: 1\nz: 2\n"))
+    assert_equal({"a" => [1], "z" => [1]}, YAML.load("a: !!int\n  &x # note\n  - 1\nz: *x\n", aliases: true))
+    assert_equal([3, 2, 3], YAML.load("- !!int\n  &x # note\n  3\n- 2\n- *x\n", aliases: true))
+    assert_equal({"a" => {"k" => 1}, "z" => 2}, YAML.load("a: !foo\n  &x\n  k: 1\nz: 2\n"))
+  end
+
   def test_an_empty_scalar
     assert_equal({"a" => nil, "b" => nil}, YAML.load("a: !!null ''\nb: !!int \"\"\n"))
     assert_equal("", YAML.load("!!str\n"))

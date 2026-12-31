@@ -520,7 +520,7 @@ module YAML
   # or a flow collection may go on from lines[li].
   # indent is the column of the key or the dash the node belongs to.
   def self.parse_node(value, lines, li, indent, anchors, aliases)
-    value, li = join_tagged_line(value, lines, li, indent)
+    value, li = join_tagged_line(value, lines, li, indent) if node_below?(value)
     header = block_header(value)
     unless header
       value, li = join_lines(value, lines, li, indent)
@@ -535,11 +535,23 @@ module YAML
 
   # A tag with its scalar on a line below, as one line
   def self.join_tagged_line(value, lines, li, indent)
+    while node_below?(value)
+      i = next_line(lines, li)
+      break if lines.size <= i || count_leading_spaces(lines[i]) <= indent
+      text = lines[i].strip
+      text = strip_comment(text) if node_below?(text)
+      value = "#{value} #{text}"
+      li = i + 1
+    end
+    [value, li]
+  end
+
+  # whether value is an anchor or a tag, or both, and no node after them
+  def self.node_below?(value)
     c = value.getbyte(0)
-    return [value, li] unless (c == 33 || c == 38) && node_start(value) == value.bytesize
-    i = next_line(lines, li)
-    return [value, li] if lines.size <= i || count_leading_spaces(lines[i]) <= indent
-    ["#{value} #{lines[i].strip}", i + 1]
+    return false unless c == 33 || c == 38 # ! &
+    start = node_start(value)
+    value.bytesize <= start || value.getbyte(start) == 35
   end
 
   # the index of the line from li on that is neither empty nor a comment
@@ -557,11 +569,9 @@ module YAML
   # they are deeper than indent, or for a key a list may be at its column.
   def self.drop_lone_tag(value, lines, li, indent, by_key)
     c = value&.getbyte(0)
-    return value unless value && (c == 33 || c == 38) # ! &
-    start = node_start(value)
-    return value if start < value.bytesize && value.getbyte(start) != 35
+    return value unless value && (c == 33 || c == 38) && node_below?(value) # ! &
     anchor = ""
-    names = value.byteslice(0, start).to_s.split(" ")
+    names = value.byteslice(0, node_start(value)).to_s.split(" ")
     i = 0
     while i < names.size
       name = names[i]
@@ -569,6 +579,9 @@ module YAML
         anchor = name
       elsif scalar_tag?(name)
         j = next_line(lines, li)
+        while j < lines.size && node_below?(lines[j].strip)
+          j = next_line(lines, j + 1)
+        end
         return names.join(" ") if lines.size <= j
         text = lines[j].strip
         list = text == "-" || text.start_with?("- ")
