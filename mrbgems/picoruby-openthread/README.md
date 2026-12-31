@@ -25,8 +25,8 @@ sock.close
 ```
 
 - `configure` needs a 16-byte `network_key`. `pan_id` and `channel` are
-  optional, but a node that has them attaches without scanning every
-  channel.
+  optional, but a node does not search other channels: give the channel
+  of the network it is to join.
 - `configure(tlvs: bytes)` installs an Active Dataset made elsewhere. Pass
   raw TLV bytes: `ot-ctl dataset active -x` prints hex text, which has to
   be decoded first.
@@ -42,6 +42,8 @@ sock.close
 `UDPSocket`, so it does not collide with picoruby-socket.
 
 - Hosts are IPv6 literals. There is no IPv4 and no DNS.
+- `bind(host, port)` ignores the host: a socket receives on every
+  address of the node.
 - `recvfrom` blocks the task, not the CPU.
 - `dropped` counts datagrams lost on arrival, because the receive queue
   was full or the datagram was larger than `OT_UDP_RX_MAX`.
