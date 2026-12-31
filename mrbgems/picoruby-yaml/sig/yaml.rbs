@@ -73,6 +73,15 @@ module YAML
   private def self.join_lines: (String, Array[String], Integer, Integer) -> [String, Integer]
   private def self.join_plain: (String, Array[String], Integer, Integer) -> [String, Integer]
   private def self.join_quoted: (String, Array[String], Integer, Integer, Integer) -> [String, Integer]
+  private def self.join_flow: (String, Array[String], Integer, Integer) -> [String, Integer]
+  private def self.join_flow_line: (String, Array[String], Integer) -> [String, Integer]
+  private def self.node_start: (String) -> Integer
+  private def self.only_comment?: (String, Integer) -> bool
+  private def self.comment_opens?: (String, Integer, Integer) -> bool
+  private def self.scan_flow: (String, Integer) -> Integer
+  private def self.quote_opens?: (String, Integer, Integer) -> bool
+  private def self.blank?: (Integer?) -> bool
+  private def self.flow_indicator?: (Integer?) -> bool
   private def self.space_at_end: (String) -> String?
   private def self.fold: (Integer) -> String
   private def self.mapping_item?: (String) -> bool

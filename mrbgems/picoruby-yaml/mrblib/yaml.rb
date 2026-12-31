@@ -318,6 +318,7 @@ module YAML
           next
         end
         started = true
+        line_strip, li = join_flow_line(line_strip, lines, li) unless is_list_item
         if !is_list_item && !mapping_line?(line_strip)
           line_strip = "#{tag} #{line_strip}" if tag
           node, li = parse_node(line_strip, lines, li, -1, anchors, aliases)
@@ -346,6 +347,7 @@ module YAML
 
       # The container was opened as an empty Hash before its first line. That
       # line is its value when it is no key and no list item.
+      line_strip, li = join_flow_line(line_strip, lines, li) unless is_list_item || filled.last
       if !is_list_item && 1 < stack.size && current_object.is_a?(Hash) &&
          current_object.empty? && !mapping_line?(line_strip)
         anchor = anchor_only(line_strip)
@@ -376,6 +378,7 @@ module YAML
           replace_container(stack, keys, anchors, new_array)
           current_object = new_array
         end
+        value, li = join_flow_line(value, lines, li) if value
         anchor = anchor_only(value)
         if value.nil? || value.empty? || anchor
           new_item = {} #: Hash[untyped, untyped]
@@ -398,7 +401,7 @@ module YAML
           keys.push(nil)
           li -= 1
           lines[li] = " " * (indent + line_strip.length - value.length) + value + space_at_end(line).to_s
-        elsif block_header(value).nil? && mapping_item?(value)
+        elsif block_header(value).nil? && mapping_line?(value)
           # `- key: value` opens a Hash item. Its other keys follow at
           # the column of this key, so the item stays on the stack at the
           # dash's indent and a key of a nested value at its own column.
@@ -466,23 +469,45 @@ module YAML
     c.nil? || c == 32 || c == 9 || c == 13
   end
 
-  # whether the first line of a document is a `key: value` or `key:` of a
+  # whether the first line of a node is a `key: value` or `key:` of a
   # mapping; if not, it is a scalar or a flow collection
   def self.mapping_line?(string)
-    first = string.getbyte(0)
-    while first == 38 # &anchor
-      string = string.split(" ", 2)[1].to_s.strip
-      first = string.getbyte(0)
-    end
+    start = node_start(string)
+    first = string.getbyte(start)
     if first == 91 || first == 123 # [ {
-      # with no anchors, an alias in it is not looked up
-      return parse_flow(string, first == 91 ? 93 : 125, nil, true).nil?
+      e = scan_flow(string, start)
+      return false if 0 <= e && only_comment?(string, e + 1)
     end
+    string = string.byteslice(start, string.bytesize - start).to_s if 0 < start
     mapping_item?(string)
   end
 
+  # The index in value of its node, after its anchor and its tag
+  def self.node_start(value)
+    start = 0
+    n = value.bytesize
+    c = value.getbyte(0)
+    while c == 38 || c == 33 # & !
+      while start < n && c != 32 && c != 9
+        start += 1
+        c = value.getbyte(start)
+      end
+      while start < n && (c == 32 || c == 9)
+        start += 1
+        c = value.getbyte(start)
+      end
+    end
+    start
+  end
+
+  # whether nothing but a comment is in string from i on
+  def self.only_comment?(string, i)
+    rest = string.byteslice(i, string.bytesize - i).to_s.strip
+    rest.empty? || rest.getbyte(0) == 35
+  end
+
   # The node that value starts, and the index of the line after it: a scalar
-  # may go on from lines[li], and a flow collection ends on its own line.
+  # or a flow collection may go on from lines[li].
   # indent is the column of the key or the dash the node belongs to.
   def self.parse_node(value, lines, li, indent, anchors, aliases)
     header = block_header(value)
@@ -497,30 +522,192 @@ module YAML
     [text, li]
   end
 
-  # The plain or quoted scalar that value starts, as one line, and the index
-  # of the line after it.
+  # The scalar or the flow collection that value starts, as one line, and the
+  # index of the line after it.
   def self.join_lines(value, lines, li, indent)
-    return [value, li] if lines.size <= li
-    start = 0 # of the scalar, after its anchor and its tag
-    n = value.bytesize
-    c = value.getbyte(0)
-    while c == 38 || c == 33 # & !
-      while start < n && c != 32 && c != 9
-        start += 1
-        c = value.getbyte(start)
-      end
-      while start < n && (c == 32 || c == 9)
-        start += 1
-        c = value.getbyte(start)
-      end
-    end
-    if c == 34 || c == 39 # " '
+    start = node_start(value)
+    c = value.getbyte(start)
+    if c == 91 || c == 123 # [ {
+      join_flow(value, lines, li, start)
+    elsif lines.size <= li
+      [value, li]
+    elsif c == 34 || c == 39 # " '
       join_quoted(value, lines, li, start + 1, c)
-    elsif c.nil? || c == 91 || c == 123 || c == 42 || c == 35 # [ { * #
+    elsif c.nil? || c == 42 || c == 35 # * #
       [value, li]
     else
       join_plain(value, lines, li, indent)
     end
+  end
+
+  # join_lines for a line that may be a flow collection or a key
+  def self.join_flow_line(value, lines, li)
+    start = node_start(value)
+    c = value.getbyte(start)
+    return [value, li] unless c == 91 || c == 123 # [ {
+    join_flow(value, lines, li, start)
+  end
+
+  # The flow collection that opens at start goes on to the line that closes
+  # it, less the comments. When text follows the bracket on the first line,
+  # value is a plain scalar, and is returned as it is.
+  def self.join_flow(value, lines, li, start)
+    close = value.getbyte(start) == 91 ? 93 : 125
+    out = "" << value
+    line = lines[li - 1]
+    pos = start + 1
+    depth = 0
+    quote = 0   # the quote of the scalar that the line ends in
+    after = -1  # the index after the last quoted scalar
+    breaks = 0
+    i = li
+    while i <= lines.size
+      escaped = false # whether a \ escapes the line break
+      n = out.bytesize
+      while pos < n
+        if quote != 0
+          e = scan_quoted(out, pos, quote)
+          if e < 0
+            if e == -2 # as in join_quoted
+              space = space_at_end(line)
+              if space
+                out << space
+              else
+                out = out.byteslice(0, n - 1).to_s
+                escaped = true
+              end
+            end
+            break
+          end
+          quote = 0
+          pos = e
+          after = e + 1
+        else
+          c = out.getbyte(pos)
+          if c == 34 || c == 39
+            quote = c if quote_opens?(out, pos, after)
+          elsif c == 91 || c == 123
+            depth += 1
+          elsif (c == 93 || c == 125) && 0 < depth
+            depth -= 1
+          elsif c == close
+            unless only_comment?(out, pos + 1)
+              return [value, li] if i == li
+              raise SyntaxError, "found text after the #{close.chr} of a flow collection"
+            end
+            return [out.byteslice(0, pos + 1).to_s, i]
+          elsif c == 35 && comment_opens?(out, pos, after)
+            out = out.byteslice(0, pos).to_s.strip
+            break
+          end
+        end
+        pos += 1
+      end
+
+      text = ""
+      while text.empty?
+        line = lines[i]
+        if line.nil? || document_marker?(line, "---") || document_marker?(line, "...")
+          raise SyntaxError, "did not find the #{close.chr} of a flow collection"
+        end
+        i += 1
+        text = line.strip
+        if text.empty?
+          breaks += 1
+        elsif quote == 0 && text.getbyte(0) == 35 # a line of comment
+          text = ""
+        end
+      end
+      if quote == 0
+        # an empty line is a break only in a plain scalar, which may go on
+        # with a : that no space follows
+        c = text.getbyte(0)
+        c = nil if c == 58 && 1 < text.bytesize && !blank?(text.getbyte(1))
+        breaks = 0 if flow_indicator?(c) || flow_indicator?(out.getbyte(out.bytesize - 1))
+        out << fold(breaks)
+      elsif !escaped || 0 < breaks
+        out << fold(breaks)
+      end
+      breaks = 0
+      pos = out.bytesize
+      out << text
+    end
+    [value, li]
+  end
+
+  # whether the # at i in a flow collection starts a comment, and is not a
+  # character of a plain scalar, as in [a#b]. after is the index after the last
+  # quoted scalar.
+  def self.comment_opens?(string, i, after)
+    c = string.getbyte(i - 1)
+    return i - 1 == after if c == 58 # the : of a quoted key
+    blank?(c) || flow_indicator?(c) || i == after
+  end
+
+  # The index of the bracket that closes the flow collection opening at
+  # start; -1 when none does
+  def self.scan_flow(string, start)
+    close = string.getbyte(start) == 91 ? 93 : 125
+    depth = 0
+    after = -1 # the index after the last quoted scalar
+    i = start + 1
+    n = string.bytesize
+    while i < n
+      c = string.getbyte(i)
+      if c == 34 || c == 39
+        if quote_opens?(string, i, after)
+          i = scan_quoted(string, i + 1, c)
+          return -1 if i < 0
+          after = i + 1
+        end
+      elsif c == 91 || c == 123
+        depth += 1
+      elsif (c == 93 || c == 125) && 0 < depth
+        depth -= 1
+      elsif c == close
+        return i
+      end
+      i += 1
+    end
+    -1
+  end
+
+  # whether the quote at i in a flow collection opens a scalar, and is not a
+  # character of a plain one, as in [don't]: only an indicator, an anchor or
+  # a tag is before it. after is as in comment_opens?.
+  def self.quote_opens?(string, i, after)
+    while true
+      i -= 1
+      spaced = blank?(string.getbyte(i))
+      while 0 <= i && blank?(string.getbyte(i))
+        i -= 1
+      end
+      return true if i < 0
+      c = string.getbyte(i)
+      # the : of a key: a space is after it, or a quoted key before it
+      return spaced || i == after if c == 58
+      return true if flow_indicator?(c)
+      return false unless spaced
+      first = c
+      # a : is in the word, as in &a:b, but for the one of a quoted key
+      while 0 <= i && !blank?(c) && (c == 58 ? i != after : !flow_indicator?(c))
+        first = c
+        i -= 1
+        c = string.getbyte(i)
+      end
+      return false unless first == 38 || first == 33 # & !
+      i += 1
+    end
+    false
+  end
+
+  def self.blank?(c)
+    c == 32 || c == 9 || c == 10
+  end
+
+  # [ ] { } , and the : of a key
+  def self.flow_indicator?(c)
+    c == 44 || c == 91 || c == 93 || c == 123 || c == 125 || c == 58
   end
 
   # What stands for the line break before a line of a scalar: a space, or a
@@ -1128,20 +1315,18 @@ module YAML
   def self.parse_flow(value, close, anchors, aliases = true)
     items = [] #: Array[String]
     depth = 0
-    quote = 0
+    after = -1 # the index after the last quoted scalar
     start = 1
     i = 1
     n = value.bytesize
     while i < n
       c = value.getbyte(i)
-      if quote != 0
-        if c == 92 && quote == 34
-          i += 1
-        elsif c == quote
-          quote = 0
+      if c == 34 || c == 39
+        if quote_opens?(value, i, after)
+          i = scan_quoted(value, i + 1, c)
+          return nil if i < 0
+          after = i + 1
         end
-      elsif c == 34 || c == 39
-        quote = c
       elsif c == 91 || c == 123
         depth += 1
       elsif (c == 93 || c == 125) && 0 < depth
@@ -1157,8 +1342,7 @@ module YAML
     end
     return nil if n <= i
     # text after the closing bracket: a plain value, not a flow collection
-    rest = value.byteslice(i + 1, n - i - 1).to_s
-    return nil unless strip_comment(rest).strip.empty?
+    return nil unless only_comment?(value, i + 1)
     if close == 93
       list = [] #: Array[untyped]
       j = 0
