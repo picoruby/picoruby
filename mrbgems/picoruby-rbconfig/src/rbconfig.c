@@ -6,8 +6,9 @@
  * libraries read when they load, filled at the same time: the executable's
  * directory and name, the directories CRuby would install its library in,
  * relative to that, the platform in the cpu-os spelling of mruby's
- * platform.h (decided at compile time), and the version parts. Every value
- * is a String, as in CRuby's table.
+ * platform.h (decided at compile time; host_os and target_os take the
+ * version of the kernel on macOS), and the version parts. Every value is a
+ * String, as in CRuby's table.
  */
 #include <string.h>
 #include <stdlib.h>
@@ -24,6 +25,7 @@
 # include <windows.h>
 #elif defined(__APPLE__)
 # include <mach-o/dyld.h>
+# include <sys/utsname.h>
 #elif defined(__linux__)
 # include <unistd.h>
 #endif
@@ -124,6 +126,22 @@ config_set_cstr(mrb_state *mrb, mrb_value config, const char *key, const char *v
   config_set(mrb, config, key, mrb_str_new_cstr(mrb, value));
 }
 
+/* The OS half of the platform. On macOS CRuby adds the major version of the
+   kernel ("darwin24"), and libraries read it from there: the listen gem
+   takes a "darwin" without one for a system that has no FSEvents. */
+static mrb_value
+platform_os(mrb_state *mrb)
+{
+  mrb_value os = mrb_str_new_cstr(mrb, MRUBY_PLATFORM_OS);
+#if defined(__APPLE__)
+  struct utsname u;
+  if (uname(&u) == 0) {
+    mrb_str_cat(mrb, os, u.release, strspn(u.release, "0123456789"));
+  }
+#endif
+  return os;
+}
+
 /* MAJOR, MINOR and TEENY of MRUBY_RUBY_VERSION ("4.1" -> "4", "1", "0") */
 static void
 config_set_version_parts(mrb_state *mrb, mrb_value config)
@@ -196,8 +214,8 @@ mrb_picoruby_rbconfig_gem_init(mrb_state *mrb)
   config_set(mrb, config, "sitelibdir", joined(mrb, rubylibdir, "site_ruby"));
   config_set(mrb, config, "datadir", joined(mrb, prefix, "share"));
 
-  config_set_cstr(mrb, config, "host_os", MRUBY_PLATFORM_OS);
-  config_set_cstr(mrb, config, "target_os", MRUBY_PLATFORM_OS);
+  config_set(mrb, config, "host_os", platform_os(mrb));
+  config_set(mrb, config, "target_os", platform_os(mrb));
   config_set_cstr(mrb, config, "host_cpu", MRUBY_PLATFORM_CPU);
   config_set_cstr(mrb, config, "target_cpu", MRUBY_PLATFORM_CPU);
   config_set_cstr(mrb, config, "host", MRUBY_PLATFORM);

@@ -10,7 +10,7 @@ second require does on CRuby. For the mruby VM.
 
 ```ruby
 RbConfig.ruby                      # => "/path/to/build/host/bin/picoruby"
-RbConfig::CONFIG["host_os"]        # => "darwin"
+RbConfig::CONFIG["host_os"]        # => "darwin24"
 RbConfig::CONFIG["bindir"]         # => "/path/to/build/host/bin"
 RbConfig::CONFIG["ruby_install_name"]  # => "picoruby"
 ```
@@ -28,7 +28,7 @@ RbConfig::CONFIG["ruby_install_name"]  # => "picoruby"
 | `bindir` | the executable's directory (`""` when unknown) |
 | `prefix`, `exec_prefix` | the directory above `bindir` |
 | `libdir`, `rubylibdir`, `sitelibdir`, `datadir` | `prefix/lib`, `libdir/picoruby`, `rubylibdir/site_ruby`, `prefix/share` |
-| `host_os`, `target_os` | the OS half of `MRUBY_PLATFORM` (`"darwin"`, `"linux"`, `"mingw-ucrt"`) |
+| `host_os`, `target_os` | the OS half of `MRUBY_PLATFORM` (`"linux"`, `"mingw-ucrt"`), on macOS with the major version of the kernel (`"darwin24"`) |
 | `host_cpu`, `target_cpu` | its CPU half (`"arm64"`, `"x86_64"`) |
 | `host`, `target`, `arch`, `platform` | `MRUBY_PLATFORM` |
 | `ruby_version`, `RUBY_PROGRAM_VERSION` | `RUBY_VERSION` |
@@ -39,10 +39,11 @@ RbConfig::CONFIG["ruby_install_name"]  # => "picoruby"
 
 `bindir + "/" + ruby_install_name + EXEEXT` is `RbConfig.ruby`.
 
-The platform values are decided at compile time by mruby's
-`include/mruby/platform.h`, in the `cpu-os` spelling CRuby's patterns match
-(`/darwin/`, `/mingw|mswin/`), unlike `RUBY_PLATFORM`, which PicoRuby reads
-from `uname` at run time (`"arm64-Darwin"`).
+The platform values, but for the version of the kernel on macOS, are decided
+at compile time by mruby's `include/mruby/platform.h`, in the `cpu-os`
+spelling CRuby's patterns match (`/darwin/`, `/mingw|mswin/`), unlike
+`RUBY_PLATFORM`, which PicoRuby reads from `uname` at run time
+(`"arm64-Darwin"`).
 
 ## Notes
 

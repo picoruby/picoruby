@@ -37,8 +37,13 @@ class RbConfigTest < Picotest::Test
   def test_platform_halves
     config = RbConfig::CONFIG
     cpu, os = MRUBY_PLATFORM.split("-", 2)
-    assert_equal(os, config["host_os"])
-    assert_equal(os, config["target_os"])
+    if os == "darwin"
+      # with the major version of the kernel, as CRuby's
+      assert_equal("darwin" + `uname -r`.split(".")[0], config["host_os"])
+    else
+      assert_equal(os, config["host_os"])
+    end
+    assert_equal(config["host_os"], config["target_os"])
     assert_equal(cpu, config["host_cpu"])
     assert_equal(cpu, config["target_cpu"])
     assert_equal(MRUBY_PLATFORM, config["arch"])
