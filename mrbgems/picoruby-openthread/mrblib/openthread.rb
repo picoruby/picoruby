@@ -1,3 +1,5 @@
+require "machine"
+
 # Thread (IEEE 802.15.4) networking, via OpenThread.
 module OpenThread
   # A RuntimeError, as Network::ConnectTimeout is on CYW43 and ESP32.
@@ -115,4 +117,3 @@ module OpenThread
     end
   end
 end
-

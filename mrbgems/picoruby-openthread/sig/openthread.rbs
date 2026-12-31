@@ -33,7 +33,8 @@ module OpenThread
 
   class UDP
     # Defined by the C layer.
-    def bind: (String | Integer, ?Integer) -> Integer
+    def bind: (Integer) -> Integer
+            | (String, Integer) -> Integer
     def send: (String, Integer, String, Integer) -> Integer
     def recvfrom_nonblock: (?Integer) -> [String, udp_addr]?
     def close: () -> nil
@@ -43,4 +44,3 @@ module OpenThread
     def read: (?Integer) -> String
   end
 end
-
