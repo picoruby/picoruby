@@ -197,16 +197,24 @@ c_udp_new(mrbc_vm *vm, mrbc_value *v, int argc)
   SET_RETURN(obj);
 }
 
+/* A port as an int, or -1 when the Integer is out of range, so a 64-bit
+   value is not narrowed into a valid port. */
+static int
+port_arg(mrbc_value *port)
+{
+  return (port->i < 0 || 65535 < port->i) ? -1 : (int)port->i;
+}
+
 static void
 c_udp_bind(mrbc_vm *vm, mrbc_value *v, int argc)
 {
   /* bind(port) or bind(host, port); the host is ignored. */
   int port;
   if (argc == 1 && GET_ARG(1).tt == MRBC_TT_INTEGER) {
-    port = (int)GET_ARG(1).i;
+    port = port_arg(&GET_ARG(1));
   } else if (argc == 2 && GET_ARG(1).tt == MRBC_TT_STRING &&
              GET_ARG(2).tt == MRBC_TT_INTEGER) {
-    port = (int)GET_ARG(2).i;
+    port = port_arg(&GET_ARG(2));
   } else {
     mrbc_raise(vm, MRBC_CLASS(ArgumentError), "bind(port) or bind(host, port)");
     return;
@@ -234,7 +242,7 @@ c_udp_send(mrbc_vm *vm, mrbc_value *v, int argc)
   mrbc_value data = GET_ARG(1);
   mrbc_value host = GET_ARG(3);
   int sent = OT_udp_sendto(sock, data.string->data, (size_t)data.string->size,
-                           (const char *)host.string->data, (int)GET_ARG(4).i);
+                           (const char *)host.string->data, port_arg(&GET_ARG(4)));
   if (sent < 0) {
     mrbc_raise(vm, MRBC_CLASS(RuntimeError), "otUdpSend failed");
     return;
@@ -252,7 +260,8 @@ c_udp_recvfrom_nonblock(mrbc_vm *vm, mrbc_value *v, int argc)
       mrbc_raise(vm, MRBC_CLASS(ArgumentError), "recvfrom_nonblock(maxlen)");
       return;
     }
-    maxlen = (int)GET_ARG(1).i;
+    mrbc_int_t requested = GET_ARG(1).i;
+    maxlen = (requested <= 0) ? 0 : (65535 < requested) ? 65535 : (int)requested;
   }
   if (maxlen <= 0) {
     mrbc_raise(vm, MRBC_CLASS(ArgumentError), "maxlen must be positive");
