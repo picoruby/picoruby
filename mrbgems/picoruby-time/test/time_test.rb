@@ -925,4 +925,27 @@ class TimeTest < Picotest::Test
     assert_raise(TypeError) { t <=> Time.at(0) }
     assert_raise(TypeError) { t < Time.at(0) }
   end
+
+  def test_new_with_precision
+    s = "2000-01-02 03:04:05.123456"
+    assert_equal [100_000, 123_000, 123_456], [1, 3, 6].map { |n| Time.new(s, precision: n).usec }
+    assert_equal 120_000, Time.new(s, precision: 2.9).usec
+    # all the digits
+    assert_equal [123_456, 123_456, 123_456], [20, -1, nil].map { |n| Time.new(s, precision: n).usec }
+    t = Time.new("2000-01-02 03:04:05.129", in: "+09:00", precision: 2)
+    assert_equal [120_000, 32400], [t.usec, t.utc_offset]
+    # no digit is left after the point
+    assert_raise(ArgumentError) { Time.new(s, precision: 0) }
+    assert_equal 5, Time.new("2000-01-02 03:04:05", precision: 0).sec
+    assert_raise(TypeError) { Time.new(s, precision: "3") }
+    zero = 0.0
+    [1.0e100, -1.0e100, 1 / zero, zero / zero].each do |n|
+      assert_raise(RangeError) { Time.new(s, precision: n) }
+    end
+    # it is for a String only
+    assert_equal 2000, Time.new(2000, precision: 3).year
+    assert_equal Time.now.year, Time.new(precision: 3).year
+    assert_raise(ArgumentError) { Time.new(s, digits: 3) }
+    assert_raise(ArgumentError) { Time.at(0, precision: 3) }
+  end
 end

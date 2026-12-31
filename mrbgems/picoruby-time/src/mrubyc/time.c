@@ -307,8 +307,25 @@ time_set_zone(struct VM *vm, mrbc_value *time, const mrbc_value *zone)
 /* Time.new("2026-11-05 12:00:00[.frac][ zone]"), Time.new("2026"): the
  * string's own zone wins over in: */
 static void
-time_from_string(struct VM *vm, mrbc_value v[], const mrbc_value *str, const mrbc_value *in_zone)
+time_from_string(struct VM *vm, mrbc_value v[], const mrbc_value *str, const mrbc_value *in_zone, const mrbc_value *precision)
 {
+  /* how many digits of the second's fraction count; less than 0: all */
+  mrbc_int_t digits = -1;
+  if (precision) {
+    if (precision->tt == MRBC_TT_INTEGER) {
+      digits = precision->i;
+    } else if (precision->tt == MRBC_TT_FLOAT) {
+      /* a NaN is in no range */
+      if (!(-1.0e9 < precision->d && precision->d < 1.0e9)) {
+        mrbc_raise(vm, MRBC_CLASS(RangeError), "precision out of range");
+        return;
+      }
+      digits = (mrbc_int_t)precision->d;
+    } else {
+      mrbc_raise(vm, MRBC_CLASS(TypeError), "can't convert precision into Integer");
+      return;
+    }
+  }
   struct tm tm;
   int usec;
   bool has_zone, utc;
@@ -319,6 +336,11 @@ time_from_string(struct VM *vm, mrbc_value v[], const mrbc_value *str, const mrb
     mrbc_raise(vm, MRBC_CLASS(ArgumentError), err);
     return;
   }
+  if (digits == 0 && memchr(str->string->data, '.', str->string->size)) {
+    mrbc_raise(vm, MRBC_CLASS(ArgumentError), "subsecond expected after dot");
+    return;
+  }
+  usec = picorb_cut_usec(usec, digits);
   bool fixed = has_zone && !utc;
   if (!has_zone && in_zone && !zone_arg(vm, in_zone, &utc, &fixed, &offset_east)) return;
   mrbc_value time = new_from_tm(vm, v, &tm, utc, fixed, offset_east);
@@ -327,20 +349,24 @@ time_from_string(struct VM *vm, mrbc_value v[], const mrbc_value *str, const mrb
   SET_RETURN(time);
 }
 
-/* the in: keyword of Time.new and Time.at, NULL without one or with nil.
+/* the in: keyword of Time.new and Time.at, and precision: of Time.new (NULL
+ * where it is not taken); NULL without one or with nil.
  * mruby/c hands a keyword Hash in at v[argc + 1], after the positional
  * arguments. Returns 0 after raising. */
 static int
-in_keyword(struct VM *vm, mrbc_value v[], int argc, const mrbc_value **in_zone)
+time_keywords(struct VM *vm, mrbc_value v[], int argc, const mrbc_value **in_zone, const mrbc_value **precision)
 {
   *in_zone = NULL;
+  if (precision) *precision = NULL;
   if (v[argc + 1].tt != MRBC_TT_HASH) return 1;
   mrbc_value *key = mrbc_hash_search_by_id(&v[argc + 1], mrbc_str_to_symid("in"));
-  if (mrbc_hash_size(&v[argc + 1]) != (key ? 1 : 0)) {
+  mrbc_value *digits = precision ? mrbc_hash_search_by_id(&v[argc + 1], mrbc_str_to_symid("precision")) : NULL;
+  if (mrbc_hash_size(&v[argc + 1]) != (key ? 1 : 0) + (digits ? 1 : 0)) {
     mrbc_raise(vm, MRBC_CLASS(ArgumentError), "unknown keyword");
     return 0;
   }
   if (key && key[1].tt != MRBC_TT_NIL) *in_zone = key + 1;
+  if (digits && digits[1].tt != MRBC_TT_NIL) *precision = digits + 1;
   return 1;
 }
 
@@ -355,7 +381,7 @@ c_at(struct VM *vm, mrbc_value v[], int argc)
     return;
   }
   const mrbc_value *in_zone;
-  if (!in_keyword(vm, v, argc, &in_zone)) return;
+  if (!time_keywords(vm, v, argc, &in_zone, NULL)) return;
   mrbc_int_t us;
   if (v[1].tt == MRBC_TT_FLOAT) {
     us = (mrbc_int_t)(v[1].d * USEC + (v[1].d < 0 ? -0.5 : 0.5));
@@ -414,19 +440,19 @@ c_now(struct VM *vm, mrbc_value v[], int argc)
 
 
 /* Time.new, Time.new(year, ..., sec, zone = nil, in: nil),
- * Time.new(string, in: nil) */
+ * Time.new(string, in: nil, precision: nil) */
 static void
 c_new(struct VM *vm, mrbc_value v[], int argc)
 {
-  const mrbc_value *in_zone;
-  if (!in_keyword(vm, v, argc, &in_zone)) return;
+  const mrbc_value *in_zone, *precision;
+  if (!time_keywords(vm, v, argc, &in_zone, &precision)) return;
   if (argc == 0) {
     c_now(vm, v, 0);
     if (in_zone) time_set_zone(vm, &v[0], in_zone);
   } else if (argc == 1 && v[1].tt == MRBC_TT_STRING) {
     /* a lone String is a time to parse; Strings among other arguments
        are fields, each read with Integer() */
-    time_from_string(vm, v, &v[1], in_zone);
+    time_from_string(vm, v, &v[1], in_zone, precision);
   } else if (7 < argc) {
     mrbc_raise(vm, MRBC_CLASS(ArgumentError), "wrong number of arguments (expected 0..7)");
   } else if (in_zone && argc == 7) {

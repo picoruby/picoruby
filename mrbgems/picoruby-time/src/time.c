@@ -212,6 +212,17 @@ picorb_float_usec(double sec)
   return (int64_t)(sec * USEC + (sec < 0 ? -0.5 : 0.5));
 }
 
+/* usec cut to its first digits of six, for precision:; a negative count, or one
+ * past six, keeps them all */
+static int
+picorb_cut_usec(int usec, int64_t digits)
+{
+  int unit = 1;
+  if (digits < 0) return usec;
+  for (; digits < 6; digits++) unit *= 10;
+  return usec - usec % unit;
+}
+
 #if defined(PICORB_VM_MRUBY)
 
 #include "mruby/time.c"
