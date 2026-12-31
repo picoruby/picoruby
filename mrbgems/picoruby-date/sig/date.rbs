@@ -185,6 +185,7 @@ class Date
   def -: (Date other) -> Rational
        | (Integer | Rational | Float other) -> Date
   def >>: (Integer | Rational | Float n) -> Date
+  def __on_day: (Integer jd) -> Date
   def <<: (Integer | Rational | Float n) -> Date
   private def __shift_months: (untyped n) -> [Integer, Integer, Integer]
   def next_day: (?(Integer | Rational | Float) n) -> Date
@@ -263,6 +264,9 @@ class DateTime < Date
   def new_offset: (?untyped of) -> DateTime
   def +: (Integer | Rational | Float other) -> DateTime
   def >>: (Integer | Rational | Float n) -> DateTime
+  def __plus_days: (Integer n) -> DateTime
+  def __plus_fraction: (Rational frac) -> DateTime
+  def __on_day: (Integer jd) -> DateTime
   def to_datetime: () -> DateTime
   def strftime: (?String fmt) -> String
   def iso8601: (?Integer n) -> String

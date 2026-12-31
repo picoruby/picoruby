@@ -495,6 +495,9 @@ class Date
 
   # ---- arithmetic ----
 
+  # DateTime has no + or >> of its own, as in CRuby: it overrides the
+  # methods they call here
+
   # the Date n days later, with the same fraction of a day
   def __plus_days(n)
     self.class.__new_jd(@jd + n, @fr)
@@ -530,8 +533,14 @@ class Date
 
   def >>(n)
     y, m, d = __shift_months(n)
-    self.class.__new_jd(Date.__civil_to_jd(y, m, d), @fr)
+    __on_day(Date.__civil_to_jd(y, m, d))
   end
+
+  # the same time of the day jd
+  def __on_day(jd)
+    self.class.__new_jd(jd, @fr)
+  end
+  protected :__on_day
 
   def <<(n)
     raise TypeError, "expected numeric" unless n.is_a?(Numeric)
