@@ -83,6 +83,64 @@ jobs:
     - name: Test host
       run: rake test:gems:host
 
+  # The two jobs above on macOS: the code under __APPLE__ is compiled and
+  # tested nowhere else.
+  test-picoruby-macos:
+
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+
+    - name: Checkout recursive
+      uses: actions/checkout@v7
+      with:
+        submodules: recursive
+
+    - name: Setup Ruby
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: ${{ env.RUBY_VERSION }}
+        bundler-cache: true
+
+    # macOS has no OpenSSL of its own. clang reads both variables.
+    - name: Find OpenSSL
+      run: |
+        brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
+        echo "CPATH=$(brew --prefix openssl@3)/include" >> "$GITHUB_ENV"
+        echo "LIBRARY_PATH=$(brew --prefix openssl@3)/lib" >> "$GITHUB_ENV"
+
+    - name: Test PicoRuby
+      run: rake test:gems:picoruby
+
+  test-host-macos:
+
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+
+    - name: Checkout recursive
+      uses: actions/checkout@v7
+      with:
+        submodules: recursive
+
+    - name: Setup Ruby
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: ${{ env.RUBY_VERSION }}
+        bundler-cache: true
+
+    # macOS has no OpenSSL of its own. clang reads both variables.
+    - name: Find OpenSSL
+      run: |
+        brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
+        echo "CPATH=$(brew --prefix openssl@3)/include" >> "$GITHUB_ENV"
+        echo "LIBRARY_PATH=$(brew --prefix openssl@3)/lib" >> "$GITHUB_ENV"
+
+    - name: Test host
+      run: rake test:gems:host
+
   test-picoruby-aot:
 
     runs-on: ubuntu-latest
