@@ -19,7 +19,8 @@ OT_push_role_change(int role)
     return;
   }
   mrbc_value event = mrbc_integer_value(role);
-  if (mrbc_task_queue_push(&role_queue, &event) == MRBC_TASK_QUEUE_PUSH_OK) {
+  int status = mrbc_task_queue_push(&role_queue, &event);
+  if (status == MRBC_TASK_QUEUE_PUSH_OK || status == MRBC_TASK_QUEUE_PUSH_OK_WOKE) {
     pending_role_events++;
   }
 }
@@ -33,6 +34,7 @@ c_ot_set_role_queue(mrbc_vm *vm, mrbc_value *v, int argc)
     return;
   }
   mrbc_incref(&GET_ARG(1));
+  mrbc_decref(&role_queue);
   role_queue = GET_ARG(1);
   pending_role_events = 0;
   SET_NIL_RETURN();
@@ -276,14 +278,14 @@ c_udp_recvfrom_nonblock(mrbc_vm *vm, mrbc_value *v, int argc)
     return;
   }
 
-  uint8_t *buf = mrbc_alloc(vm, (unsigned int)maxlen);
+  uint8_t *buf = mrbc_alloc(vm, (unsigned int)(0 < wire ? wire : 1));
   if (buf == NULL) {
     mrbc_raise(vm, MRBC_CLASS(NoMemoryError), "out of memory");
     return;
   }
   char host[OT_ADDR_STRLEN];
   int port = 0;
-  int n = OT_udp_recvfrom(sock, buf, (size_t)maxlen, host, sizeof(host),
+  int n = OT_udp_recvfrom(sock, buf, (size_t)wire, host, sizeof(host),
                           &port);
   if (n < 0) {
     mrbc_free(vm, buf);
