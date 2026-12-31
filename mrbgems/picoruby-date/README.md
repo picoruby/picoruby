@@ -35,6 +35,8 @@ As CRuby's (date 3.x):
   `valid_date?` (`valid_civil?`), `valid_jd?`, `valid_ordinal?`,
   `valid_commercial?`, `leap?` (`gregorian_leap?`), `julian_leap?`;
   `Date::Error` (an `ArgumentError`) for an invalid date
+- `Date::Infinity`, a number past every date, or before them with a negative
+  sign, to end a range with
 - `jd`, `ajd`, `amjd`, `mjd`, `ld`, `day_fraction`, `year`, `mon` (`month`),
   `mday` (`day`), `wday`, `yday`, `cwday`, `cweek`, `cwyear`, `leap?`,
   `sunday?` ... `saturday?`
@@ -49,8 +51,6 @@ As CRuby's (date 3.x):
   era from 1873 on), `asctime` (`ctime`), `inspect`
 - `to_date`, `to_time`, `Time#to_date`, `deconstruct_keys`, `marshal_dump`
   and `marshal_load`
-
-`Date::Infinity` is not supported.
 
 ## DateTime
 
