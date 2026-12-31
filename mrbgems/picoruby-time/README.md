@@ -29,6 +29,10 @@ Complex tzdata names or daylight saving rules are **not supported**.
 ENV["TZ"] = "JST-9"
 ```
 
+A `Time` keeps nanoseconds; a finer fraction is floored, where CRuby keeps
+it as a Rational. A Float counts by its exact value, as in CRuby:
+`Time.at(1.7).nsec` is 699999999.
+
 ## UTC, offsets and zones
 
 `Time.utc`/`Time.gm` build a UTC time and take microseconds as a seventh

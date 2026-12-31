@@ -7,7 +7,8 @@
 #include "env.h"
 
 /* ---- what both VM bindings share ----
- * A Time holds the microseconds since the epoch, the broken-down fields
+ * A Time holds the microseconds since the epoch, floored, the nanoseconds
+ * past them (0 to 999), the broken-down fields
  * in its own offset, that offset as seconds west of UTC (the sign of the
  * POSIX `timezone` global) and whether it is a UTC time. */
 
@@ -93,7 +94,7 @@ picorb_parse_offset(const char *s, size_t len, long *offset_east, bool *utc)
 /* Time.new's String form: "YYYY-MM-DD HH:MM:SS", a 'T' in place of the
  * space, a fraction after the seconds, a zone after a space or right
  * after the seconds ("Z", "+09:00", "-0500", "UTC"), or a year alone.
- * The fields land in tm (which gets no wday or yday) and *usec; *has_zone
+ * The fields land in tm (which gets no wday or yday) and *nsec; *has_zone
  * says whether the string named a zone, and then *utc and *offset_east
  * are what picorb_parse_offset gives. Returns NULL, or the message of
  * the ArgumentError to raise, "can't parse" for a string of another
@@ -108,7 +109,7 @@ picorb_two_digits(const char *s, size_t len, size_t *i, int *out)
 }
 
 static const char *
-picorb_parse_time_string(const char *s, size_t len, struct tm *tm, int *usec,
+picorb_parse_time_string(const char *s, size_t len, struct tm *tm, int *nsec,
                          bool *has_zone, bool *utc, long *offset_east)
 {
   size_t i = 0;
@@ -116,7 +117,7 @@ picorb_parse_time_string(const char *s, size_t len, struct tm *tm, int *usec,
 
   memset(tm, 0, sizeof(*tm));
   tm->tm_mday = 1;
-  *usec = 0;
+  *nsec = 0;
   *has_zone = false;
   *utc = false;
   *offset_east = 0;
@@ -168,18 +169,18 @@ picorb_parse_time_string(const char *s, size_t len, struct tm *tm, int *usec,
     long frac = 0;
     int digits = 0;
     while (i < len && '0' <= s[i] && s[i] <= '9') {
-      if (digits < 6) {
+      if (digits < 9) {
         frac = frac * 10 + (s[i] - '0');
         digits++;
       }
       i++;
     }
     if (i == start) return "can't parse";
-    while (digits < 6) {
+    while (digits < 9) {
       frac *= 10;
       digits++;
     }
-    *usec = (int)frac;
+    *nsec = (int)frac;
   }
   if (i == len) return NULL;
   if (s[i] == ' ') i++;
@@ -204,23 +205,142 @@ picorb_local_zone(const struct tm *tm)
 #endif
 }
 
-/* Microseconds in a Float of seconds, rounded to the nearest as Time.at
- * takes them: truncating made 249 / 1000000.0 seconds 248 microseconds */
-static int64_t
-picorb_float_usec(double sec)
+/* The units a number of an argument counts, in nanoseconds */
+#define NSEC_PER_SEC  1000000000
+#define NSEC_PER_MSEC 1000000
+#define NSEC_PER_USEC 1000
+
+/* From ip + (part + rest) / unit to its negative, floored. rest is a fraction
+ * of 1 in 64 bits, and more is past them. */
+static void
+picorb_split_negate(uint32_t unit, bool more, int64_t *ip, uint32_t *part, uint64_t *rest)
 {
-  return (int64_t)(sec * USEC + (sec < 0 ? -0.5 : 0.5));
+  if (*rest || more) {
+    *ip = ~*ip; /* -ip - 1 */
+    *part = unit - 1 - *part;
+    *rest = more ? ~*rest : 0 - *rest;
+  } else if (*part) {
+    *ip = ~*ip;
+    *part = unit - *part;
+  } else {
+    *ip = (int64_t)(0 - (uint64_t)*ip);
+  }
 }
 
-/* usec cut to its first digits of six, for precision:; a negative count, or one
- * past six, keeps them all */
+/* x as ip + (part + rest) / unit, floored; x is between -2**63 and 2**63. The
+ * digits come from the bits of x: a product of doubles would round them. */
+static void
+picorb_split_float(double x, uint32_t unit, int64_t *ip, uint32_t *part, uint64_t *rest)
+{
+  bool negative = x < 0;
+  if (negative) x = -x;
+  *ip = (int64_t)x;
+  *part = 0;
+  *rest = 0;
+  bool more = false;
+  double frac = x - (double)*ip;
+  if (0 < frac) {
+    uint64_t bits;
+    memcpy(&bits, &frac, sizeof(bits));
+    int exponent = (int)(bits >> 52);
+    uint64_t m = bits & (((uint64_t)1 << 52) - 1);
+    if (exponent) m |= (uint64_t)1 << 52; else exponent = 1;
+    /* frac * unit is (high * 2**64 + low) / 2**shift, and 53 <= shift */
+    int shift = 1075 - exponent;
+    uint64_t low = (m & 0xFFFFFFFF) * unit;
+    uint64_t high = (m >> 32) * unit + (low >> 32);
+    low = high << 32 | (low & 0xFFFFFFFF);
+    high >>= 32;
+    if (shift < 64) {
+      *part = (uint32_t)(high << (64 - shift) | low >> shift);
+      *rest = low << (64 - shift);
+    } else if (shift == 64) {
+      *part = (uint32_t)high;
+      *rest = low;
+    } else if (shift < 128) {
+      *part = (uint32_t)(high >> (shift - 64));
+      *rest = high << (128 - shift) | low >> (shift - 64);
+      more = low << (128 - shift) != 0;
+    } else {
+      if (shift < 192) *rest = high >> (shift - 128);
+      more = true;
+    }
+  }
+  if (negative) picorb_split_negate(unit, more, ip, part, rest);
+}
+
+/* ip + part / unit, counted in units of so many nanoseconds, as us
+ * microseconds and ns nanoseconds. False when it takes more than 64 bits. */
+static bool
+picorb_split_to_us(int64_t ip, uint32_t part, uint32_t unit, int64_t *us, int *ns)
+{
+  if (unit < NSEC_PER_USEC) { /* nanoseconds */
+    *us = ip / 1000;
+    *ns = (int)(ip % 1000);
+    if (*ns < 0) { *ns += 1000; (*us)--; }
+    return true;
+  }
+  int64_t scale = unit / 1000;
+  int64_t rest = part / 1000;
+  *ns = (int)(part % 1000);
+  if (ip < 0) { ip++; rest -= scale; } /* ip * scale fits when the sum does */
+  if (ip < INT64_MIN / scale || INT64_MAX / scale < ip) return false;
+  ip *= scale;
+  if (0 < rest ? INT64_MAX - rest < ip : ip < INT64_MIN - rest) return false;
+  *us = ip + rest;
+  return true;
+}
+
+/* the nanoseconds of the second */
 static int
-picorb_cut_usec(int usec, int64_t digits)
+picorb_nsec(int64_t us, int ns)
+{
+  int usec = (int)(us % USEC);
+  if (usec < 0) usec += USEC; /* floored, as to_i */
+  return usec * 1000 + ns;
+}
+
+/* seconds, rounded as in CRuby: the count of nanoseconds as a double, divided.
+ * The count has 64 bits for 292 years around 1970. */
+static double
+picorb_us_to_f(int64_t us, int ns)
+{
+  if (INT64_MIN / 1000 <= us && us < INT64_MAX / 1000) {
+    return (double)(us * 1000 + ns) / NSEC_PER_SEC;
+  }
+  /* or up to 73 bits: the first 64, the last of them set for any after it */
+  uint64_t u = us < 0 ? 0 - (uint64_t)us : (uint64_t)us;
+  uint64_t low = (u & 0xFFFFFFFF) * 1000 + (us < 0 ? -(int64_t)ns : ns);
+  uint64_t high = (u >> 32) * 1000;
+  if ((int64_t)low < 0) { low += (uint64_t)1 << 32; high--; }
+  high += low >> 32;
+  low &= 0xFFFFFFFF;
+  double d = (double)(high << 23 | low >> 9 | ((low & 511) != 0)) * 512 / NSEC_PER_SEC;
+  return us < 0 ? -d : d;
+}
+
+/* ".123" on the end of str, without trailing zeros, as CRuby's inspect; nothing
+ * for a whole second */
+static void
+picorb_cat_fraction(char *str, int nsec)
+{
+  if (nsec == 0) return;
+  char fs[16];
+  int n = sprintf(fs, ".%09d", nsec);
+  while (fs[n - 1] == '0') n--;
+  fs[n] = '\0';
+  strcat(str, fs);
+}
+
+/* nsec cut to its first digits of nine, for precision:; a negative count, or
+ * one past nine, keeps them all */
+static int
+picorb_cut_nsec(int nsec, int64_t digits)
 {
   int unit = 1;
-  if (digits < 0) return usec;
-  for (; digits < 6; digits++) unit *= 10;
-  return usec - usec % unit;
+  if (digits < 0) return nsec;
+  for (; digits < 9; digits++) unit *= 10;
+  return nsec - nsec % unit;
 }
 
 #if defined(PICORB_VM_MRUBY)

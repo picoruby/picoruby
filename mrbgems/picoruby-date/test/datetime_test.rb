@@ -147,6 +147,13 @@ class DateTimeTest < Picotest::Test
     end
   end
 
+  def test_nanoseconds_to_and_from_a_time
+    t = Time.at(1, 123_456_789, :nsec).utc
+    assert_equal Rational(123_456_789, 1_000_000_000), t.to_datetime.sec_fraction
+    assert_equal 123_456_789, t.to_datetime.to_time.nsec
+    assert_equal 123_456_789, Time.parse("2000-01-01T00:00:00.123456789Z").nsec
+  end
+
   def test_to_time_keeps_the_offset
     t = DateTime.new(2024, 1, 15, 23, 30, Rational(61, 2), "-05:00").to_time
     assert_equal("2024-01-15 23:30:30.500 -0500", t.strftime("%F %T.%L %z"))

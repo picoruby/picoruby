@@ -314,16 +314,28 @@ module Marshal
         utc.min << 10 | utc.sec << 4 | usec >> 16
       ].pack('v*')
       bytes << dump_year_beyond(beyond) if 0 < beyond
+      nano = utc.nsec % 1000
       result = TYPE_IVAR + TYPE_USERDEF + dump_symbol(class_path(time.class).to_sym) + dump_bytes(bytes)
       # its own instance variables come first
       ivars = time.instance_variables
       count = ivars.size
-      result << encode_fixnum(count + (is_utc ? 1 : 2))
+      result << encode_fixnum(count + (is_utc ? 1 : 2) + (nano == 0 ? 0 : 3))
       i = 0
       while i < count
         name = ivars[i]
         result << dump_symbol(name) << dump_object(time.instance_variable_get(name), objs, ids)
         i += 1
+      end
+      if nano != 0
+        # the nanoseconds past the microsecond, and once more as decimal
+        # digits of four bits each for Ruby 1.9.1
+        digits = [nano / 100 << 4 | nano / 10 % 10]
+        digits << (nano % 10 << 4) if nano % 10 != 0
+        submicro = digits.pack('C*')
+        objs << submicro
+        result << dump_symbol(:nano_num) << dump_integer(nano, objs)
+        result << dump_symbol(:nano_den) << dump_integer(1, objs)
+        result << dump_symbol(:submicro) << TYPE_STRING << dump_bytes(submicro)
       end
       result << dump_symbol(:offset) << dump_integer(time.utc_offset, objs) unless is_utc
       result << dump_symbol(:zone)
@@ -356,8 +368,9 @@ module Marshal
       n
     end
 
-    # klass is Time or a subclass of it; offset is nil in UTC
-    def load_time(klass, bytes, offset)
+    # klass is Time or a subclass of it; offset is nil in UTC, and nano the
+    # nanoseconds past the microsecond
+    def load_time(klass, bytes, offset, nano)
       raise TypeError, "marshaled time format differ" if bytes.bytesize < 8
       w0 = (bytes.getbyte(0) || 0) | (bytes.getbyte(1) || 0) << 8
       w1 = (bytes.getbyte(2) || 0) | (bytes.getbyte(3) || 0) << 8
@@ -372,6 +385,7 @@ module Marshal
       end
       time = klass.utc(year, (w0 >> 10 & 15) + 1, w0 >> 5 & 31, w0 & 31,
                        w3 >> 10 & 63, w3 >> 4 & 63, (w3 & 15) << 16 | w2)
+      time = time.__add_nsec(nano) if 0 < nano
       return time if w1 & 0x4000 != 0
       # an offset that is no number, or a day or more, is none, as in CRuby
       if offset.is_a?(Numeric) && -86400 < offset && offset < 86400
@@ -861,9 +875,18 @@ module Marshal
         return klass._load(str)
       end
       raise TypeError, "class #{klass} needs to have method '_load'" unless time_class?(klass)
-      time = load_time(klass, str, ivars[:offset])
+      time = load_time(klass, str, ivars[:offset], nano_of(ivars))
       set_ivars(time, ivars)
       time
+    end
+
+    # CRuby keeps a fraction of a nanosecond too, which is dropped here
+    def nano_of(ivars)
+      num = ivars[:nano_num]
+      den = ivars[:nano_den]
+      return 0 unless num.is_a?(Integer) && den.is_a?(Integer) && 0 <= num && 0 < den
+      nano = num / den
+      nano < 1000 ? nano : 0
     end
 
     def set_ivars(obj, ivars)

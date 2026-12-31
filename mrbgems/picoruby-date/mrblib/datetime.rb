@@ -141,7 +141,7 @@ class DateTime < Date
   def self.__from_time(t)
     jd = Date.__civil_to_jd(t.year, t.mon, t.mday)
     of = t.utc_offset
-    __new_parts(jd, t.hour * 3600 + t.min * 60 + t.sec - of, Rational(t.usec, 1_000_000), of)
+    __new_parts(jd, t.hour * 3600 + t.min * 60 + t.sec - of, Rational(t.nsec, 1_000_000_000), of)
   end
 
   # parse, iso8601 and the others of Date make a DateTime through this
@@ -286,7 +286,7 @@ class DateTime < Date
   end
 
   def to_time
-    Time.at(to_i, usec, :usec).getlocal(@of)
+    Time.at(to_i, nsec, :nsec).getlocal(@of)
   end
 
   def strftime(fmt = "%FT%T%:z")

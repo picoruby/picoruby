@@ -86,8 +86,9 @@ module Marshal
   private def self.dump_year_beyond: (Integer n) -> String
   private def self.load_year_beyond: (String bytes) -> Integer
   private def self.time_class?: (untyped klass) -> bool
-  private def self.load_time: (untyped klass, String bytes, Integer? offset) -> Time
+  private def self.load_time: (untyped klass, String bytes, Integer? offset, Integer nano) -> Time
   private def self.load_userdef: (untyped klass, String str, Hash[Symbol, untyped] ivars) -> untyped
+  private def self.nano_of: (Hash[Symbol, untyped] ivars) -> Integer
   private def self.set_ivars: (untyped obj, Hash[Symbol, untyped] ivars) -> void
   private def self.no_ivar_state?: (untyped obj) -> bool
   private def self.dump_plain_object: (untyped obj, Array[untyped] objs, Hash[Integer, Integer] ids) -> String

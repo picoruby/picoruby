@@ -23,11 +23,9 @@ Requiring `date` also gives Time the parsers of CRuby's `time.rb`:
 file (0.5.0), copied as it is, over this gem's `Date._parse` and its
 siblings. Their formatting counterparts (`Time#httpdate`...) are
 picoruby-time's, so `require 'time'` alone has them; its `Time.parse` loads
-`date` first. The one difference from CRuby that the time gem's own tests find: a fraction
-of a second parsed into a Time keeps microseconds, not nanoseconds or a
-Rational (`Time.parse("2000-01-01T00:00:00.123456789Z").nsec` is
-123456000), since picoruby-time's `Time.at` and `Time.utc` take a whole
-microsecond.
+`date` first. The one difference from CRuby that the time gem's own tests
+find: a fraction of a second parsed into a Time is floored to the nanosecond,
+not kept as a Rational.
 
 ## API
 
