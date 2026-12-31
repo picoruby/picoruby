@@ -597,7 +597,7 @@ module YAML
 
   def self.scalar_tag?(tag)
     tag == "!!str" || tag == "!!int" || tag == "!!float" || tag == "!!bool" ||
-      tag == "!!null" || binary_tag?(tag)
+      tag == "!!null" || tag == "!ruby/symbol" || tag == "!ruby/sym" || binary_tag?(tag)
   end
 
   # The scalar or the flow collection that value starts, as one line, and the
@@ -1099,9 +1099,11 @@ module YAML
       rest = text.split(" ", 2)
       return parse_value("#{rest[0]} #{tag} #{rest[1]}", anchors, aliases)
     end
-    if binary_tag?(tag) || (tag == "!!str" && first != 91 && first != 123)
+    symbol = tag == "!ruby/symbol" || tag == "!ruby/sym"
+    if binary_tag?(tag) || ((symbol || tag == "!!str") && first != 91 && first != 123)
       # text, whatever a plain value of it reads as
       text = quoted?(text) ? parse_value(text).to_s : strip_comment(" " + text).strip
+      return text.to_sym if symbol
       return binary_tag?(tag) ? decode_binary(text) : text
     end
     return nil if text.empty? || first == 35
@@ -1147,6 +1149,7 @@ module YAML
       while ki < keys.size
         key = keys[ki]
         value = object[key]
+        key = key.to_s if key.is_a?(Symbol) # a key loads as a String
         key = quote(key) if key.is_a?(String) && !plain_key?(key)
         yaml << "#{' ' * indent}#{key}:"
         if value.nil?
@@ -1182,6 +1185,9 @@ module YAML
       plain?(object) ? object : quote(object)
     when Float
       serialize_float(object)
+    when Symbol
+      name = object.to_s
+      plain_symbol?(name) ? ":#{name}" : "!ruby/symbol #{quote(name)}"
     else
       object.to_s
     end
@@ -1215,6 +1221,18 @@ module YAML
     return true if (48 <= first && first <= 57) || first == 43 || first == 45 || first == 46
     word = s.downcase
     word == "yes" || word == "no" || word == "on" || word == "off"
+  end
+
+  # whether :name, written as it is, loads as that Symbol
+  def self.plain_symbol?(name)
+    return false if name.include?(":") || name.include?("#")
+    i = 0
+    n = name.bytesize
+    while i < n
+      return false if name.getbyte(i).to_i <= 32
+      i += 1
+    end
+    parse_plain(":#{name}") == name.to_sym
   end
 
   # a line starting with - is a list item; a key with a : in it needs no
