@@ -1861,6 +1861,44 @@ mrb_string_slice_bang(mrb_state *mrb, mrb_value self)
   return removed;
 }
 
+/* str[re] = value and str[re, group] = value: value takes the place of the
+ * first match, or of that group of it */
+static mrb_value
+mrb_string_aset(mrb_state *mrb, mrb_value self)
+{
+  mrb_value re;
+  if (!regexp_first(mrb, &re)) return fallback(mrb, self, MRB_SYM(__aset_str));
+  mrb_value pat, cap, val;
+  mrb_int argc = mrb_get_args(mrb, "oo|o", &pat, &cap, &val);
+  if (argc == 2) {
+    val = cap;
+    cap = mrb_fixnum_value(0);
+  }
+  mrb_value md = regexp_match_at(mrb, re, self, 0, TRUE);
+  if (mrb_nil_p(md)) mrb_raise(mrb, E_INDEX_ERROR, "regexp not matched");
+  picorb_match_data *m = get_match_data(mrb, md);
+  mrb_int idx;
+  /* a negative number reaches the groups only, not the whole match */
+  if (!md_resolve(mrb, md, m, cap, &idx) ||
+      (idx == 0 && !mrb_symbol_p(cap) && !mrb_string_p(cap) && mrb_as_int(mrb, cap) < 0)) mrb_raisef(mrb, E_INDEX_ERROR, "index %v out of regexp", cap);
+  int32_t b = m->caps[2 * idx], e = m->caps[2 * idx + 1];
+  if (b < 0) mrb_raisef(mrb, E_INDEX_ERROR, "regexp group %i not matched", idx);
+  mrb_ensure_string_type(mrb, val);
+  mrb_check_frozen_value(mrb, self);
+  mrb_value out = mrb_str_new(mrb, RSTRING_PTR(self), b);
+  mrb_str_cat(mrb, out, RSTRING_PTR(val), RSTRING_LEN(val));
+  mrb_str_cat(mrb, out, RSTRING_PTR(self) + e, RSTRING_LEN(self) - e);
+  /* the encoding of self, unless value alone has bytes past 0x7F; with them
+   * in both and one binary, which CRuby refuses, binary */
+  mrb_bool self_binary = RSTR_BINARY_P(mrb_str_ptr(self));
+  mrb_bool val_binary = RSTR_BINARY_P(mrb_str_ptr(val));
+  mrb_bool binary = self_binary;
+  if (self_binary != val_binary && str_has_high(val)) binary = val_binary || str_has_high(self);
+  if (binary) RSTR_ENCODING_SET(mrb_str_ptr(out), MRB_STR_ENCODING_BINARY);
+  mrb_funcall_argv(mrb, self, MRB_SYM(replace), 1, &out);
+  return val;
+}
+
 /* [before, match, after] for the match at bytes b..e, or the no-match
  * triple [str, "", ""] (["", "", str] from the right) */
 static mrb_value
@@ -2040,16 +2078,18 @@ mrb_picoruby_regexp_gem_init(mrb_state *mrb)
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(__post_match), mrb_match_data_post_match, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_MatchData, MRB_SYM(__last_group), mrb_match_data_last_group, MRB_ARGS_NONE());
 
-  /* index, rindex, [], slice, slice!, partition and rpartition take a
+  /* index, rindex, [], []=, slice, slice!, partition and rpartition take a
    * Regexp; the VM's own versions stay behind for every other pattern */
   keep_original(mrb, string_class, MRB_SYM(__index_str), MRB_SYM(index));
   keep_original(mrb, string_class, MRB_SYM(__rindex_str), MRB_SYM(rindex));
   keep_original(mrb, string_class, MRB_SYM(__aref_str), MRB_OPSYM(aref));
+  keep_original(mrb, string_class, MRB_SYM(__aset_str), MRB_OPSYM(aset));
   keep_original(mrb, string_class, MRB_SYM(__slice_str), MRB_SYM(slice));
   keep_original(mrb, string_class, MRB_SYM(__slice_bang_str), MRB_SYM_B(slice));
   mrb_define_method_id(mrb, string_class, MRB_SYM(index), mrb_string_index, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, string_class, MRB_SYM(rindex), mrb_string_rindex, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, string_class, MRB_OPSYM(aref), mrb_string_aref, MRB_ARGS_ARG(1, 1));
+  mrb_define_method_id(mrb, string_class, MRB_OPSYM(aset), mrb_string_aset, MRB_ARGS_ARG(2, 1));
   mrb_define_method_id(mrb, string_class, MRB_SYM(slice), mrb_string_slice, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, string_class, MRB_SYM_B(slice), mrb_string_slice_bang, MRB_ARGS_ARG(1, 1));
   mrb_define_method_id(mrb, string_class, MRB_SYM(partition), mrb_string_partition, MRB_ARGS_REQ(1));

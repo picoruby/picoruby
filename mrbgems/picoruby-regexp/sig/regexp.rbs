@@ -31,6 +31,7 @@ class String
   def __split: (Regexp re, Integer limit) -> Array[String]
   def __split_str: (*untyped args) -> Array[String]
   def __slice_bang_str: (*untyped args) -> String?
+  def __aset_str: (*untyped args) -> untyped
 end
 
 # @added_by picoruby-regexp

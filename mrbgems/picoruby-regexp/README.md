@@ -32,8 +32,8 @@ simulation that carries capture positions) runs the program.
 |-------|---------|
 | `Regexp` (class) | `compile(pattern, options = nil, encoding = nil)` (what a literal evaluates to: one frozen Regexp per pattern, see Allocation), `new` (the same, but a fresh unfrozen Regexp each time), `escape(str)`, `quote` (the same), `union(*patterns)`, `last_match(n = nil)` |
 | `Regexp` | `match(str, pos = 0)`, `match?(str, pos = 0)`, `===`, `=~`, `==`, `eql?`, `hash`, `source`, `to_s`, `inspect`, `casefold?`, `options`, `names`, `named_captures` |
-| `MatchData` | `[]`, `to_a`, `captures`, `length`, `size`, `string`, `regexp`, `pre_match`, `post_match`, `begin(n)`, `end(n)`, `offset(n)`, `byteoffset(n)`, `names`, `named_captures`, `deconstruct`, `deconstruct_keys`, `to_s`, `inspect` |
-| `String` | `match(pattern, pos = 0)`, `match?(pattern, pos = 0)`, `=~`, `sub`, `sub!`, `gsub`, `gsub!`, `scan`, `split`, `index`, `rindex`, `[]`, `slice`, `slice!`, `partition`, `rpartition`, `start_with?` |
+| `MatchData` | `[]`, `to_a`, `captures`, `values_at`, `length`, `size`, `string`, `regexp`, `pre_match`, `post_match`, `begin(n)`, `end(n)`, `offset(n)`, `byteoffset(n)`, `names`, `named_captures`, `deconstruct`, `deconstruct_keys`, `to_s`, `inspect` |
+| `String` | `match(pattern, pos = 0)`, `match?(pattern, pos = 0)`, `=~`, `sub`, `sub!`, `gsub`, `gsub!`, `scan`, `split`, `index`, `rindex`, `[]`, `[]=`, `slice`, `slice!`, `partition`, `rpartition`, `start_with?` |
 | globals | `$~`, `$&`, `$1` to `$9`, `` $` ``, `$'`, `$+` |
 
 `options` is a String of letters (`"im"`) or an Integer built from
@@ -80,11 +80,11 @@ loop as the caller with no C frame between it and the task that called: a
 task may sleep, pass or be switched inside the block. Everything else runs
 in C on both VMs.
 
-`index`, `rindex`, `[]`, `slice`, `slice!`, `partition`, `rpartition` and
+`index`, `rindex`, `[]`, `[]=`, `slice`, `slice!`, `partition`, `rpartition` and
 `start_with?` take a Regexp.
 With any other argument they behave as the VM's own methods do. On mruby/c
 `rindex`, `partition` and `rpartition` are new, for a String pattern too.
-`str[re, n]` takes a group number or name.
+`str[re, n]` and `str[re, n] = value` take a group number or name.
 
 `MatchData#[]`, `begin`, `end`, `offset` and `byteoffset` take a group number
 or a group name as a String or Symbol. A name shared by several groups stands for
@@ -198,7 +198,6 @@ the reason and the byte offset in the pattern.
 - On mruby/c, `$~` is one global for the whole program, not one per method call.
 - `sub` and `gsub` do not expand `` \` `` or `\'`. An unterminated `\k<name`
   in a replacement stays as written; CRuby raises.
-- `String#[]=` does not take a Regexp.
 - On mruby, `sub` and `gsub` with a String pattern and a String replacement
   search the bytes and make no Regexp. The `MatchData` in `$~` makes the
   Regexp when `regexp` is called. Two things follow:
