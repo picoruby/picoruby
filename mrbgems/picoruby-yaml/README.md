@@ -81,7 +81,7 @@ As in CRuby:
 - The tables of tags and of domain types are not used to read a document:
   they are there for code that registers its classes and types in them. The
   block of a domain type is not called
-- A Hash key loads as a String
+- A Hash key loads as a String, without its tag
 - A key or a dash with no value loads as `nil`
 - A `[` or `{` that nothing closes raises `YAML::SyntaxError`. Other malformed
   documents may load as something else instead

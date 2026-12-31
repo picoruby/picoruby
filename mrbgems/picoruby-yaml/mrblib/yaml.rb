@@ -1348,8 +1348,15 @@ module YAML
       j = 0
       while j < items.size
         item = items[j].strip
-        # [] and the empty item after a trailing comma are no item
-        list << parse_value(item, anchors, aliases) unless item.empty? && j == items.size - 1
+        pair = item.include?(":") ? split_flow_pair(item) : nil
+        if pair # [key: value] is a list of a Hash
+          hash = {} #: Hash[untyped, untyped]
+          assign_flow_pair(hash, pair[0], pair[1], anchors, aliases)
+          list << hash
+        elsif !item.empty? || j < items.size - 1
+          # [] and the empty item after a trailing comma are no item
+          list << parse_value(item, anchors, aliases)
+        end
         j += 1
       end
       list
@@ -1359,13 +1366,62 @@ module YAML
       while j < items.size
         item = items[j].strip
         unless item.empty?
-          k, v = split_key_value(item)
-          assign(hash, k, v.nil? || v.empty? ? nil : parse_value(v, anchors, aliases))
+          pair = split_flow_pair(item)
+          # {a:1} is read as {a: 1}
+          pair ||= split_key_value(item) unless quoted?(item) || 0 < node_start(item)
+          assign_flow_pair(hash, pair ? pair[0] : item, pair ? pair[1].to_s : "", anchors, aliases)
         end
         j += 1
       end
       hash
     end
+  end
+
+  # The key and the value of an item of a flow collection; nil when it is not
+  # a pair. A : ends a plain key when a space or nothing follows it, and a
+  # quoted key or a flow collection in any case.
+  def self.split_flow_pair(item)
+    start = node_start(item)
+    first = item.getbyte(start)
+    if first == 34 || first == 39 || first == 91 || first == 123 # " ' [ {
+      e = first < 91 ? scan_quoted(item, start + 1, first) : scan_flow(item, start)
+      return nil if e < 0
+      e += 1
+      while blank?(item.getbyte(e))
+        e += 1
+      end
+      return nil unless item.getbyte(e) == 58
+    else
+      rest = 0 < start ? item.byteslice(start, item.bytesize - start).to_s : item
+      e = key_end(rest)
+      return nil unless e
+      e += start
+    end
+    [item.byteslice(0, e).to_s.strip, item.byteslice(e + 1, item.bytesize - e - 1).to_s.strip]
+  end
+
+  def self.assign_flow_pair(hash, key, value, anchors, aliases)
+    key = parse_flow_key(key, anchors, aliases)
+    assign(hash, key, value.empty? ? nil : parse_value(value, anchors, aliases))
+  end
+
+  # A key is a String, without its tag; its anchor names the value it reads as
+  def self.parse_flow_key(key, anchors, aliases)
+    start = node_start(key)
+    if 0 < start
+      names = key.byteslice(0, start).to_s.split(" ")
+      key = key.byteslice(start, key.bytesize - start).to_s
+      i = 0
+      while i < names.size
+        name = names[i]
+        if anchors && name.getbyte(0) == 38 # &
+          anchors[name.byteslice(1, name.bytesize - 1).to_s] = parse_value(key, anchors, aliases)
+        end
+        i += 1
+      end
+    end
+    return parse_value(key, anchors, aliases).to_s if quoted?(key) || key.getbyte(0) == 42 # *
+    key
   end
 
   # The UTF-8 character of codepoint cp. On mruby, Integer#chr gives a binary
