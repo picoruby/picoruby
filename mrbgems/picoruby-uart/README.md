@@ -143,11 +143,12 @@ See [example/uart_event_picoruby.rb](example/uart_event_picoruby.rb).
   itself defines `PICORB_UART_NRF52_NO_UARTE1`, and then opening
   `NRF52_UART1` raises `IOError`. R2P2-nRF does this in a build with
   `CONSOLE=uart`, which puts the console on UARTE1.
-- Any pin can carry TXD or RXD; the peripheral routes them from its own
-  side, so there is no fixed pin table as on RP2040. Reopening a unit with
-  other pins returns the old ones to their reset state.
+- Any free pin can carry TXD or RXD; the peripheral routes them from its
+  own side, so there is no fixed pin table as on RP2040. Reopening a unit
+  with other pins leaves the old ones as disconnected inputs.
 - A unit opened with only `rxd_pin:` ignores writes. With neither pin,
-  `UART.new` raises no error but leaves the unit as it was.
+  `UART.new` raises no error and routes no pin: a unit not yet open stays
+  closed, and an open one keeps its pins.
 - The receiver is a one-byte DMA that re-arms itself in hardware, so there
   is one interrupt per character and a byte can be lost if the handler is
   delayed past one character time (87 us at 115200). Suitable for a
@@ -158,9 +159,9 @@ See [example/uart_event_picoruby.rb](example/uart_event_picoruby.rb).
 - 8 data bits only. Parity may be none or even -- the hardware has no odd
   parity. 1 or 2 stop bits. A request outside this leaves the format
   unchanged rather than approximating it.
-- Hardware flow control is not available. `FLOW_CONTROL_RTS_CTS` is
-  accepted but changes nothing, and `rts_pin:` and `cts_pin:` are not
-  routed.
-- A write that the peripheral does not finish is stopped after a time
+- Hardware flow control is not available. `FLOW_CONTROL_RTS_CTS` with an
+  `rts_pin:` or a `cts_pin:` is accepted but changes nothing, and the pins
+  are not routed.
+- A write that the peripheral does not finish is abandoned after a time
   limit, and `write` still returns the full length.
 - `break` is not supported; UARTE offers no task to hold TXD low.
