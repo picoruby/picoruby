@@ -73,6 +73,8 @@ As in CRuby:
   (loading only)
 - `!binary` and `!!binary` values, in Base64, and `!!str`, `!!int`, `!!float`,
   `!!bool` and `!!null` ones (loading only)
+- Symbols, as `:name`, or as `!ruby/symbol "a b"` when that would not load as
+  the Symbol. A Symbol that is a Hash key is dumped as its name
 
 ## Notes
 
