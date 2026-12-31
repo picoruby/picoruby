@@ -103,10 +103,10 @@ module YAML
   private def self.scalar_tag?: (String) -> bool
   private def self.parse_tagged: (String, String, Hash[String, untyped]?, bool) -> untyped
   private def self.parse_plain: (String) -> untyped
-  private def self.split_flow_pair: (String) -> [String, String]?
-  private def self.assign_flow_pair: (Hash[untyped, untyped], String, String, Hash[String, untyped]?, bool) -> void
-  private def self.parse_flow_key: (String, Hash[String, untyped]?, bool) -> String
-  private def self.split_key_value: (String) -> [String, (String|nil)]
+  private def self.split_pair: (String) -> [String, String]?
+  private def self.assign_pair: (Hash[untyped, untyped], String, String, Hash[String, untyped]?, bool) -> void
+  private def self.parse_key: (String, Hash[String, untyped]?, bool) -> String
+  private def self.split_key_value: (String, Hash[String, untyped]?, bool) -> [String, (String|nil)]
   private def self.key_end: (String) -> Integer?
   private def self.parse_list_item: (String) -> [nil, (String|nil)]
   private def self.parse_list_items: (String) -> Array[Object]

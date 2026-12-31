@@ -330,13 +330,6 @@ module YAML
         end
       end
 
-      if is_list_item
-        key, value = parse_list_item(line_strip)
-      else
-        key, value = split_key_value(line_strip)
-      end
-      value = nil if value&.start_with?("#") # a comment, and no value yet
-
       while indent <= indent_stack.last && 1 < stack.size
         break if is_list_item && by_key.last && indent == indent_stack.last
         replace_container(stack, keys, anchors, nil) unless filled.last
@@ -346,6 +339,14 @@ module YAML
         keys.pop
         stack.pop
       end
+
+      # after that loop, which may give an anchor the nil that a key names
+      if is_list_item
+        key, value = parse_list_item(line_strip)
+      else
+        key, value = split_key_value(line_strip, anchors, aliases)
+      end
+      value = nil if value&.start_with?("#") # a comment, and no value yet
 
       current_object = stack.last
 
@@ -412,7 +413,7 @@ module YAML
           # `- key: value` opens a Hash item. Its other keys follow at
           # the column of this key, so the item stays on the stack at the
           # dash's indent and a key of a nested value at its own column.
-          item_key, item_value = split_key_value(value)
+          item_key, item_value = split_key_value(value, anchors, aliases)
           item_value = nil if item_value&.start_with?("#")
           key_indent = indent + line_strip.length - value.length
           item_value = drop_lone_tag(item_value, lines, li, key_indent, true)
@@ -1248,13 +1249,11 @@ module YAML
     string.length - string.lstrip.length
   end
 
-  def self.split_key_value(string)
-    if quoted?(string)
-      e = quote_end(string)
-      if e && string.getbyte(e + 1) == 58 # a quoted key may hold a :
-        key = parse_value(string.byteslice(0, e + 1).to_s).to_s
-        return [key, string.byteslice(e + 2, string.bytesize - e - 2).to_s.strip]
-      end
+  def self.split_key_value(string, anchors, aliases)
+    case string.getbyte(0)
+    when 34, 39, 38, 33, 42, 91, 123 # " ' & ! * [ {
+      pair = split_pair(string)
+      return [parse_key(pair[0], anchors, aliases), pair[1]] if pair
     end
     parts = string.split(':', 2)
     key = parts[0]
@@ -1327,8 +1326,13 @@ module YAML
   def self.mapping_item?(value)
     if quoted?(value)
       e = quote_end(value)
-      return false unless e && value.getbyte(e + 1) == 58 # :
-      c = value.getbyte(e + 2)
+      return false unless e
+      e += 1
+      while blank?(value.getbyte(e))
+        e += 1
+      end
+      return false unless value.getbyte(e) == 58 # :
+      c = value.getbyte(e + 1)
       c.nil? || c == 32 || c == 9
     else
       value = strip_comment(value)
@@ -1443,10 +1447,10 @@ module YAML
       j = 0
       while j < items.size
         item = items[j].strip
-        pair = item.include?(":") ? split_flow_pair(item) : nil
+        pair = item.include?(":") ? split_pair(item) : nil
         if pair # [key: value] is a list of a Hash
           hash = {} #: Hash[untyped, untyped]
-          assign_flow_pair(hash, pair[0], pair[1], anchors, aliases)
+          assign_pair(hash, pair[0], pair[1], anchors, aliases)
           list << hash
         elsif !item.empty? || j < items.size - 1
           # [] and the empty item after a trailing comma are no item
@@ -1461,10 +1465,10 @@ module YAML
       while j < items.size
         item = items[j].strip
         unless item.empty?
-          pair = split_flow_pair(item)
+          pair = split_pair(item)
           # {a:1} is read as {a: 1}
-          pair ||= split_key_value(item) unless quoted?(item) || 0 < node_start(item)
-          assign_flow_pair(hash, pair ? pair[0] : item, pair ? pair[1].to_s : "", anchors, aliases)
+          pair ||= split_key_value(item, anchors, aliases) unless quoted?(item) || 0 < node_start(item)
+          assign_pair(hash, pair ? pair[0] : item, pair ? pair[1].to_s : "", anchors, aliases)
         end
         j += 1
       end
@@ -1472,10 +1476,10 @@ module YAML
     end
   end
 
-  # The key and the value of an item of a flow collection; nil when it is not
-  # a pair. A : ends a plain key when a space or nothing follows it, and a
-  # quoted key or a flow collection in any case.
-  def self.split_flow_pair(item)
+  # The key and the value of a line or of an item of a flow collection; nil
+  # when it is not a pair. A : ends a plain key when a space or nothing follows
+  # it, and a quoted key or a flow collection in any case.
+  def self.split_pair(item)
     start = node_start(item)
     first = item.getbyte(start)
     if first == 34 || first == 39 || first == 91 || first == 123 # " ' [ {
@@ -1495,25 +1499,24 @@ module YAML
     [item.byteslice(0, e).to_s.strip, item.byteslice(e + 1, item.bytesize - e - 1).to_s.strip]
   end
 
-  def self.assign_flow_pair(hash, key, value, anchors, aliases)
-    key = parse_flow_key(key, anchors, aliases)
+  def self.assign_pair(hash, key, value, anchors, aliases)
+    key = parse_key(key, anchors, aliases)
     assign(hash, key, value.empty? ? nil : parse_value(value, anchors, aliases))
   end
 
   # A key is a String, without its tag; its anchor names the value it reads as
-  def self.parse_flow_key(key, anchors, aliases)
+  def self.parse_key(key, anchors, aliases)
     start = node_start(key)
     if 0 < start
       names = key.byteslice(0, start).to_s.split(" ")
-      key = key.byteslice(start, key.bytesize - start).to_s
+      # for the anchor, or the text of a !binary key
+      node = parse_value(key, anchors, aliases) if key.getbyte(0) == 38 || 1 < names.size || binary_tag?(names[0])
       i = 0
       while i < names.size
-        name = names[i]
-        if anchors && name.getbyte(0) == 38 # &
-          anchors[name.byteslice(1, name.bytesize - 1).to_s] = parse_value(key, anchors, aliases)
-        end
+        return node.to_s if binary_tag?(names[i])
         i += 1
       end
+      key = key.byteslice(start, key.bytesize - start).to_s
     end
     return parse_value(key, anchors, aliases).to_s if quoted?(key) || key.getbyte(0) == 42 # *
     key
