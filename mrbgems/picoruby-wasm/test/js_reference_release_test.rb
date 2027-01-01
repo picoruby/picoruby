@@ -13,6 +13,16 @@ class JSReferenceReleaseTest < Picotest::Test
     JS.eval('Object.keys(globalThis.picorubyRefs).length')
   end
 
+  # Let the scheduler run the consumer task until the block is satisfied, as in
+  # js_sync_event_test.rb.
+  def wait_until(limit = 200, &block)
+    limit.times do
+      return true if block.call
+      JS.eval('Promise.resolve()').await
+    end
+    false
+  end
+
   def test_primitive_results_leave_no_reference
     math = JS.global[:Math]
     before = live_refs
@@ -56,7 +66,7 @@ class JSReferenceReleaseTest < Picotest::Test
     id = JS.global[:picotestTarget].addEventListener('ping') { |_event| count += 1 }
     before = live_refs
     JS.eval("for (let i = 0; i < 500; i++) picotestTarget.dispatchEvent(new Event('ping'))")
-    sleep 0.1
+    wait_until { count == 500 }
     assert_equal(500, count)
     assert_true(live_refs - before < 10)
   ensure
