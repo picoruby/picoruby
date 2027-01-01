@@ -213,12 +213,12 @@ OT_set_dataset(const uint8_t key[16], int pan_id, int channel)
     return false;
   }
 
-  /* Timestamp 1, as OpenThread gives a new dataset. A leader sends its
-     dataset to a joining device only when the two timestamps differ. */
+  /* Timestamp 0, older than the 1 of a dataset OpenThread makes, so a
+     leader sends its own dataset to this device when it joins. */
   tlvs[n++] = OT_TLV_ACTIVE_TIMESTAMP;
   tlvs[n++] = 8;
   tlvs[n++] = 0; tlvs[n++] = 0; tlvs[n++] = 0;
-  tlvs[n++] = 0; tlvs[n++] = 0; tlvs[n++] = 1;
+  tlvs[n++] = 0; tlvs[n++] = 0; tlvs[n++] = 0;
   tlvs[n++] = 0; tlvs[n++] = 0;
   if (channel >= 0) {
     if (channel < 11 || 26 < channel) {
