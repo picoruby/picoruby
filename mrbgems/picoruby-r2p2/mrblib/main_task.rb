@@ -3,7 +3,11 @@ if RUBY_ENGINE == "mruby/c"
 end
 require "machine"
 require "watchdog"
-Watchdog.disable
+begin
+  Watchdog.disable
+rescue NotImplementedError
+  # nRF52: a soft reset leaves a started watchdog running
+end
 require "shell"
 require "irq"
 STDOUT = IO.new

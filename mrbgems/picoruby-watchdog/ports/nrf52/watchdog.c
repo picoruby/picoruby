@@ -49,14 +49,6 @@ latched_reset_reason(void)
 int
 Watchdog_enable(uint32_t delay_ms, bool pause_on_debug)
 {
-  /* CRV, RREN and CONFIG are ignored once the WDT is running, so a
-     second call cannot change the timeout. Say so: a caller that asked
-     for 30 s and kept the 1 s it set earlier would otherwise find out
-     when the board resets under it. */
-  if (nrf_wdt_started()) {
-    return WATCHDOG_ERROR_ALREADY_ON;
-  }
-
   /*
    * Take the RESETREAS snapshot here as well as in the predicates.
    * A program that asks "did the watchdog reboot us?" is a program that
@@ -83,14 +75,30 @@ Watchdog_enable(uint32_t delay_ms, bool pause_on_debug)
   if (ticks < WDT_TICKS_MIN) {
     return WATCHDOG_ERROR_INVALID_VALUE;
   }
-  nrf_wdt_reload_value_set((uint32_t)(ticks - 1));
 
   /* Keep counting through SLEEP either way -- the VM idles in __WFE
      and would otherwise never be watched. HALT is the debugger case:
      pausing there is what pause_on_debug asks for. */
-  nrf_wdt_behaviour_set(pause_on_debug ? NRF_WDT_BEHAVIOUR_RUN_SLEEP
-                                       : NRF_WDT_BEHAVIOUR_RUN_SLEEP_HALT);
+  nrf_wdt_behaviour_t behaviour = pause_on_debug ? NRF_WDT_BEHAVIOUR_RUN_SLEEP
+                                                 : NRF_WDT_BEHAVIOUR_RUN_SLEEP_HALT;
 
+  /*
+   * CRV, RREN and CONFIG are ignored once the WDT is running, and a soft
+   * reset does not stop it. A program that enables the watchdog at its
+   * start gets here again after Machine.reboot: the same request is fed
+   * and succeeds, and only a different one is refused.
+   */
+  if (nrf_wdt_started()) {
+    if (NRF_WDT->CRV != (uint32_t)(ticks - 1) || NRF_WDT->CONFIG != (uint32_t)behaviour ||
+        !nrf_wdt_reload_request_is_enabled(NRF_WDT_RR0)) {
+      return WATCHDOG_ERROR_ALREADY_ON;
+    }
+    nrf_wdt_reload_request_set(NRF_WDT_RR0);
+    return WATCHDOG_ERROR_NONE;
+  }
+
+  nrf_wdt_reload_value_set((uint32_t)(ticks - 1));
+  nrf_wdt_behaviour_set(behaviour);
   nrf_wdt_reload_request_enable(NRF_WDT_RR0);
   nrf_wdt_task_trigger(NRF_WDT_TASK_START);
   return WATCHDOG_ERROR_NONE;

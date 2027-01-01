@@ -69,8 +69,11 @@ end
   `NotImplementedError`, and the watchdog must be fed until the next
   reset. Plan for that before enabling it. `disable` before `enable`
   does nothing.
-- The timeout cannot change while the WDT runs, so a second `enable`
-  raises `RuntimeError`.
+- A soft reset such as `Machine.reboot` does not stop the WDT, so the
+  board resets at the timeout unless the new boot feeds it. An `enable`
+  with the same timeout and `pause_on_debug` as the running WDT feeds it
+  and succeeds; one with others raises `RuntimeError`, because the
+  timeout cannot change while the WDT runs.
 - `enable` raises `ArgumentError` for a timeout shorter than about
   0.5 ms. The counter is specified from 0xF ticks of the 32.768 kHz
   clock upward, and anything below that resets the board faster than it
