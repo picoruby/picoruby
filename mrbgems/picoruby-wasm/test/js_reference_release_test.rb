@@ -1,0 +1,86 @@
+# The slots of globalThis.picorubyRefs are released: of a primitive at once,
+# of a JS::Object when GC frees it.
+class JSReferenceReleaseTest < Picotest::Test
+  def setup
+    JS.eval('globalThis.picotestMake = function() { return { n: 1 }; }')
+    JS.eval('globalThis.picotestOnce = function(fn) { return fn({ n: 2 }); }')
+    JS.eval('globalThis.picotestKeep = function(fn) { globalThis.picotestKept = fn; }')
+    JS.eval('globalThis.picotestSame = function(a, b) { return a.o === b; }')
+  end
+
+  def live_refs
+    GC.start
+    JS.eval('Object.keys(globalThis.picorubyRefs).length')
+  end
+
+  def test_primitive_results_leave_no_reference
+    math = JS.global[:Math]
+    before = live_refs
+    500.times { math.max(1, 2) }
+    assert_true(live_refs - before < 10)
+  end
+
+  def test_collected_objects_leave_no_reference
+    before = live_refs
+    500.times { JS.global.picotestMake }
+    assert_true(live_refs - before < 10)
+  end
+
+  def test_blocks_leave_no_reference
+    before = live_refs
+    500.times { JS.global.picotestOnce { |o| o[:n] } }
+    assert_true(live_refs - before < 10)
+  end
+
+  def test_block_with_an_unsupported_argument_leaves_no_reference
+    before = live_refs
+    500.times do
+      begin
+        JS.global.picotestOnce(Object.new) { |o| o[:n] }
+      rescue TypeError
+      end
+    end
+    assert_true(live_refs - before < 10)
+  end
+
+  def test_to_a_leaves_no_reference
+    obj = JS.global.picotestMake
+    before = live_refs
+    500.times { obj.to_a }
+    assert_true(live_refs - before < 10)
+  end
+
+  def test_events_leave_no_reference
+    JS.eval('globalThis.picotestTarget = new EventTarget()')
+    count = 0
+    id = JS.global[:picotestTarget].addEventListener('ping') { |_event| count += 1 }
+    before = live_refs
+    JS.eval("for (let i = 0; i < 500; i++) picotestTarget.dispatchEvent(new Event('ping'))")
+    sleep 0.1
+    assert_equal(500, count)
+    assert_true(live_refs - before < 10)
+  ensure
+    JS::Object.removeEventListener(id)
+  end
+
+  def test_object_that_is_still_used_keeps_its_reference
+    obj = JS.global.picotestMake
+    500.times { JS.global.picotestMake }
+    GC.start
+    assert_equal(1, obj[:n])
+  end
+
+  def test_object_passed_in_a_hash_keeps_its_reference
+    obj = JS.global.picotestMake
+    JS.global.picotestOnce { |_o| { "o" => obj } }
+    GC.start
+    assert_equal(1, obj[:n])
+  end
+
+  def test_block_that_javascript_keeps_can_be_called_later
+    JS.global.picotestKeep { |v| v.to_i + 1 }
+    500.times { JS.global.picotestOnce { |o| o[:n] } }
+    GC.start
+    assert_equal(42, JS.eval('globalThis.picotestKept(41)'))
+  end
+end

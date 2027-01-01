@@ -334,7 +334,18 @@ JavaScript object references are stored in `globalThis.picorubyRefs` array:
 const newRefId = globalThis.picorubyRefs.push(element) - 1;
 ```
 
-**Current Limitation**: References are never removed, leading to potential memory leaks in long-running applications. The one exception is synchronous listener dispatch: the event's reference has a bounded lifetime (the DOM makes the event inert once dispatch returns), so `js_add_event_listener` releases it right after the handler returns.
+References are released as follows:
+
+- Primitive result: right after the value is copied into Ruby
+- `JS::Object`: when GC frees the object
+- Event of a synchronous listener: right after the handler returns, because the DOM makes the event inert once dispatch returns
+- Block passed to a JS method: removed from `JS::Object::CALLBACKS` after JavaScript has collected the function made for it (`FinalizationRegistry`)
+
+**Current Limitations**:
+
+- Reference IDs are not reused, so `picorubyRefs.length` keeps increasing
+- `JS::WebSocket` keeps its reference
+- A cycle between Ruby and JavaScript is not collected: a JS object that holds a block, when a local variable around the block holds that object
 
 ### Task Contexts
 
