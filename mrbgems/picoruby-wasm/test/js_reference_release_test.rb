@@ -42,6 +42,21 @@ class JSReferenceReleaseTest < Picotest::Test
     assert_true(live_refs - before < 10)
   end
 
+  def test_blocks_leave_callbacks_after_javascript_gc
+    JS.eval("process.getBuiltinModule('node:v8').setFlagsFromString('--expose-gc')")
+    JS.eval("globalThis.picotestGC = process.getBuiltinModule('node:vm').runInNewContext('gc')")
+    JS.global.picotestKeep { |v| v }
+    before = JS::Object::CALLBACKS.size
+    500.times { JS.global.picotestOnce { |o| o[:n] } }
+    wait_until do
+      JS.global.picotestGC
+      sleep 0.01
+      JS::Object::CALLBACKS.size - before < 10
+    end
+    assert_true(JS::Object::CALLBACKS.size - before < 10)
+    assert_equal(1, JS.eval('globalThis.picotestKept(1)'))
+  end
+
   def test_block_with_an_unsupported_argument_leaves_no_reference
     before = live_refs
     500.times do
