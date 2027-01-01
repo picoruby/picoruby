@@ -38,7 +38,7 @@ begin
       puts "No app found"
     end
   end
-rescue => e
+rescue StandardError, NoMemoryError, Interrupt => e
   puts "Error loading app: #{e}"
 ensure
   # As in wifi_connect: do not leave a Ctrl-C to the shell's first command
