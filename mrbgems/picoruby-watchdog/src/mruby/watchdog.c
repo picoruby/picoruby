@@ -29,13 +29,23 @@ watchdog_raise_unless_ok(mrb_state *mrb, int status)
   }
 }
 
+/* A delay_ms that the port's uint32_t can hold. */
+static void
+watchdog_check_delay_ms(mrb_state *mrb, mrb_int delay_ms)
+{
+  if (delay_ms < 0 || UINT32_MAX < (uint64_t)delay_ms) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "delay_ms out of range");
+  }
+}
+
 static mrb_value
 mrb_s_enable(mrb_state *mrb, mrb_value klass)
 {
   mrb_int delay_ms;
   mrb_bool pause_on_debug = TRUE;
   mrb_get_args(mrb, "i|b", &delay_ms, &pause_on_debug);
-  watchdog_raise_unless_ok(mrb, Watchdog_enable(delay_ms, pause_on_debug));
+  watchdog_check_delay_ms(mrb, delay_ms);
+  watchdog_raise_unless_ok(mrb, Watchdog_enable((uint32_t)delay_ms, pause_on_debug));
   return mrb_int_value(mrb, 0);
 }
 
@@ -51,6 +61,7 @@ mrb_s_reboot(mrb_state *mrb, mrb_value klass)
 {
   mrb_int delay_ms;
   mrb_get_args(mrb, "i", &delay_ms);
+  watchdog_check_delay_ms(mrb, delay_ms);
   mrb_warn(mrb, "\nRebooting in %d ms\n", delay_ms);
   Watchdog_reboot(delay_ms);
   return mrb_nil_value();

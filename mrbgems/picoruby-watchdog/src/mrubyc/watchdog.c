@@ -29,6 +29,13 @@ watchdog_raised(mrbc_vm *vm, int status)
   }
 }
 
+/* A delay_ms that the port's uint32_t can hold. */
+static bool
+delay_ms_in_range(mrbc_int_t delay_ms)
+{
+  return 0 <= delay_ms && (uint64_t)delay_ms <= UINT32_MAX;
+}
+
 static void
 c_Watchdog_enable(mrbc_vm *vm, mrbc_value *v, int argc)
 {
@@ -49,7 +56,11 @@ c_Watchdog_enable(mrbc_vm *vm, mrbc_value *v, int argc)
       return;
     }
   }
-  if (watchdog_raised(vm, Watchdog_enable(GET_INT_ARG(1), pause_on_debug))) {
+  if (!delay_ms_in_range(GET_INT_ARG(1))) {
+    mrbc_raise(vm, MRBC_CLASS(ArgumentError), "delay_ms out of range");
+    return;
+  }
+  if (watchdog_raised(vm, Watchdog_enable((uint32_t)GET_INT_ARG(1), pause_on_debug))) {
     return;
   }
   SET_INT_RETURN(0);
@@ -73,6 +84,10 @@ c_Watchdog_reboot(mrbc_vm *vm, mrbc_value *v, int argc)
   }
   if (v[1].tt != MRBC_TT_INTEGER) {
     mrbc_raise(vm, MRBC_CLASS(TypeError), "wrong argument type. expected Integer");
+    return;
+  }
+  if (!delay_ms_in_range(GET_INT_ARG(1))) {
+    mrbc_raise(vm, MRBC_CLASS(ArgumentError), "delay_ms out of range");
     return;
   }
   int ms = GET_INT_ARG(1);
