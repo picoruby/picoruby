@@ -46,6 +46,10 @@ static const char *BLE_TAG = "prb_ble_evq";
 #define BLOB_FLAG_WRITE 0x0008
 #define BLOB_FLAG_DYNAMIC 0x0100
 #define BLOB_FLAG_LONG_UUID 0x0200
+#define BLOB_FLAG_READ_ENCRYPTED 0x0400
+#define BLOB_FLAG_READ_AUTHENTICATED 0x0800
+#define BLOB_FLAG_WRITE_ENCRYPTED 0x0001
+#define BLOB_FLAG_WRITE_AUTHENTICATED 0x0010
 
 #define GATT_PRIMARY_SERVICE_UUID 0x2800
 #define GATT_SECONDARY_SERVICE_UUID 0x2801
@@ -422,9 +426,17 @@ parse_att_db(const uint8_t *db, size_t db_len)
       cur_chr_map->static_value = value;
       cur_chr_map->static_len = value_len;
       mirror_assign(cur_chr_map, flags);
+      if (flags & BLOB_FLAG_READ_ENCRYPTED) cur_chr->flags |= BLE_GATT_CHR_F_READ_ENC;
+      if (flags & BLOB_FLAG_READ_AUTHENTICATED) cur_chr->flags |= BLE_GATT_CHR_F_READ_AUTHEN;
+      if (cur_chr->flags & (BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP)) {
+        if (flags & BLOB_FLAG_WRITE_ENCRYPTED) cur_chr->flags |= BLE_GATT_CHR_F_WRITE_ENC;
+        if (flags & BLOB_FLAG_WRITE_AUTHENTICATED) cur_chr->flags |= BLE_GATT_CHR_F_WRITE_AUTHEN;
+      }
       expected_value_handle = 0;
     } else if (u16 == GATT_CCCD_UUID && cur_chr_map) {
       cur_chr_map->cccd_ruby_handle = handle;
+      if (flags & BLOB_FLAG_WRITE_ENCRYPTED) cur_chr->flags |= BLE_GATT_CHR_F_NOTIFY_INDICATE_ENC;
+      if (flags & BLOB_FLAG_WRITE_AUTHENTICATED) cur_chr->flags |= BLE_GATT_CHR_F_NOTIFY_INDICATE_AUTHEN;
     } else if (cur_chr) {
       struct ble_gatt_dsc_def *dsc = alloc_dsc();
       attr_map_t *m = alloc_map(handle);
@@ -435,7 +447,11 @@ parse_att_db(const uint8_t *db, size_t db_len)
       if (cur_chr->descriptors == NULL) cur_chr->descriptors = dsc;
       dsc->uuid = alloc_uuid(uuid, uuid_len);
       dsc->att_flags = ((flags & BLOB_FLAG_READ) ? BLE_ATT_F_READ : 0)
-                     | ((flags & (BLOB_FLAG_WRITE | BLOB_FLAG_WRITE_NO_RSP)) ? BLE_ATT_F_WRITE : 0);
+                     | ((flags & (BLOB_FLAG_WRITE | BLOB_FLAG_WRITE_NO_RSP)) ? BLE_ATT_F_WRITE : 0)
+                     | ((flags & BLOB_FLAG_READ_ENCRYPTED) ? BLE_ATT_F_READ_ENC : 0)
+                     | ((flags & BLOB_FLAG_READ_AUTHENTICATED) ? BLE_ATT_F_READ_AUTHEN : 0)
+                     | ((flags & BLOB_FLAG_WRITE_ENCRYPTED) ? BLE_ATT_F_WRITE_ENC : 0)
+                     | ((flags & BLOB_FLAG_WRITE_AUTHENTICATED) ? BLE_ATT_F_WRITE_AUTHEN : 0);
       dsc->access_cb = gatt_access_cb;
       dsc->arg = m;
       if (dsc->uuid == NULL) return -1;
@@ -689,6 +705,14 @@ gap_event_locked(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_DISC_COMPLETE:
       picoruby_ble_central_proc_ended();
       break;
+    case BLE_GAP_EVENT_REPEAT_PAIRING: {
+      /* The peer forgot its bond: drop ours and pair again */
+      struct ble_gap_conn_desc desc;
+      if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
+        ble_store_util_delete_peer(&desc.peer_id_addr);
+      }
+      return BLE_GAP_REPEAT_PAIRING_RETRY;
+    }
     default:
       break;
   }

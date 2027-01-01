@@ -164,5 +164,6 @@ By default there is one link at a time, which is what the `BLE` class uses. A bu
 ## Notes
 
 - Runs on BTstack (rp2040: Pico W, Pico 2 W) and on NimBLE (esp32)
+- esp32: set `CONFIG_BT_NIMBLE_NVS_PERSIST=y` in sdkconfig to keep bonds (off by default in ESP-IDF). Without it, the device forgets its bonds when it reboots or the BLE host restarts, while the peer keeps its own
 - Complex API - refer to examples for common patterns
 - Supports BLE 4.0 and above features
