@@ -158,6 +158,24 @@ class TimeTest < Picotest::Test
     assert_equal(500000, Time.utc(2026, 11, 5, 12, 0, 0, 500000.0).usec)
   end
 
+  # mktime() of some C libraries refuses the years before 1900, or takes 0 to
+  # 99 for 1900 to 1999
+  def test_local_before_1900
+    [0, 39, 1000, 1582, 1800, 1899].each do |year|
+      t = Time.local(year, 3, 4, 5, 6, 7)
+      assert_equal([year, 3, 4, 5, 6, 7], [t.year, t.mon, t.mday, t.hour, t.min, t.sec])
+      assert(t < Time.local(1900, 1, 1))
+    end
+    t = Time.local(1899, 12, 31, 23, 59, 59)
+    assert_equal(1, Time.local(1900, 1, 1).to_i - t.to_i)
+  end
+
+  # mktime() gives -1 for this one, and for a failure
+  def test_local_second_before_the_epoch
+    t = Time.at(-1)
+    assert_equal(-1, Time.local(t.year, t.mon, t.mday, t.hour, t.min, t.sec).to_i)
+  end
+
   def test_local_fields
     t = Time.local(2025, 3, 4, 5, 6, 7)
     assert_equal(2025, t.year)

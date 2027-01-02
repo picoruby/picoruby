@@ -65,6 +65,9 @@ picorb_time_fields(time_t unixtime, bool utc, bool fixed, long offset_east,
 static time_t
 picorb_local_unixtime(struct tm *tm, bool dst)
 {
+#if defined(PICORB_PLATFORM_POSIX) && !defined(_WIN32)
+  const int64_t as_utc = picorb_timegm(tm);
+#endif
   tm->tm_isdst = -1;
   time_t unixtime = mktime(tm);
 #if !defined(PICORB_PLATFORM_POSIX)
@@ -75,6 +78,18 @@ picorb_local_unixtime(struct tm *tm, bool dst)
   return unixtime;
 #else
   struct tm day;
+  if ((int64_t)unixtime < as_utc - 2 * 86400 || as_utc + 2 * 86400 < (int64_t)unixtime) {
+    /* No offset is that large: mktime() has failed, or took another year.
+     * That of macOS refuses the years before 1900, and that of Emscripten
+     * takes 0 to 99 for 1900 to 1999. localtime_r() knows them. The offset
+     * is from its fields, as tm_gmtoff of Emscripten has whole minutes; the
+     * second look is for a change of the offset in between. */
+    unixtime = (time_t)as_utc;
+    for (int i = 0; i < 2; i++) {
+      if (!localtime_r(&unixtime, &day)) return (time_t)as_utc;
+      unixtime = (time_t)(as_utc - (picorb_timegm(&day) - unixtime));
+    }
+  }
   time_t before = unixtime - 86400, after = unixtime + 86400;
   if (!localtime_r(&before, &day)) return unixtime;
   long offset_before = day.tm_gmtoff;
