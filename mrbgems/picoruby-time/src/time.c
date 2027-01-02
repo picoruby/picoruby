@@ -92,36 +92,44 @@ picorb_local_unixtime(struct tm *tm, bool dst)
 }
 
 /* The offset in seconds east of UTC that a zone argument of Time.new
- * stands for: "+09:00", "-0500", "UTC", "Z", or an Integer. Returns
- * false on anything else. *utc tells whether it named UTC itself. */
+ * stands for: "+09", "+09:00", "-0500", "+09:00:30", "UTC", "Z", or a
+ * military zone "A".."Y" but "J". Returns false on anything else. *utc tells
+ * whether it named UTC itself, as an offset of "-00:00" does too. */
 static bool
 picorb_parse_offset(const char *s, size_t len, long *offset_east, bool *utc)
 {
   *utc = false;
-  if ((len == 3 && strncmp(s, "UTC", 3) == 0) || (len == 1 && s[0] == 'Z')) {
-    *offset_east = 0;
+  *offset_east = 0;
+  if (len == 1) {
+    char c = s[0];
+    if (c == 'Z') *utc = true;
+    else if ('A' <= c && c <= 'I') *offset_east = (c - 'A' + 1) * 3600L;
+    else if ('K' <= c && c <= 'M') *offset_east = (c - 'K' + 10) * 3600L;
+    else if ('N' <= c && c <= 'Y') *offset_east = -(c - 'N' + 1) * 3600L;
+    else return false;
+    return true;
+  }
+  if (len == 3 && (s[0] | 0x20) == 'u' && (s[1] | 0x20) == 't' && (s[2] | 0x20) == 'c') {
     *utc = true;
     return true;
   }
   if (len < 3 || (s[0] != '+' && s[0] != '-')) return false;
-  int sign = s[0] == '-' ? -1 : 1;
-  int h = 0, m = 0, sec = 0;
+  /* hours, minutes and seconds, with a colon between all of them or none */
+  const bool colon = 3 < len && s[3] == ':';
+  long total = 0;
   size_t i = 1;
-  if (i + 2 > len) return false;
-  h = (s[i] - '0') * 10 + (s[i + 1] - '0');
-  i += 2;
-  if (i < len && s[i] == ':') i++;
-  if (i + 2 <= len) {
-    m = (s[i] - '0') * 10 + (s[i + 1] - '0');
+  for (int unit = 3600; 0 < unit; unit /= 60) {
+    if (i == len) break;
+    if (colon && unit < 3600 && s[i++] != ':') return false;
+    if (len < i + 2 || s[i] < '0' || '9' < s[i] || s[i + 1] < '0' || '9' < s[i + 1]) return false;
+    int n = (s[i] - '0') * 10 + (s[i + 1] - '0');
+    if ((unit == 3600 ? 23 : 59) < n) return false;
+    total += (long)n * unit;
     i += 2;
-    if (i < len && s[i] == ':') i++;
-    if (i + 2 <= len) {
-      sec = (s[i] - '0') * 10 + (s[i + 1] - '0');
-      i += 2;
-    }
   }
-  if (i != len || h > 23 || m > 59 || sec > 59) return false;
-  *offset_east = sign * (h * 3600 + m * 60 + sec);
+  if (i != len) return false;
+  *offset_east = s[0] == '-' ? -total : total;
+  *utc = s[0] == '-' && total == 0;
   return true;
 }
 

@@ -103,6 +103,39 @@ class TimeTest < Picotest::Test
     assert_raise(ArgumentError) { Time.new("2026-11-05 12:00:00", 1) }
   end
 
+  # "-00:00" is UTC, "+00:00" an offset of 0
+  def test_a_negative_offset_of_zero_is_utc
+    ["-00:00", "-0000", "-00", "-00:00:00", "-000000"].each do |zone|
+      assert_true Time.new(2000, 1, 1, 0, 0, 0, zone).utc?
+      assert_equal "UTC", Time.new(2000, 1, 1, 0, 0, 0, zone).zone
+    end
+    assert_true Time.new("2000-01-01 00:00:00 -00:00").utc?
+    assert_true Time.at(0, in: "-00:00").utc?
+    assert_true Time.at(0).getlocal("-00:00").utc?
+    assert_false Time.new(2000, 1, 1, 0, 0, 0, "+00:00").utc?
+    assert_false Time.new(2000, 1, 1, 0, 0, 0, "-00:00:01").utc?
+    assert_equal(-1, Time.new(2000, 1, 1, 0, 0, 0, "-00:00:01").utc_offset)
+  end
+
+  def test_military_zones
+    { "A" => 1, "I" => 9, "K" => 10, "M" => 12, "N" => -1, "Y" => -12 }.each do |zone, hours|
+      t = Time.new(2000, 1, 1, 0, 0, 0, zone)
+      assert_equal hours * 3600, t.utc_offset
+      assert_false t.utc?
+    end
+    assert_true Time.new(2000, 1, 1, 0, 0, 0, "Z").utc?
+    assert_raise(ArgumentError) { Time.new(2000, 1, 1, 0, 0, 0, "J") }
+    assert_raise(ArgumentError) { Time.new(2000, 1, 1, 0, 0, 0, "a") }
+  end
+
+  def test_a_malformed_offset
+    ["+09:", "+0900:", "+09:00:", "+09:0030", "+0900:30", "+0/:00", "+//:00", "+09:/0", "+ 9:00", "+9:00", "+24:00", "+09:60"].each do |zone|
+      assert_raise(ArgumentError) { Time.new(2000, 1, 1, 0, 0, 0, zone) }
+    end
+    assert_equal 32430, Time.new(2000, 1, 1, 0, 0, 0, "+09:00:30").utc_offset
+    assert_equal 32430, Time.new(2000, 1, 1, 0, 0, 0, "+090030").utc_offset
+  end
+
   def test_new_in_keyword
     assert_true(Time.new("2026-11-05 12:00:00", in: "UTC").utc?)
     assert_equal(1793880000, Time.new("2026-11-05 12:00:00", in: "UTC").to_i)
