@@ -136,6 +136,13 @@ Rules and fine print:
 - **Do not sleep while core1 is running** (e.g. PSG playback): the
   clock reconfiguration is not synchronized with core1. Stop it
   first.
+- **nRF52** has no calendar peripheral and no backup domain, so
+  `set_hwclock` / `get_hwclock` are a tick count on RTC0 with an epoch
+  offset: accurate while the board runs, gone across a reset.
+  `get_hwclock` raises `RuntimeError` until the clock has been set. RTC0 is used
+  because RTC1 belongs to app_timer and RTC2 to OpenThread; a build with
+  the SoftDevice cannot use it, since the SoftDevice reserves RTC0.
+  `Machine.sleep` is not supported and raises.
 - **ESP32** supports only `deep: false, source: :timer` (light
   sleep); everything else raises `NotImplementedError` there. On
   POSIX the timer cells are a plain sleep and GPIO wake raises.

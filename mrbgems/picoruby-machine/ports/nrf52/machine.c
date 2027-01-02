@@ -4,6 +4,7 @@
 
 #include "nrf.h"
 #include "nrf_delay.h"
+#include "nrf_rtc.h"
 
 #include "../../include/machine.h"
 
@@ -57,11 +58,90 @@ Machine_reboot(void)
   NVIC_SystemReset();
 }
 
+/*
+ * Wall clock on RTC0: RTC1 is app_timer's, and OpenThread's alarm takes
+ * RTC2. Machine_uptime_us wraps every 512 s, so it cannot be the base.
+ */
+#define RTC_TICKS_PER_SECOND 32768u
+#define RTC_COUNTER_BITS     24
+#define RTC_COUNTER_HALF     (1u << (RTC_COUNTER_BITS - 1))
+
+static volatile uint32_t rtc_overflows;
+static bool     clock_started;
+static uint64_t epoch_offset_ticks;   /* wall clock at tick 0 */
+static bool     epoch_known;
+
+void
+RTC0_IRQHandler(void)
+{
+  if (nrf_rtc_event_pending(NRF_RTC0, NRF_RTC_EVENT_OVERFLOW)) {
+    nrf_rtc_event_clear(NRF_RTC0, NRF_RTC_EVENT_OVERFLOW);
+    rtc_overflows++;
+  }
+}
+
+static void
+clock_start(void)
+{
+  if (clock_started) {
+    return;
+  }
+
+  if (((NRF_CLOCK->LFCLKSTAT & CLOCK_LFCLKSTAT_STATE_Msk) >> CLOCK_LFCLKSTAT_STATE_Pos)
+        == CLOCK_LFCLKSTAT_STATE_NotRunning) {
+    NRF_CLOCK->EVENTS_LFCLKSTARTED = 0;
+    NRF_CLOCK->TASKS_LFCLKSTART = 1;
+    while (NRF_CLOCK->EVENTS_LFCLKSTARTED == 0) {
+    }
+    NRF_CLOCK->EVENTS_LFCLKSTARTED = 0;
+  }
+
+  nrf_rtc_prescaler_set(NRF_RTC0, 0);   /* 32768 Hz, one tick per LFCLK */
+  nrf_rtc_event_clear(NRF_RTC0, NRF_RTC_EVENT_OVERFLOW);
+  nrf_rtc_event_enable(NRF_RTC0, RTC_EVTEN_OVRFLW_Msk);
+  nrf_rtc_int_enable(NRF_RTC0, NRF_RTC_INT_OVERFLOW_MASK);
+  NVIC_SetPriority(RTC0_IRQn, 6);   /* as app_timer and USBD use */
+  NVIC_ClearPendingIRQ(RTC0_IRQn);
+  NVIC_EnableIRQ(RTC0_IRQn);
+  nrf_rtc_task_trigger(NRF_RTC0, NRF_RTC_TASK_START);
+
+  clock_started = true;
+}
+
+/* Retry if the handler runs during the reads, and count an overflow
+   it has not handled yet. */
+static uint64_t
+ticks_now(void)
+{
+  uint32_t overflows;
+  uint32_t counter;
+  bool pending;
+
+  do {
+    overflows = rtc_overflows;
+    counter = nrf_rtc_counter_get(NRF_RTC0);
+    pending = nrf_rtc_event_pending(NRF_RTC0, NRF_RTC_EVENT_OVERFLOW);
+  } while (overflows != rtc_overflows);
+
+  if (pending && counter < RTC_COUNTER_HALF) {
+    overflows++;
+  }
+  return ((uint64_t)overflows << RTC_COUNTER_BITS) | counter;
+}
+
 bool
 Machine_set_hwclock(const struct timespec *ts)
 {
-  (void)ts;
-  return false;
+  if (ts == NULL || ts->tv_sec < 0) {
+    return false;
+  }
+  clock_start();
+
+  uint64_t wall = (uint64_t)ts->tv_sec * RTC_TICKS_PER_SECOND +
+                  ((uint64_t)ts->tv_nsec * RTC_TICKS_PER_SECOND) / 1000000000u;
+  epoch_offset_ticks = wall - ticks_now();
+  epoch_known = true;
+  return true;
 }
 
 bool
@@ -70,9 +150,17 @@ Machine_get_hwclock(struct timespec *ts)
   if (ts == NULL) {
     return false;
   }
-  ts->tv_sec = 0;
-  ts->tv_nsec = 0;
-  return false;
+  if (!epoch_known) {
+    ts->tv_sec = 0;
+    ts->tv_nsec = 0;
+    return false;
+  }
+
+  uint64_t wall = epoch_offset_ticks + ticks_now();
+  ts->tv_sec = (time_t)(wall / RTC_TICKS_PER_SECOND);
+  ts->tv_nsec = (long)(((wall % RTC_TICKS_PER_SECOND) * 1000000000u)
+                       / RTC_TICKS_PER_SECOND);
+  return true;
 }
 
 machine_sleep_result_t
