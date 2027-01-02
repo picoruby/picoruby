@@ -81,6 +81,32 @@ class SetupTest < Picotest::Test
     assert_equal ["racc"], Gem.loaded_specs.keys
   end
 
+  # The lock lists every platform's line of a gem, so also what only another
+  # platform's line depends on: nokogiri's source gem needs mini_portile2,
+  # which Bundler does not install beside the precompiled one
+  def test_gem_that_only_an_unused_variant_needs_may_be_missing
+    local = RUBY_PLATFORM.downcase
+    mk "#{@home}/gems/nokogiri-1.16.7-#{local}/lib"
+    lock = "GEM\n  remote: https://rubygems.org/\n  specs:\n    mini_portile2 (2.8.9)\n    nokogiri (1.16.7)\n      mini_portile2 (~> 2.8.2)\n      racc (~> 1.4)\n    nokogiri (1.16.7-#{local})\n      racc (~> 1.4)\n    racc (1.8.1)\n\nDEPENDENCIES\n  nokogiri\n"
+    File.write("#{@root}/app/Gemfile.lock", lock)
+    Gem.setup("#{@root}/app/Gemfile.lock", [@home])
+    assert_equal ["nokogiri", "racc"], Gem.loaded_specs.keys
+    assert_equal ["mini_portile2-2.8.9"], Gem.skipped_specs
+  end
+
+  # the same lock where the source gem is the one installed
+  def test_gem_that_the_installed_variant_needs_must_be_there
+    mk "#{@home}/gems/nokogiri-1.16.7/lib"
+    lock = "GEM\n  remote: https://rubygems.org/\n  specs:\n    mini_portile2 (2.8.9)\n    nokogiri (1.16.7)\n      mini_portile2 (~> 2.8.2)\n    nokogiri (1.16.7-java)\n\nDEPENDENCIES\n  nokogiri\n"
+    File.write("#{@root}/app/Gemfile.lock", lock)
+    e = nil
+    begin
+      Gem.setup("#{@root}/app/Gemfile.lock", [@home])
+    rescue Gem::MissingSpecError => e
+    end
+    assert_equal "mini_portile2", e&.name
+  end
+
   def test_find_lockfile
     assert_equal "#{@root}/app/Gemfile.lock", Gem.find_lockfile("#{@root}/app")
     mk "#{@root}/app/sub/dir"
