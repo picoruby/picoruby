@@ -60,9 +60,19 @@ typedef enum {
   JS_DOM_ELEMENT = 3
 } js_dom_kind;
 
+/* Release a slot. Slot 0 is the global object and stays. Slot numbers are
+   not reused, so releasing one twice is harmless. */
+EM_JS(void, js_release_ref, (int ref_id), {
+  if (ref_id > 0 && globalThis.picorubyRefs) {
+    delete globalThis.picorubyRefs[ref_id];
+  }
+});
+
 static void
 picorb_js_obj_free(mrb_state *mrb, void *ptr)
 {
+  picorb_js_obj *obj = (picorb_js_obj *)ptr;
+  if (obj) js_release_ref(obj->ref_id);
   mrb_free(mrb, ptr);
 }
 
@@ -865,8 +875,10 @@ EM_JS(void, js_register_generic_callback, (uintptr_t callback_id, const char* ca
     _free(argRefIdsPtr);
 
     // Return the result
-    if (resultRefId >= 0 && resultRefId < globalThis.picorubyRefs.length) {
-      return globalThis.picorubyRefs[resultRefId];
+    if (resultRefId > 0 && resultRefId < globalThis.picorubyRefs.length) {
+      const result = globalThis.picorubyRefs[resultRefId];
+      delete globalThis.picorubyRefs[resultRefId];
+      return result;
     }
     return undefined;
   };
@@ -890,11 +902,23 @@ EM_JS(int, js_create_callback_function, (uintptr_t callback_id), {
 
       _free(argRefIdsPtr);
 
-      if (resultRefId >= 0 && resultRefId < globalThis.picorubyRefs.length) {
-        return globalThis.picorubyRefs[resultRefId];
+      if (resultRefId > 0 && resultRefId < globalThis.picorubyRefs.length) {
+        const result = globalThis.picorubyRefs[resultRefId];
+        delete globalThis.picorubyRefs[resultRefId];
+        return result;
       }
       return undefined;
     };
+    // Drop the block from CALLBACKS after JS has collected fn.
+    if (typeof FinalizationRegistry !== 'undefined') {
+      // On Module: a page can run more than one VM, each with its own ids.
+      if (!Module.picorubyBlockCallbackRegistry) {
+        Module.picorubyBlockCallbackRegistry = new FinalizationRegistry(id => {
+          ccall('release_ruby_block_callback', 'void', ['number'], [id]);
+        });
+      }
+      Module.picorubyBlockCallbackRegistry.register(fn, callback_id);
+    }
     return globalThis.picorubyRefs.push(fn) - 1;
   } catch (e) {
     console.error('js_create_callback_function failed:', e);
@@ -1250,6 +1274,8 @@ wrap_ref_as_js_object(mrb_state *mrb, int ref_id)
  * unwrapped to Ruby native values (String / Integer / Float / true / false / nil).
  * Composite values (object / array / function / symbol / bigint) are wrapped
  * as JS::Object.
+ *
+ * Takes over ref_id: the slot is released here, or goes to the new JS::Object.
  */
 static mrb_value
 js_ref_to_ruby_value(mrb_state *mrb, int ref_id)
@@ -1258,34 +1284,42 @@ js_ref_to_ruby_value(mrb_state *mrb, int ref_id)
     return mrb_nil_value();
   }
   int js_type = get_js_type(ref_id);
+  mrb_value value;
   switch (js_type) {
     case JS_TYPE_UNDEFINED:
     case JS_TYPE_NULL:
-      return mrb_nil_value();
+      value = mrb_nil_value();
+      break;
     case JS_TYPE_BOOLEAN:
-      return get_boolean_value(ref_id) ? mrb_true_value() : mrb_false_value();
+      value = get_boolean_value(ref_id) ? mrb_true_value() : mrb_false_value();
+      break;
     case JS_TYPE_NUMBER: {
       double num = get_number_value(ref_id);
       /* Cast only inside the mrb_int range; the cast is undefined outside it.
          mrb_int_value() boxes a value past the fixnum range on the heap. */
       if (num == floor(num) &&
           (double)MRB_INT_MIN <= num && num < -(double)MRB_INT_MIN) {
-        return mrb_int_value(mrb, (mrb_int)num);
+        value = mrb_int_value(mrb, (mrb_int)num);
       }
-      return mrb_float_value(mrb, num);
+      else {
+        value = mrb_float_value(mrb, num);
+      }
+      break;
     }
     case JS_TYPE_STRING: {
       int str_len = get_string_value_length(ref_id);
       /* The String first, then the bytes into it: mrb_str_new() can raise
          (the length limit, no memory), and a buffer of our own would then
          leak. A String of str_len bytes has room for the terminator too. */
-      mrb_value str = mrb_str_new(mrb, NULL, str_len);
-      copy_string_value(ref_id, RSTRING_PTR(str), str_len + 1);
-      return str;
+      value = mrb_str_new(mrb, NULL, str_len);
+      copy_string_value(ref_id, RSTRING_PTR(value), str_len + 1);
+      break;
     }
     default:
       return wrap_ref_as_js_object(mrb, ref_id);
   }
+  js_release_ref(ref_id);
+  return value;
 }
 
 static mrb_value
@@ -1414,10 +1448,12 @@ ruby_value_to_js_ref(mrb_state *mrb, mrb_value value)
     return obj_ref_id;
   }
 
-  // JS::Object - already has ref_id
+  // JS::Object: a new slot for the same value, because the caller releases it
   if (mrb_obj_is_kind_of(mrb, value, class_JS_Object)) {
     picorb_js_obj *js_obj = (picorb_js_obj *)DATA_PTR(value);
-    return js_obj->ref_id;
+    return EM_ASM_INT({
+      return globalThis.picorubyRefs.push(globalThis.picorubyRefs[$0]) - 1;
+    }, js_obj->ref_id);
   }
 
   // Unsupported type - convert to string
@@ -1487,8 +1523,10 @@ void
 call_ruby_callback(uintptr_t callback_id, int event_ref_id)
 {
   if (!global_mrb) return;
+  int ai = mrb_gc_arena_save(global_mrb);
   push_event_to_callback_queue(global_mrb, callback_id,
     event_ref_to_ruby(global_mrb, event_ref_id));
+  mrb_gc_arena_restore(global_mrb, ai);
 }
 
 /* Push event to queue then close it (one-shot listeners: setTimeout, onopen, etc.) */
@@ -1497,9 +1535,11 @@ void
 call_ruby_callback_oneshot(uintptr_t callback_id, int event_ref_id)
 {
   if (!global_mrb) return;
+  int ai = mrb_gc_arena_save(global_mrb);
   push_event_to_callback_queue(global_mrb, callback_id,
     event_ref_to_ruby(global_mrb, event_ref_id));
   close_event_queue(global_mrb, callback_id);
+  mrb_gc_arena_restore(global_mrb, ai);
 }
 
 /*
@@ -1772,6 +1812,7 @@ call_ruby_callback_sync_generic(uintptr_t callback_id, int *arg_ref_ids, int arg
   if (mrb->task.scheduler_lock == UINT8_MAX) {
     fprintf(stderr, "Generic callback %lu: synchronous dispatch nested too deeply\n",
             (unsigned long)callback_id);
+    for (int i = 0; i < argc; i++) js_release_ref(arg_ref_ids[i]);
     return -1;
   }
 
@@ -2128,7 +2169,8 @@ json_cat_string(mrb_state *mrb, mrb_value out, const char *str, mrb_int len)
  * `context` is a human-readable label used in error messages (e.g. the method
  * name or "constructor"). Passing a non-negative `extra_ref_id` appends one
  * more argument of type "ref" after argv[].
- * Raises on unsupported argument types; does not return in that case.
+ * Raises on unsupported argument types; does not return in that case, so
+ * extra_ref_id is released here.
  */
 static mrb_value
 build_args_json(mrb_state *mrb, mrb_value *argv, mrb_int argc, int extra_ref_id, const char *context)
@@ -2170,6 +2212,7 @@ build_args_json(mrb_state *mrb, mrb_value *argv, mrb_int argc, int extra_ref_id,
       snprintf(ref_buf, sizeof(ref_buf), "%d", arg_obj->ref_id);
       mrb_str_cat_cstr(mrb, json_array, ref_buf);
     } else {
+      if (extra_ref_id >= 0) js_release_ref(extra_ref_id);
       mrb_raisef(mrb, E_TYPE_ERROR, "Unsupported argument type for %s at position: %d", context, (int)i);
     }
 
@@ -2206,14 +2249,30 @@ apply_function_with_ruby_args(mrb_state *mrb, int func_ref_id, mrb_value *argv, 
   return js_function_apply_args(func_ref_id, RSTRING_PTR(json), RSTRING_LEN(json));
 }
 
+/* Ids of blocks handed to JS methods. Negative, so that they never meet an
+   object_id, which the other entries of CALLBACKS use. */
+static mrb_int block_callback_seq = 0;
+
+/* Called from JS after it has collected the function made for a block. */
+EMSCRIPTEN_KEEPALIVE
+void
+release_ruby_block_callback(int callback_id)
+{
+  mrb_state *mrb = global_mrb;
+  if (!mrb) return;
+  int ai = mrb_gc_arena_save(mrb);
+  mrb_value callbacks = mrb_const_get(mrb, mrb_obj_value(class_JS_Object), mrb_intern_lit(mrb, "CALLBACKS"));
+  if (mrb_hash_p(callbacks)) {
+    mrb_hash_delete_key(mrb, callbacks, mrb_int_value(mrb, callback_id));
+  }
+  mrb_gc_arena_restore(mrb, ai);
+}
+
 static int
 register_ruby_block_as_js_callback(mrb_state *mrb, mrb_value blk)
 {
-  mrb_value callback_id_val = mrb_funcall_id(mrb, blk, mrb_intern_lit(mrb, "object_id"), 0);
-  if (!mrb_integer_p(callback_id_val)) {
-    mrb_raise(mrb, E_TYPE_ERROR, "block object_id must be Integer");
-  }
-  mrb_int callback_id = mrb_integer(callback_id_val);
+  if (block_callback_seq <= MRB_INT_MIN + 1) block_callback_seq = 0;
+  mrb_int callback_id = --block_callback_seq;
 
   mrb_value callbacks = mrb_const_get(mrb, mrb_obj_value(class_JS_Object), mrb_intern_lit(mrb, "CALLBACKS"));
   if (!mrb_hash_p(callbacks)) {
@@ -2269,6 +2328,7 @@ mrb_object_method_missing(mrb_state *mrb, mrb_value self)
                               method_len == 3 && memcmp(method_name, "new", 3) == 0);
 
   if (method_name[method_len - 1] == '=') {
+    if (has_block) js_release_ref(callback_ref_id);
     if (argc != 1) {
       mrb_raise(mrb, E_ARGUMENT_ERROR, "wrong number of arguments");
       return mrb_nil_value();
@@ -2285,11 +2345,14 @@ mrb_object_method_missing(mrb_state *mrb, mrb_value self)
 
   if (is_constructor_call) {
     new_ref_id = call_constructor_with_ruby_args(mrb, js_obj->ref_id, argv, argc, has_block ? callback_ref_id : -1);
+    // JS holds the function now, if it keeps it; the slot is not needed.
+    if (has_block) js_release_ref(callback_ref_id);
     return js_ref_to_ruby_value_or_raise(mrb, new_ref_id);
   }
 
   if (has_block) {
     new_ref_id = call_method_with_ruby_args(mrb, js_obj->ref_id, method_name, method_len, argv, argc, callback_ref_id);
+    js_release_ref(callback_ref_id);
     return js_ref_to_ruby_value_or_raise(mrb, new_ref_id);
   }
 
@@ -2368,9 +2431,10 @@ mrb_object_to_a(mrb_state *mrb, mrb_value self)
   // First, check if the object is actually array-like
   int length_ref_id = get_property(ref_id, "length", mrb_strlen_lit("length"));
   if (length_ref_id < 0) return mrb_ary_new(mrb); // Not array-like
-  if (get_js_type(length_ref_id) != 3) return mrb_ary_new(mrb); // length is not a number
-
-  int length = (int)get_number_value(length_ref_id);
+  bool has_length = get_js_type(length_ref_id) == 3;
+  int length = has_length ? (int)get_number_value(length_ref_id) : 0;
+  js_release_ref(length_ref_id);
+  if (!has_length) return mrb_ary_new(mrb); // length is not a number
 
   mrb_value array = mrb_ary_new_capa(mrb, length);
   for (int i = 0; i < length; i++) {
