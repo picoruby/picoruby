@@ -25,6 +25,13 @@ class MIDIBASELooperInput
   end
 end
 
+# has no event, and waits for one as a real input does
+class MIDIBASELooperIdleInput
+  def getevent
+    sleep 1
+  end
+end
+
 class MIDIBASELooperTimestampedInput
   attr_reader :last_event_timestamp_us
 
@@ -121,8 +128,9 @@ class MIDIBASELooperTest < Picotest::Test
   end
 
   def test_input_pump_uses_high_priority_task
+    # one that always has an event never lets this task go on to stop the pump
     pump = MIDIBASE::Looper::InputPump.new(
-      MIDIBASELooperInput.new,
+      MIDIBASELooperIdleInput.new,
       output: @output,
       source: :midi_in
     ).start
