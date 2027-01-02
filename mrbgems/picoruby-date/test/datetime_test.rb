@@ -162,4 +162,10 @@ class DateTimeTest < Picotest::Test
   def test_strptime_day_of_year
     assert_equal("2024-01-15T10:00:00+00:00", DateTime.strptime("2024 015 10", "%Y %j %H").to_s)
   end
+
+  def test_frozen
+    d = DateTime.new(2005, 2, 21, 23, 2, 3, "-05:00").freeze
+    assert_equal([2005, 2, 21, 23, 2, 3], [d.year, d.mon, d.mday, d.hour, d.min, d.sec])
+    assert_equal("2005-02-21T23:02:03-05:00", d.to_s)
+  end
 end

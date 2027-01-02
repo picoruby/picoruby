@@ -263,8 +263,13 @@ class Date
     @fr || Rational(0)
   end
 
+  # A frozen one cannot keep it, and works it out each time
   def __civil
-    @civil ||= Date.__jd_to_civil(@jd)
+    civil = @civil
+    return civil if civil
+    civil = Date.__jd_to_civil(@jd)
+    @civil = civil unless frozen?
+    civil
   end
   protected :__civil
 

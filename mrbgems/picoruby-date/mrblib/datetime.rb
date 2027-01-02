@@ -166,25 +166,31 @@ class DateTime < Date
   end
 
   def __local
-    @local ||= begin
-      t = @df + @of
-      jd = @jd
-      while t < 0
-        t += 86400
-        jd -= 1
-      end
-      while t >= 86400
-        t -= 86400
-        jd += 1
-      end
-      [jd, t]
+    local = @local
+    return local if local
+    t = @df + @of
+    jd = @jd
+    while t < 0
+      t += 86400
+      jd -= 1
     end
+    while 86400 <= t
+      t -= 86400
+      jd += 1
+    end
+    local = [jd, t] #: [Integer, Integer]
+    @local = local unless frozen?
+    local
   end
   private :__local
 
   # the civil date in the local offset
   def __civil
-    @civil ||= Date.__jd_to_civil(__local[0])
+    civil = @civil
+    return civil if civil
+    civil = Date.__jd_to_civil(__local[0])
+    @civil = civil unless frozen?
+    civil
   end
   protected :__civil
 
