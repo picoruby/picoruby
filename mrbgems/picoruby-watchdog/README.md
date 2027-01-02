@@ -62,3 +62,26 @@ end
 - RP2040 has maximum timeout limit
 - Useful for unattended embedded systems
 - Cannot be disabled once triggered reboot starts
+
+### nRF52
+
+- The WDT has no stop task. Once `enable` has run, `disable` raises
+  `NotImplementedError`, and the watchdog must be fed until the next
+  reset. Plan for that before enabling it. `disable` before `enable`
+  does nothing.
+- A soft reset such as `Machine.reboot` does not stop the WDT, so the
+  board resets at the timeout unless the new boot feeds it. An `enable`
+  with the same timeout and `pause_on_debug` as the running WDT feeds it
+  and succeeds; one with others raises `RuntimeError`, because the
+  timeout cannot change while the WDT runs.
+- `enable` raises `ArgumentError` for a timeout shorter than about
+  0.5 ms. The counter is specified from 0xF ticks of the 32.768 kHz
+  clock upward, and anything below that resets the board faster than it
+  can reach a prompt.
+- `start_tick` has nothing to configure: the counter is wired to the
+  32.768 kHz LFCLK with no prescaler.
+- `get_count` returns 0. The hardware exposes the reload value but never
+  the live counter, so there is no remaining time to report.
+- `caused_reboot?` and `enable_caused_reboot?` give the same answer. A
+  forced reboot goes through a system reset request, so the watchdog
+  reset reason can only mean a timeout.
