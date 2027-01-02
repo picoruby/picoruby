@@ -21,6 +21,18 @@ class SocketIOTest < Picotest::Test
     nil
   end
 
+  # Gives the other tasks turns until the block is true, for 10 seconds at
+  # most. A sleep of a fixed length is too short on a slow machine.
+  def wait_until
+    i = 0
+    until yield
+      return false if i == 1000
+      sleep_ms 10
+      i += 1
+    end
+    true
+  end
+
   def test_tcp_classes_are_io
     server = TCPServer.new("127.0.0.1", 18100)
     client = TCPSocket.new("127.0.0.1", 18100)
@@ -251,6 +263,7 @@ class SocketIOTest < Picotest::Test
     client.write("GET / HTTP/1.1\r\nHo")
     ticker.join                                    # another task ran to its end
     assert_equal 5, ticks
+    wait_until { 0 < lines.size }
     assert_equal ["GET / HTTP/1.1\r\n"], lines   # and the second line is not complete
     client.write("st: x\r\n")
     reader.join
@@ -267,18 +280,21 @@ class SocketIOTest < Picotest::Test
     sleep_ms 30
     assert_equal [], got
     client.write("ab")
-    sleep_ms 30
+    # If the next write came before readpartial, it would take those bytes
+    # too, and read(6) would wait for bytes that never come.
+    wait_until { 0 < got.size }
     assert_equal ["ab"], got
     client.write("cde")
     sleep_ms 30
     assert_equal ["ab"], got   # read(6) still waits for a sixth byte
     client.write("fgh")
+    wait_until { got.size == 2 }
+    assert_equal ["ab", "cdefgh"], got   # with the client still open
+    client.close   # ends a read(6) that did not get its bytes
     reader.join
     ticker.join
-    assert_equal ["ab", "cdefgh"], got
     assert_true ticks >= 10
     assert_equal "", sock.read(0)
-    client.close
     assert_nil sock.read(1)      # the end
     sock.close; server.close
   end
@@ -432,7 +448,7 @@ class SocketIOTest < Picotest::Test
       results << sock.wait_readable(0.05)   # nothing comes: nil
       results << sock.wait_readable(2)
     end
-    sleep_ms 100
+    wait_until { 0 < results.size }
     assert_equal [nil], results
     client.write("x")
     waiter.join
@@ -482,7 +498,9 @@ class SocketIOTest < Picotest::Test
   def test_a_close_from_another_task_ends_the_wait
     server, client, sock = pair(18131)
     result = :none
-    waiter = Task.new { result = sock.wait_readable(5) }
+    started = false
+    waiter = Task.new { started = true; result = sock.wait_readable(5) }
+    wait_until { started }
     sleep_ms 30
     start = Task.tick
     sock.close
