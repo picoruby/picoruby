@@ -41,7 +41,7 @@ module Kernel
             end
           end
         else
-          $stderr.puts "#{File.basename($0)}: #{filename}: No such file"
+          puts "#{filename}: No such file or directory"
         end
         i += 1
       end
