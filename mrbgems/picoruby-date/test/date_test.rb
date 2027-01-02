@@ -249,4 +249,12 @@ class DateTest < Picotest::Test
     assert_true(a + Rational(1, 86400000000) == b)
     assert_equal("#<Date: 2024-01-16 ((2460326j,0s,0n),+0s,2299161j)>", (a + Rational(86399999999, 86400000000)).inspect)
   end
+
+  def test_frozen
+    d = Date.new(2005, 2, 21).freeze
+    assert_equal([2005, 2, 21, 52], [d.year, d.mon, d.mday, d.yday])
+    assert_equal("2005-02-21", d.to_s)
+    assert_equal(Date.new(2005, 3, 21), d.next_month)
+    assert_equal(true, d.frozen?)
+  end
 end
