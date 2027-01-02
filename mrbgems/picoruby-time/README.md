@@ -60,6 +60,11 @@ and `round` ask it for the offset again, and `dst?` and `strftime("%Z")` use
 its `dst?` and `abbr` if it has them. On mruby/c only `localtime` and
 `getlocal` take such an object, and the Time keeps just the offset.
 
+On the mruby VM a number can be a Float, a Rational or an object with
+`to_int`, also one that has it by `respond_to_missing?`, such as an
+`ActiveSupport::Duration`. A UTC offset is a number of whole seconds: with a
+fraction, which CRuby keeps, it is an ArgumentError.
+
 `strftime` is written in
 Ruby with CRuby's conversions and flags, so every target formats alike;
 it is the `Time::Strftime` mixin, which a Date or DateTime with the same

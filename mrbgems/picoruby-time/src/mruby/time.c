@@ -10,6 +10,7 @@
 
 #include <string.h>
 #include <ctype.h>
+#include <limits.h>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -60,34 +61,67 @@ time_data(mrb_state *mrb, mrb_value time)
   return data;
 }
 
+/* whether an object answers a method, by respond_to_missing? too, which
+ * mrb_respond_to() does not ask */
+static bool
+answers_p(mrb_state *mrb, mrb_value v, mrb_sym method)
+{
+  if (mrb_respond_to(mrb, v, method)) return true;
+  return mrb_respond_to(mrb, v, MRB_SYM_Q(respond_to_missing)) &&
+         mrb_test(mrb_funcall_id(mrb, v, MRB_SYM_Q(respond_to_missing), 2, mrb_symbol_value(method), mrb_true_value()));
+}
+
+static bool
+number_p(mrb_value v)
+{
+  return mrb_integer_p(v) || mrb_bigint_p(v) || mrb_float_p(v) || mrb_type(v) == MRB_TT_RATIONAL;
+}
+
+/* The method that makes an Integer of an object that is no number of the
+ * core, or 0. CRuby's Numeric has a to_int, which is to_i; mruby leaves it
+ * out. What forwards to a Float has none either, but answers integer?. */
+static mrb_sym
+to_int_method(mrb_state *mrb, mrb_value v)
+{
+  if (mrb_nil_p(v) || mrb_string_p(v)) return 0;
+  if (answers_p(mrb, v, MRB_SYM(to_int))) return MRB_SYM(to_int);
+  if (mrb_obj_is_kind_of(mrb, v, mrb_class_get_id(mrb, MRB_SYM(Numeric))) ||
+      (answers_p(mrb, v, MRB_SYM_Q(integer)) && answers_p(mrb, v, MRB_SYM(to_i)))) {
+    return MRB_SYM(to_i);
+  }
+  return 0;
+}
+
+/* A field of a time: a String of digits, or a number without its fraction */
 static mrb_int
 mrb_Integer(mrb_state *mrb, mrb_value value)
 {
   if (mrb_integer_p(value)) return mrb_integer(value);
   if (mrb_string_p(value)) {
-    int sign = 0;
     mrb_int len = RSTRING_LEN(value);
     const char *data = RSTRING_PTR(value);
-    if (data[0] == '-') sign = -1;
-    if (data[0] == '+') sign = 1;
-    if (data[0] == '_' || data[len - 1] == '_') goto error;
-    char str[len + 1];
-    int c;
-    int i = (sign == 0 ? 0 : 1);
-    int j = 0;
+    mrb_int i = 0, n = 0;
+    if (0 < len && (data[0] == '-' || data[0] == '+')) i = 1;
+    if (len == i || data[0] == '_' || data[len - 1] == '_') goto error;
     for (; i < len; i++) {
-      c = data[i];
-      if (c == '_') continue;
-      if (47 < c && c < 58) {
-        str[j++] = c;
-      } else {
-        goto error;
-      }
+      if (data[i] == '_') continue;
+      if (data[i] < '0' || '9' < data[i]) goto error;
+      int digit = data[i] - '0';
+      /* the largest Integer stands for what is past it: no field takes it */
+      n = (MRB_INT_MAX - digit) / 10 < n ? MRB_INT_MAX : n * 10 + digit;
     }
-    if (j == 0) goto error;
-    str[j] = '\0';
-    return (sign < 0 ? atoi(str) * -1 : atoi(str));
+    return data[0] == '-' ? -n : n;
   }
+  if (!number_p(value)) {
+    mrb_sym to_int = to_int_method(mrb, value);
+    mrb_value n = to_int ? mrb_funcall_id(mrb, value, to_int, 0) : mrb_nil_value();
+    if (!mrb_integer_p(n) && !mrb_bigint_p(n)) {
+      if (mrb_nil_p(value)) mrb_raise(mrb, E_TYPE_ERROR, "no implicit conversion of nil into Integer");
+      mrb_raisef(mrb, E_TYPE_ERROR, "no implicit conversion of %T into Integer", value);
+    }
+    value = n;
+  }
+  return mrb_as_int(mrb, value);
 error:
   mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid value for Integer()");
   return 0;
@@ -150,16 +184,42 @@ split_ratio(int64_t num, int64_t den, uint32_t unit, int64_t *ip, uint32_t *part
   return r != 0;
 }
 
+/* v as an Integer, a Float or a Rational: itself, or what to_int and, for its
+ * fraction, to_r make of it. Anything else is a TypeError, as in CRuby. */
+static mrb_value
+exact_number(mrb_state *mrb, mrb_value v)
+{
+  if (number_p(v)) return v;
+  mrb_sym to_int = to_int_method(mrb, v);
+  if (to_int) {
+    /* CRuby's Numeric has no to_r */
+    struct RClass *owner = mrb_class(mrb, v);
+    mrb_method_t to_r = mrb_method_search_vm(mrb, &owner, MRB_SYM(to_r));
+    bool has_to_r = MRB_METHOD_UNDEF_P(to_r) ? answers_p(mrb, v, MRB_SYM(to_r))
+                                             : owner != mrb_class_get_id(mrb, MRB_SYM(Numeric));
+    if (!has_to_r && to_int == MRB_SYM(to_i) && answers_p(mrb, v, MRB_SYM(to_f)) &&
+        !mrb_obj_is_kind_of(mrb, v, mrb_class_get_id(mrb, MRB_SYM(Numeric))) &&
+        !mrb_test(mrb_funcall_id(mrb, v, MRB_SYM_Q(integer), 0))) {
+      /* it forwards to a Float, and the build has no Rational */
+      mrb_value f = mrb_funcall_id(mrb, v, MRB_SYM(to_f), 0);
+      if (mrb_float_p(f)) return f;
+    }
+    mrb_value n = mrb_funcall_id(mrb, v, has_to_r ? MRB_SYM(to_r) : to_int, 0);
+    if (mrb_integer_p(n) || mrb_bigint_p(n) || (has_to_r && mrb_type(n) == MRB_TT_RATIONAL)) return n;
+  }
+  if (mrb_nil_p(v)) mrb_raise(mrb, E_TYPE_ERROR, "can't convert nil into an exact number");
+  mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %T into an exact number", v);
+  return v;
+}
+
 /* `sign` (1 or -1) times a number of units of so many nanoseconds, floored
- * to the nanosecond, as *us microseconds and *ns nanoseconds: an Integer, a
- * Float, a Rational, or an object that to_int and, for its fraction, to_r
- * convert. Anything else is a TypeError, as in CRuby. *rest is what the floor
- * dropped, a fraction of a nanosecond in 64 bits (0 for a Rational of
- * Bignums). */
+ * to the nanosecond, as *us microseconds and *ns nanoseconds. *rest is what
+ * the floor dropped, a fraction of a nanosecond in 64 bits (0 for a Rational
+ * of Bignums). */
 static void
 number_to_span(mrb_state *mrb, mrb_value v, int sign, uint32_t unit, int64_t *us, int *ns, uint64_t *rest)
 {
-  mrb_value n = v;
+  mrb_value n = exact_number(mrb, v);
   int64_t ip;
   uint32_t part = 0;
   *rest = 0;
@@ -170,25 +230,6 @@ number_to_span(mrb_state *mrb, mrb_value v, int sign, uint32_t unit, int64_t *us
     picorb_split_float(d, unit, &ip, &part, rest);
     if (!picorb_split_to_us(ip, part, unit, us, ns)) goto range;
     return;
-  }
-  if (!mrb_integer_p(n) && !mrb_bigint_p(n) && mrb_type(n) != MRB_TT_RATIONAL) {
-    if (mrb_nil_p(v) || mrb_string_p(v)) goto error;
-    /* CRuby's Numeric has a to_int, which is to_i, and no to_r */
-    struct RClass *numeric = mrb_class_get_id(mrb, MRB_SYM(Numeric));
-    mrb_sym to_int = MRB_SYM(to_int);
-    if (!mrb_respond_to(mrb, v, to_int)) {
-      if (!mrb_obj_is_kind_of(mrb, v, numeric)) goto error;
-      to_int = MRB_SYM(to_i);
-    }
-    struct RClass *owner = mrb_class(mrb, v);
-    mrb_method_t to_r = mrb_method_search_vm(mrb, &owner, MRB_SYM(to_r));
-    if (!MRB_METHOD_UNDEF_P(to_r) && owner != numeric) {
-      n = mrb_funcall_id(mrb, v, MRB_SYM(to_r), 0);
-    } else {
-      n = mrb_funcall_id(mrb, v, to_int, 0);
-      if (mrb_type(n) == MRB_TT_RATIONAL) goto error;
-    }
-    if (!mrb_integer_p(n) && !mrb_bigint_p(n) && mrb_type(n) != MRB_TT_RATIONAL) goto error;
   }
   if (mrb_type(n) == MRB_TT_RATIONAL) {
     /* as Time.strptime("...", "%Q") passes too */
@@ -216,9 +257,6 @@ number_to_span(mrb_state *mrb, mrb_value v, int sign, uint32_t unit, int64_t *us
 
 range:
   mrb_raise(mrb, E_RANGE_ERROR, "time out of range");
-error:
-  if (mrb_nil_p(v)) mrb_raise(mrb, E_TYPE_ERROR, "can't convert nil into an exact number");
-  mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %T into an exact number", v);
 }
 
 static time_t unixtime_offset = 0;
@@ -325,7 +363,32 @@ offset_arg(mrb_state *mrb, int64_t offset_east)
   return (long)offset_east;
 }
 
-/* the zone argument of Time.new: nil, a String or an Integer offset */
+/* an offset that is no Integer: any other number of whole seconds */
+static long
+offset_from_number(mrb_state *mrb, mrb_value v)
+{
+  const int64_t out_of_range = INT64_MAX;
+  mrb_value n = exact_number(mrb, v);
+  if (mrb_float_p(n)) {
+    double d = (double)mrb_float(n);
+    if (!(-86400.0 < d && d < 86400.0)) return offset_arg(mrb, out_of_range); /* NaN too */
+    if (d == (double)(long)d) return (long)d;
+  }
+  else if (mrb_type(n) == MRB_TT_RATIONAL) {
+    /* it is in lowest terms */
+    mrb_value den = mrb_funcall_id(mrb, n, MRB_SYM(denominator), 0);
+    if (mrb_integer_p(den) && mrb_integer(den) == 1) {
+      return offset_from_number(mrb, mrb_funcall_id(mrb, n, MRB_SYM(numerator), 0));
+    }
+  }
+  else {
+    return offset_arg(mrb, mrb_integer_p(n) ? mrb_integer(n) : out_of_range);
+  }
+  mrb_raise(mrb, E_ARGUMENT_ERROR, "a fraction of a second in utc_offset is not supported");
+  return 0;
+}
+
+/* the zone argument of Time.new: nil, a String or an offset in seconds */
 static void
 zone_arg(mrb_state *mrb, mrb_value zone, bool *utc, bool *fixed, long *offset_east)
 {
@@ -346,6 +409,11 @@ zone_arg(mrb_state *mrb, mrb_value zone, bool *utc, bool *fixed, long *offset_ea
       return;
     }
   }
+  else {
+    *fixed = true;
+    *offset_east = offset_from_number(mrb, zone);
+    return;
+  }
   mrb_raisef(mrb, E_ARGUMENT_ERROR, "\"+HH:MM\", \"-HH:MM\", \"UTC\" or \"A\"..\"I\",\"K\"..\"Z\" expected for utc_offset: %v", zone);
 }
 
@@ -355,18 +423,13 @@ zone_arg(mrb_state *mrb, mrb_value zone, bool *utc, bool *fixed, long *offset_ea
  * offset. nil: the time has none. */
 #define ZONE_OBJECT(time) mrb_iv_get(mrb, time, MRB_SYM(zone))
 
-/* whether a zone argument is to be a zone object, not a name or an offset */
+/* whether a zone argument is a zone object, which has the method, and not a
+ * name or an offset */
 static bool
-zone_object_p(mrb_state *mrb, mrb_value zone)
+zone_object_p(mrb_state *mrb, mrb_value zone, mrb_sym method)
 {
-  if (mrb_nil_p(zone) || mrb_string_p(zone) || mrb_symbol_p(zone) || mrb_integer_p(zone)) return false;
-  return !mrb_obj_is_kind_of(mrb, zone, mrb_class_get_id(mrb, MRB_SYM(Numeric)));
-}
-
-static mrb_noreturn void
-not_a_zone(mrb_state *mrb, mrb_value zone)
-{
-  mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %T into an exact number", zone);
+  if (mrb_nil_p(zone) || mrb_string_p(zone) || mrb_symbol_p(zone) || number_p(zone)) return false;
+  return answers_p(mrb, zone, method);
 }
 
 /* What a zone object's method makes of so many seconds, which it gets as a
@@ -417,23 +480,21 @@ time_drop_zone_object(mrb_state *mrb, mrb_value time)
   if (!mrb_nil_p(ZONE_OBJECT(time))) mrb_iv_remove(mrb, time, MRB_SYM(zone));
 }
 
-/* the same instant in a zone object; false if it cannot tell the local time */
-static bool
+/* the same instant in a zone object, which has utc_to_local */
+static void
 time_enter_zone(mrb_state *mrb, mrb_value time, mrb_value zone)
 {
-  if (!mrb_respond_to(mrb, zone, MRB_SYM(utc_to_local))) return false;
   int64_t sec = us_to_sec(time_data(mrb, time)->unixtime_us);
   long offset_east = offset_arg(mrb, ask_zone(mrb, zone, MRB_SYM(utc_to_local), sec) - sec);
   mrb_iv_set(mrb, time, MRB_SYM(zone), zone);
   time_set_offset(time_data(mrb, time), false, true, offset_east);
-  return true;
 }
 
-/* A UTC time becomes the one with the same fields in a zone object */
+/* A UTC time becomes the one with the same fields in a zone object, which
+ * has local_to_utc */
 static void
 time_from_wall_clock(mrb_state *mrb, mrb_value time, mrb_value zone)
 {
-  if (!mrb_respond_to(mrb, zone, MRB_SYM(local_to_utc))) not_a_zone(mrb, zone);
   PICORB_TIME *data = time_data(mrb, time);
   int64_t wall = us_to_sec(data->unixtime_us);
   long offset_east = offset_arg(mrb, wall - ask_zone(mrb, zone, MRB_SYM(local_to_utc), wall));
@@ -446,8 +507,8 @@ time_from_wall_clock(mrb_state *mrb, mrb_value time, mrb_value zone)
 static void
 time_set_zone(mrb_state *mrb, mrb_value time, mrb_value zone)
 {
-  if (zone_object_p(mrb, zone)) {
-    if (!time_enter_zone(mrb, time, zone)) not_a_zone(mrb, zone);
+  if (zone_object_p(mrb, zone, MRB_SYM(utc_to_local))) {
+    time_enter_zone(mrb, time, zone);
     return;
   }
   bool utc, fixed;
@@ -475,7 +536,7 @@ fraction_arg(mrb_state *mrb, mrb_value v, uint32_t unit, int64_t *us, int *ns)
 
 /* A month argument: a number, or its name of three letters as CRuby
  * takes ("Nov", "nov"); anything else goes through Integer() */
-static int
+static mrb_int
 month_arg(mrb_state *mrb, mrb_value v)
 {
   if (mrb_string_p(v) && RSTRING_LEN(v) == 3) {
@@ -516,7 +577,7 @@ time_from_fields(mrb_state *mrb, mrb_value klass, mrb_value *argv, mrb_int argc,
   int64_t usec_extra = 0;
   int ns_extra = 0;
   if (argc == 7) {
-    if (with_zone && zone_object_p(mrb, argv[6])) {
+    if (with_zone && zone_object_p(mrb, argv[6], MRB_SYM(local_to_utc))) {
       zone_object = argv[6];
       utc = true;
     }
@@ -529,36 +590,38 @@ time_from_fields(mrb_state *mrb, mrb_value klass, mrb_value *argv, mrb_int argc,
   argc = nfields;
 
   struct tm tm = {0};
-  tm.tm_year = Integer(argv[0]) - 1900;
+  int64_t year = Integer(argv[0]);
+  if (year < (int64_t)INT_MIN + 1900 || (int64_t)INT_MAX + 1900 < year) mrb_raise(mrb, E_RANGE_ERROR, "time out of range");
+  tm.tm_year = (int)(year - 1900);
 
-  if (1 < argc) {
-    int mon = month_arg(mrb, argv[1]);
+  if (1 < argc && !mrb_nil_p(argv[1])) {
+    mrb_int mon = month_arg(mrb, argv[1]);
     if (mon < 1 || 12 < mon) mrb_raise(mrb, E_ARGUMENT_ERROR, "mon out of range");
-    tm.tm_mon = mon - 1;
+    tm.tm_mon = (int)mon - 1;
   } else {
     tm.tm_mon = 0;
   }
 
-  if (2 < argc) {
-    int mday = Integer(argv[2]);
+  if (2 < argc && !mrb_nil_p(argv[2])) {
+    mrb_int mday = Integer(argv[2]);
     if (mday < 1 || 31 < mday) mrb_raise(mrb, E_ARGUMENT_ERROR, "mday out of range");
-    tm.tm_mday = mday;
+    tm.tm_mday = (int)mday;
   } else {
     tm.tm_mday = 1;
   }
 
-  if (3 < argc) {
-    int hour = Integer(argv[3]);
+  if (3 < argc && !mrb_nil_p(argv[3])) {
+    mrb_int hour = Integer(argv[3]);
     if (hour < 0 || 23 < hour) mrb_raise(mrb, E_ARGUMENT_ERROR, "hour out of range");
-    tm.tm_hour = hour;
+    tm.tm_hour = (int)hour;
   } else {
     tm.tm_hour = 0;
   }
 
-  if (4 < argc) {
-    int min = Integer(argv[4]);
+  if (4 < argc && !mrb_nil_p(argv[4])) {
+    mrb_int min = Integer(argv[4]);
     if (min < 0 || 59 < min) mrb_raise(mrb, E_ARGUMENT_ERROR, "min out of range");
-    tm.tm_min = min;
+    tm.tm_min = (int)min;
   } else {
     tm.tm_min = 0;
   }
@@ -613,7 +676,7 @@ time_from_string(mrb_state *mrb, mrb_value klass, mrb_value str, mrb_value in_zo
   }
   nsec = picorb_cut_nsec(nsec, digits);
   bool fixed = has_zone && !utc;
-  bool in_object = !has_zone && zone_object_p(mrb, in_zone);
+  bool in_object = !has_zone && zone_object_p(mrb, in_zone, MRB_SYM(local_to_utc));
   if (in_object) utc = true;
   else if (!has_zone && !mrb_nil_p(in_zone)) zone_arg(mrb, in_zone, &utc, &fixed, &offset_east);
   mrb_value time = new_from_tm(mrb, klass, &tm, utc, fixed, offset_east, false, nsec / 1000, nsec % 1000);
@@ -935,7 +998,7 @@ mrb_isdst(mrb_state *mrb, mrb_value self)
   PICORB_TIME *data = time_data(mrb, self);
   mrb_value zone = ZONE_OBJECT(self);
   if (!mrb_nil_p(zone)) {
-    return mrb_bool_value(mrb_respond_to(mrb, zone, MRB_SYM_Q(dst)) &&
+    return mrb_bool_value(answers_p(mrb, zone, MRB_SYM_Q(dst)) &&
                           mrb_test(mrb_funcall_id(mrb, zone, MRB_SYM_Q(dst), 1, self)));
   }
   return mrb_bool_value(data->tm.tm_isdst > 0);
@@ -1164,7 +1227,10 @@ time_plus_unit(mrb_state *mrb, mrb_value self, mrb_value number, int sign, uint3
   add_span(mrb, &us, &ns, add_usec(mrb, data->unixtime_us, -(int64_t)unixtime_offset * USEC), data->ns, 0);
   mrb_value time = new_from_unixtime_us_like(mrb, self, us, ns, data);
   mrb_value zone = ZONE_OBJECT(self);
-  if (!mrb_nil_p(zone) && !time_enter_zone(mrb, time, zone)) time_set_offset(time_data(mrb, time), false, false, 0);
+  if (!mrb_nil_p(zone)) {
+    if (answers_p(mrb, zone, MRB_SYM(utc_to_local))) time_enter_zone(mrb, time, zone);
+    else time_set_offset(time_data(mrb, time), false, false, 0);
+  }
   return time;
 }
 

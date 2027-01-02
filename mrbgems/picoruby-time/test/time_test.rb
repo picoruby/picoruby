@@ -510,6 +510,132 @@ class TimeTest < Picotest::Test
     assert_equal [2, 500_000], [Time.at(TimeTestExact.new).to_i, Time.at(TimeTestExact.new).usec]
   end
 
+  # Forwards to a number and says so by respond_to_missing? alone
+  class TimeTestProxy
+    def initialize(number)
+      @number = number
+    end
+
+    def respond_to_missing?(name, include_private = false) = @number.respond_to?(name)
+
+    def method_missing(name, *args) = @number.__send__(name, *args)
+  end if RUBY_ENGINE == "mruby"
+
+  class TimeTestOwnRespondTo
+    def respond_to?(name) = name == :to_int
+
+    def to_int = 5
+  end
+
+  def test_a_number_with_a_respond_to_of_its_own
+    return unless RUBY_ENGINE == "mruby"
+    assert_equal 5, Time.at(TimeTestOwnRespondTo.new).to_i
+  end
+
+  def test_a_number_by_respond_to_missing
+    return unless RUBY_ENGINE == "mruby"
+    t = Time.at(100)
+    n = TimeTestProxy.new(5)
+    assert_equal 105, (t + n).to_i
+    assert_equal 95, (t - n).to_i
+    assert_equal 5, Time.at(n).to_i
+    assert_equal 5, Time.at(0, n).usec
+    assert_equal 5000, Time.at(0, n, :millisecond).usec
+    assert_equal [5, 5, 5, 5, 5, 5], Time.utc(n, n, n, n, n, n).to_a[0, 6]
+    assert_raise(TypeError) { t + TimeTestProxy.new("5") }
+    assert_raise(TypeError) { Time.utc(TimeTestProxy.new("5")) }
+    n = TimeTestProxy.new(1.5)
+    assert_equal 1, Time.utc(2000, 1, n).day
+    # with or without Rational in the build
+    assert_equal [101, 500_000], [(t + n).to_i, (t + n).usec]
+    assert_equal [98, 500_000], [(t - n).to_i, (t - n).usec]
+  end
+
+  class TimeTestIntegerP
+    def integer? = true
+  end
+
+  # 2**32 + 1 does not become 1
+  def test_a_field_past_32_bits
+    return unless RUBY_ENGINE == "mruby"
+    big = 4294967297.0
+    error = begin
+      Time.utc(2000, big)
+      nil
+    rescue ArgumentError, RangeError => e   # RangeError with Integers of 32 bits
+      e
+    end
+    assert_true !error.nil?
+    return if error.is_a?(RangeError)
+    assert_raise(ArgumentError) { Time.utc(2000, 1, big) }
+    assert_raise(ArgumentError) { Time.utc(2000, 1, 1, big) }
+    assert_raise(ArgumentError) { Time.utc(2000, 1, 1, 0, big) }
+    assert_raise(RangeError) { Time.utc(big + 1999) }
+  end
+
+  def test_string_fields_past_32_bits
+    return unless RUBY_ENGINE == "mruby"
+    ["4294967297", "18446744073709551617", "99999999999999999999999999"].each do |big|
+      assert_raise(ArgumentError) { Time.utc(2000, big) }
+      assert_raise(ArgumentError) { Time.utc(2000, 1, big) }
+      assert_raise(ArgumentError) { Time.utc(2000, 1, 1, big) }
+      assert_raise(ArgumentError) { Time.utc(2000, 1, 1, 0, big) }
+      assert_raise(ArgumentError) { Time.utc(2000, "-" + big) }
+    end
+    ["", "-", "+", "_1", "1_", "1x"].each do |s|
+      assert_raise(ArgumentError) { Time.utc(2000, s) }
+    end
+    assert_equal 12, Time.utc(2000, "+1_2").month
+    assert_equal(-5, Time.utc("-5", 1).year)
+    assert_equal 9, Time.utc(2000, "09").month
+  end
+
+  def test_an_offset_by_any_number
+    return unless RUBY_ENGINE == "mruby"
+    numbers = [3600, 3600.0, TimeTestProxy.new(3600)]
+    numbers << Rational(3600) if Object.const_defined?(:Rational) && respond_to?(:Rational, true)
+    numbers.each do |n|
+      assert_equal 3600, Time.at(0, in: n).utc_offset
+      assert_equal 3600, Time.now(in: n).utc_offset
+      assert_equal 3600, Time.new(2000, 1, 1, 0, 0, 0, n).utc_offset
+      assert_equal 3600, Time.new(2000, in: n).utc_offset
+      assert_equal 3600, Time.new("2000-01-01 00:00:00", in: n).utc_offset
+      assert_equal 3600, Time.at(0).getlocal(n).utc_offset
+      assert_equal 3600, Time.at(0).localtime(n).utc_offset
+    end
+    assert_equal 5, Time.at(0, in: TimeTestInt.new).utc_offset
+    assert_equal(-3600, Time.at(0, in: -3600.0).utc_offset)
+    assert_raise(ArgumentError) { Time.at(0, in: 86400.0) }
+    assert_raise(ArgumentError) { Time.at(0, in: 2_000_000_000.0) }
+    # CRuby keeps the fraction of an offset; this Time has whole seconds
+    assert_raise(ArgumentError) { Time.at(0, in: 3600.5) }
+    assert_raise(ArgumentError) { Time.at(0, in: TimeTestProxy.new(3600.5)) }
+    assert_equal 3600, Time.at(0, in: TimeTestProxy.new(3600.0)).utc_offset
+    assert_raise(ArgumentError) { Time.at(0, in: 1e-30) }
+    assert_raise(ArgumentError) { Time.at(0, in: 1e20) }
+    assert_raise(TypeError) { Time.at(0, in: TimeTestToI.new) }
+    assert_raise(TypeError) { Time.at(0, in: true) }
+  end
+
+  def test_fields_by_any_number
+    return unless RUBY_ENGINE == "mruby"
+    assert_equal [6, 5, 4, 3, 2, 2000], Time.utc(2000.75, 2.75, 3.75, 4.75, 5.75, 6).to_a[0, 6]
+    n = TimeTestInt.new
+    assert_equal [5, 5, 5, 5, 5, 5], Time.utc(n, n, n, n, n, n).to_a[0, 6]
+    # the first month or day, and the hour or minute 0
+    assert_equal [6, 0, 0, 1, 1, 2000], Time.utc(2000, nil, nil, nil, nil, 6).to_a[0, 6]
+    assert_raise(TypeError) { Time.utc(nil) }
+    assert_raise(TypeError) { Time.utc(2000, TimeTestToI.new) }
+    assert_raise(TypeError) { Time.utc(2000, TimeTestBadInt.new) }
+    assert_raise(RangeError) { Time.utc(2000, 0.0 / 0.0) }
+    assert_raise(ArgumentError) { Time.utc(2000, 1, 32.5) }
+    # integer? without to_i is no number
+    assert_raise(TypeError) { Time.utc(TimeTestIntegerP.new) }
+    assert_raise(TypeError) { Time.at(TimeTestIntegerP.new) }
+    return unless Object.const_defined?(:Rational) && respond_to?(:Rational, true)
+    assert_equal [0, 0, 0, 1, 2, 2000], Time.utc(2000, Rational(11, 4)).to_a[0, 6]
+  end
+
   def test_what_is_no_number_is_a_type_error
     t = Time.at(100)
     assert_raise(TypeError) { t + nil }
@@ -756,6 +882,34 @@ class TimeTest < Picotest::Test
     assert_equal [1, 0, 3600, 0], z.asked
     Time.new(2000, 1, 1, 5, 0, 0.5, z)
     assert_equal [5, 0, 946702800, 0], z.asked
+  end
+
+  # as a delegator has the methods of its zone
+  class ForwardedZone
+    def respond_to_missing?(name, include_private = false)
+      name == :utc_to_local || name == :local_to_utc || name == :dst? || name == :abbr
+    end
+
+    def method_missing(name, time)
+      case name
+      when :utc_to_local then time + 3600
+      when :local_to_utc then time - 3600
+      when :dst? then true
+      else "FWD"
+      end
+    end
+  end if RUBY_ENGINE == "mruby"
+
+  def test_a_zone_object_by_respond_to_missing
+    return unless RUBY_ENGINE == "mruby"
+    zone = ForwardedZone.new
+    assert_equal 3600, Time.at(0, in: zone).utc_offset
+    t = Time.new(2000, 1, 1, 0, 0, 0, zone)
+    assert_equal [3600, 0], [t.utc_offset, t.hour]
+    assert_equal zone, t.zone
+    assert_true t.dst?
+    assert_true t.isdst
+    assert_equal "FWD", t.strftime("%Z")
   end
 
   def test_not_a_zone_object
