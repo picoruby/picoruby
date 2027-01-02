@@ -66,6 +66,76 @@ class DateParseTest < Picotest::Test
     assert_equal({hour: 10, min: 20}, Date._parse("10:20"))
   end
 
+  # as JavaScript's Date#toString writes it
+  def test_parse_comment_after_the_zone
+    h = {wday: 1, hour: 1, min: 2, sec: 3, zone: "GMT-0700", offset: -25200, year: 2012, mon: 5, mday: 28}
+    assert_equal(h, Date._parse("Mon May 28 2012 01:02:03 GMT-0700 (PDT)"))
+    assert_equal(h, Date._parse("Mon May 28 2012 01:02:03 GMT-0700 (Pacific Daylight Time)"))
+    assert_equal(h, Date._parse("Mon May 28 2012 01:02:03 GMT-0700 (北米太平洋夏時間)"))
+    # CRuby takes this one for a day of the week
+    assert_equal({}, Date._parse("2012-05-28 10:20 +0900 (Mon)"))
+  end
+
+  # as Rails' TimeWithZone#inspect writes it
+  def test_parse_zone_name_with_its_offset
+    h = {wday: 5, hour: 19, min: 0, sec: 0, zone: "EST", offset: -18000, year: 1999, mon: 12, mday: 31}
+    assert_equal(h, Date._parse("Fri, 31 Dec 1999 19:00:00 EST -05:00"))
+    assert_equal(h, Date._parse("Fri, 31 Dec 1999 19:00:00 EST -0500"))
+    # another offset than that of the name
+    assert_equal({}, Date._parse("1999-12-31 19:00:00 EST -06:00"))
+    assert_equal({}, Date._parse("1999-12-31 19:00:00 FOO -05:00"))
+    # neither is an offset
+    assert_equal({}, Date._parse("1999-12-31 19:00:00 FOO -24:00"))
+  end
+
+  def test_parse_year_month_name_and_day
+    h = {year: 2012, mon: 5, mday: 28}
+    ["2012-May-28", "2012 May 28th", "2012/may/28", "May-28-2012", "May/28/2012", "28/May/2012"].each do |s|
+      assert_equal(h, Date._parse(s))
+    end
+    assert_equal({hour: 10, min: 20, year: 2012, mon: 5, mday: 28}, Date._parse("2012-May-28 10:20"))
+    assert_equal({year: 2012, mon: 5}, Date._parse("May-2012"))
+    assert_equal({}, Date._parse("2012-Foo-28"))
+  end
+
+  def test_parse_day_month_and_year_in_numbers
+    h = {year: 2012, mon: 5, mday: 28}
+    ["28/5/2012", "28.05.2012", "28. 5. 2012", "28. 5.2012", "28.5. 2012", "28-5-2012",
+     "2012.5.28", "2012. 5. 28"].each do |s|
+      assert_equal(h, Date._parse(s))
+    end
+    # the day is first whatever the numbers are
+    assert_equal({year: 2012, mon: 28, mday: 5}, Date._parse("5/28/2012"))
+    assert_equal({year: -2011, mon: 5, mday: 28}, Date._parse("28.5.2012 BC"))
+    assert_equal({hour: 10, min: 20, year: 2012, mon: 5, mday: 28}, Date._parse("28.05.2012, 10:20"))
+    # which of these is the year is a guess
+    assert_equal({}, Date._parse("28.5.12"))
+    assert_equal({}, Date._parse("28.5/2012"))
+  end
+
+  def test_parse_month_name_alone
+    assert_equal({mon: 2}, Date._parse("Feb"))
+    assert_equal({mon: 9}, Date._parse("sept."))
+    assert_equal({hour: 10, min: 20, mon: 2}, Date._parse("February 10:20"))
+    assert_equal({}, Date._parse("Marching"))
+  end
+
+  def test_parse_hours_with_h
+    assert_equal({hour: 10}, Date._parse("10h"))
+    assert_equal({hour: 10, min: 20}, Date._parse("10h20"))
+    assert_equal({hour: 10, min: 20, sec: 30}, Date._parse("10h 20m 30s"))
+    assert_equal({hour: 22, min: 20}, Date._parse("10h 20m pm"))
+    assert_equal({hour: 10, min: 20, zone: "JST", offset: 32400, year: 2012, mon: 5, mday: 28},
+                 Date._parse("2012-05-28 10h 20m JST"))
+    assert_equal({hour: 10, min: 20, zone: "+09:00", offset: 32400}, Date._parse("10h 20m +09:00"))
+    assert_equal({hour: 10, min: 20, zone: "H", offset: 28800}, Date._parse("10:20 H"))
+    # the numbers of a date after it are no minutes
+    assert_equal({hour: 10, year: 2012, mon: 5, mday: 28}, Date._parse("10h 28/5/2012"))
+    assert_equal({hour: 10, year: 2012, mon: 5, mday: 28}, Date._parse("10h 28 May 2012"))
+    assert_equal({}, Date._parse("10 hello"))
+    assert_equal({}, Date._parse("10h 30s"))
+  end
+
   def test_parse_of_something_else
     assert_equal({}, Date._parse("nonsense"))
     assert_raise(Date::Error) { Date.parse("nonsense") }

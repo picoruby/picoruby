@@ -70,10 +70,16 @@ class Date
   ZONE_PATTERN: String
   PARSE_COMPACT: Regexp
   PARSE_TIME: Regexp
+  PARSE_HOURS: Regexp
+  PARSE_ZONE_OFFSET: Regexp
+  PARSE_COMMENT: Regexp
   PARSE_WDAY: Regexp
   PARSE_YMD: Regexp
+  PARSE_DMY4: Regexp
   PARSE_DMY: Regexp
   PARSE_MDY: Regexp
+  PARSE_MDY4: Regexp
+  PARSE_YMD_NAME: Regexp
   PARSE_MY: Regexp
   PARSE_WEEK: Regexp
   PARSE_YDAY: Regexp

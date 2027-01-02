@@ -79,22 +79,27 @@ t.new_offset(0).to_s    # => "2024-01-15T14:30:00+00:00"
 `Date._parse` reads a day of the week, a date and a time with a zone, each
 of them optional, and answers the Hash CRuby's does. The dates are:
 
-- `2024-01-15`, `2024-1-5`, `2024/1/5`, `20240115`
-- `15 Jan 2024`, `15-Jan-2024`, `15th January, 2024`, `Jan 15, 2024`, in any
-  case; `15 Jan`, `Jan 15` (this year) and `January 2024`
+- `2024-01-15`, `2024-1-5`, `2024/1/5`, `2024.1.5`, `20240115`
+- `15/1/2024`, `15.1.2024`, `15-1-2024`: the day first, also in `1/2/2024`
+- `15 Jan 2024`, `15-Jan-2024`, `15th January, 2024`, `Jan 15, 2024`,
+  `2024-Jan-15`, in any case; `15 Jan`, `Jan 15` (this year), `January 2024`
+  and `January`
 - `2024-W03-1`, `2024-W03` and `2024-015` (the day of the year), without a
   time
 
-The times are `10:20`, `10:20:30`, `10:20:30.5`, `10:20 PM` and `10pm`, after
+The times are `10:20`, `10:20:30`, `10:20:30.5`, `10:20 PM`, `10pm`, `10h` and
+`10h 20m 30s`, after
 the date (a space or `T` between them), before it, or within it as asctime
 and date(1) write it (`Sun Jan 14 10:20:30 JST 2024`). `20240115T102030Z` and
 `20240115102030` are read too. The zones are `Z`, `+09`, `+0900`, `+09:00`,
 `GMT+9`, a military letter and the usual abbreviations (`JST`, `EST`, `CEST`
 and others). As in CRuby, an unknown name has no offset, and a DateTime takes
-it as UTC; names such as `Eastern Standard Time` are not known.
+it as UTC; names such as `Eastern Standard Time` are not known. After the
+zone, its own offset (`JST +09:00`) and a comment (`GMT+0900 (JST)`, as
+JavaScript writes) are skipped.
 
 This is not the whole of CRuby's heuristic parser. For any other string, such
-as `2024-Jan-15`, `15Jan2024`, `24-01-15`, `15.1.2024`, `H31.04.30` or one
+as `15`, `15Jan2024`, `24-01-15`, `15.1.24`, `H31.04.30` or one
 with other words in it, `_parse` answers `{}`, and `Date.parse` raises
 `Date::Error`.
 
