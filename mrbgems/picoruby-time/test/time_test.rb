@@ -837,6 +837,56 @@ class TimeTest < Picotest::Test
     assert_equal("Tue Mar  4 05:06:07 2025", t.asctime)
   end
 
+  # with a TZ, where the platform knows its two offsets, in January and July
+  def with_tz(tz, january, july)
+    saved = ENV["TZ"]
+    ENV["TZ"] = tz
+    unless Time.local(2005, 1, 1).utc_offset == january && Time.local(2005, 7, 1).utc_offset == july
+      skip "the platform does not read this TZ"
+    end
+    yield
+  ensure
+    if saved
+      ENV["TZ"] = saved
+    else
+      ENV.delete("TZ")
+    end
+    # mktime() has the C library read TZ again
+    Time.local(2005, 7, 1)
+  end
+
+  def test_an_hour_that_comes_twice
+    with_tz("EST5EDT,M4.1.0,M10.5.0", -18000, -14400) do
+      # standard time, as in CRuby
+      assert_equal 1130652000, Time.local(2005, 10, 30, 1, 0, 0).to_i
+      assert_equal 1130655599, Time.new(2005, 10, 30, 1, 59, 59).to_i
+      assert_equal(-18000, Time.new(2005, 10, 30, 1, 0, 0).utc_offset)
+      assert_equal 1130655600, Time.local(2005, 10, 30, 2, 0, 0).to_i
+      assert_equal 1130648399, Time.local(2005, 10, 30, 0, 59, 59).to_i
+      # unless the 9th of ten arguments says it is daylight saving time
+      assert_equal 1130648400, Time.local(0, 0, 1, 30, 10, 2005, nil, nil, true, nil).to_i
+      assert_equal 1130652000, Time.local(0, 0, 1, 30, 10, 2005, nil, nil, false, nil).to_i
+      assert_equal 1130652000, Time.local(0, 0, 1, 30, 10, 2005, nil, nil, nil, nil).to_i
+      # which changes no other time
+      assert_equal 1120194000, Time.local(0, 0, 1, 1, 7, 2005, nil, nil, false, nil).to_i
+      assert_equal 1104559200, Time.local(0, 0, 1, 1, 1, 2005, nil, nil, true, nil).to_i
+      # an hour that is skipped
+      assert_equal 1112513400, Time.local(2005, 4, 3, 2, 30, 0).to_i
+      assert_equal 1112513400, Time.local(0, 30, 2, 3, 4, 2005, nil, nil, false, nil).to_i
+      # there and back
+      t = Time.at(1130648400)
+      assert_equal t.to_i, Time.local(t.sec, t.min, t.hour, t.day, t.mon, t.year, nil, nil, t.isdst, nil).to_i
+    end
+  end
+
+  def test_half_an_hour_that_comes_twice
+    # Lord Howe Island: 10:30 east of UTC, 11:00 in the summer
+    with_tz("<+1030>-10:30<+11>-11,M10.5.0,M3.5.0", 39600, 37800) do
+      assert_equal 1111850100, Time.local(2005, 3, 27, 1, 45, 0).to_i
+      assert_equal 1111848300, Time.local(0, 45, 1, 27, 3, 2005, nil, nil, true, nil).to_i
+    end
+  end
+
   def test_arithmetic_keeps_the_zone
     t = Time.utc(2025, 3, 4, 5, 6, 7)
     assert_true((t + 60).utc?)

@@ -166,9 +166,10 @@ new_from_unixtime_us(struct VM *vm, mrbc_value v[], mrbc_int_t unixtime_us, int 
 }
 
 /* A Time from fields: local, UTC, or at a fixed offset. The tm is
- * recomputed from the unixtime so wday and yday are right. */
+ * recomputed from the unixtime so wday and yday are right. dst picks the
+ * first of two local times with the same fields. */
 inline static mrbc_value
-new_from_tm(struct VM *vm, mrbc_value v[], struct tm *tm, bool utc, bool fixed, long offset_east)
+new_from_tm(struct VM *vm, mrbc_value v[], struct tm *tm, bool utc, bool fixed, long offset_east, bool dst)
 {
   mrbc_value value = mrbc_instance_new(vm, v->cls, sizeof(PICORB_TIME));
   PICORB_TIME *data = (PICORB_TIME *)value.instance->data;
@@ -176,11 +177,7 @@ new_from_tm(struct VM *vm, mrbc_value v[], struct tm *tm, bool utc, bool fixed, 
   if (utc || fixed) {
     unixtime = (time_t)(picorb_timegm(tm) - (utc ? 0 : offset_east));
   } else {
-    tm->tm_isdst = -1;
-    unixtime = mktime(tm);
-#if !defined(PICORB_PLATFORM_POSIX)
-    unixtime += ENV_get_timezone_offset();
-#endif
+    unixtime = picorb_local_unixtime(tm, dst);
   }
   data->unixtime_us = (mrbc_int_t)unixtime * USEC;
   data->ns = 0;
@@ -230,7 +227,9 @@ time_from_fields(struct VM *vm, mrbc_value v[], int argc, bool utc, bool with_zo
 {
   /* the 10-argument form of Time.local and Time.utc is the order of
    * Time#to_a: sec, min, hour, mday, mon, year, wday, yday, isdst, zone */
+  bool dst = false;
   if (!with_zone && argc == 10) {
+    dst = v[9].tt != MRBC_TT_NIL && v[9].tt != MRBC_TT_FALSE;
     /* the six fields go back into v[1..6], reversed; v stays the frame
      * so SET_RETURN still writes the caller's register */
     mrbc_value fields[6];
@@ -325,7 +324,7 @@ time_from_fields(struct VM *vm, mrbc_value v[], int argc, bool utc, bool with_zo
       ns = ns_extra;
     }
   } else tm.tm_sec = 0;
-  mrbc_value time = new_from_tm(vm, v, &tm, utc, fixed, offset_east);
+  mrbc_value time = new_from_tm(vm, v, &tm, utc, fixed, offset_east, dst);
   PICORB_TIME *data = (PICORB_TIME *)time.instance->data;
   data->unixtime_us += usec;
   data->ns = (uint16_t)ns;
@@ -399,7 +398,7 @@ time_from_string(struct VM *vm, mrbc_value v[], const mrbc_value *str, const mrb
   nsec = picorb_cut_nsec(nsec, digits);
   bool fixed = has_zone && !utc;
   if (!has_zone && in_zone && !zone_arg(vm, in_zone, &utc, &fixed, &offset_east)) return;
-  mrbc_value time = new_from_tm(vm, v, &tm, utc, fixed, offset_east);
+  mrbc_value time = new_from_tm(vm, v, &tm, utc, fixed, offset_east, false);
   PICORB_TIME *data = (PICORB_TIME *)time.instance->data;
   data->unixtime_us += nsec / 1000;
   data->ns = (uint16_t)(nsec % 1000);

@@ -47,6 +47,12 @@ the fields; `zone` is `"UTC"`, the platform's abbreviation for a local
 time, or nil for a fixed offset. `Time.at` takes a Time, a Float or a second
 argument in `:millisecond`, `:usec` or `:nsec`, and `in:` for the zone.
 
+A local time that comes twice, where the clocks go back, is the later one, in
+standard time. The form of `Time.local` with ten arguments, the order of
+`to_a`, takes the first one if its ninth, `isdst`, is true. This is for POSIX
+platforms: boards have no such change of the clocks, and on Windows the C
+library decides and `isdst` is not used.
+
 On the mruby VM the zone, in `Time.new`, `Time.at`, `Time.now`, `localtime`
 and `getlocal`, can also be an object with `utc_to_local` and `local_to_utc`,
 such as a `TZInfo::Timezone`. The Time keeps it: `zone` returns it, `+`, `-`
