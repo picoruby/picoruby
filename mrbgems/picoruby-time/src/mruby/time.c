@@ -291,19 +291,16 @@ sec_to_us(mrb_state *mrb, int64_t sec)
 
 /* A Time from fields: local (zone NULL), UTC, or at a fixed offset
  * given as a zone argument, plus usec and ns, the fraction of the second.
+ * dst picks the first of two local times with the same fields.
  * The tm is recomputed from the unixtime so wday and yday are right. */
 static mrb_value
-new_from_tm(mrb_state *mrb, mrb_value klass, struct tm *tm, bool utc, bool fixed, long offset_east, int64_t usec, int ns)
+new_from_tm(mrb_state *mrb, mrb_value klass, struct tm *tm, bool utc, bool fixed, long offset_east, bool dst, int64_t usec, int ns)
 {
   time_t unixtime;
   if (utc || fixed) {
     unixtime = (time_t)(picorb_timegm(tm) - (utc ? 0 : offset_east));
   } else {
-    tm->tm_isdst = -1;
-    unixtime = mktime(tm);
-#if !defined(PICORB_PLATFORM_POSIX)
-    unixtime += ENV_get_timezone_offset();
-#endif
+    unixtime = picorb_local_unixtime(tm, dst);
   }
   /* the first second a Time can be in has not its start */
   int first = (int64_t)unixtime < INT64_MIN / USEC;
@@ -500,7 +497,9 @@ time_from_fields(mrb_state *mrb, mrb_value klass, mrb_value *argv, mrb_int argc,
   /* the 10-argument form of Time.local and Time.utc is the order of
    * Time#to_a: sec, min, hour, mday, mon, year, wday, yday, isdst, zone */
   mrb_value reordered[6];
+  bool dst = false;
   if (!with_zone && argc == 10) {
+    dst = mrb_test(argv[8]);
     for (int i = 0; i < 6; i++) reordered[i] = argv[5 - i];
     argv = reordered;
     argc = 6;
@@ -586,7 +585,7 @@ time_from_fields(mrb_state *mrb, mrb_value klass, mrb_value *argv, mrb_int argc,
   } else {
     tm.tm_sec = 0;
   }
-  mrb_value time = new_from_tm(mrb, klass, &tm, utc, fixed, offset_east, usec, ns);
+  mrb_value time = new_from_tm(mrb, klass, &tm, utc, fixed, offset_east, dst, usec, ns);
   if (!mrb_nil_p(zone_object)) time_from_wall_clock(mrb, time, zone_object);
 
   return time;
@@ -617,7 +616,7 @@ time_from_string(mrb_state *mrb, mrb_value klass, mrb_value str, mrb_value in_zo
   bool in_object = !has_zone && zone_object_p(mrb, in_zone);
   if (in_object) utc = true;
   else if (!has_zone && !mrb_nil_p(in_zone)) zone_arg(mrb, in_zone, &utc, &fixed, &offset_east);
-  mrb_value time = new_from_tm(mrb, klass, &tm, utc, fixed, offset_east, nsec / 1000, nsec % 1000);
+  mrb_value time = new_from_tm(mrb, klass, &tm, utc, fixed, offset_east, false, nsec / 1000, nsec % 1000);
   if (in_object) time_from_wall_clock(mrb, time, in_zone);
   return time;
 }

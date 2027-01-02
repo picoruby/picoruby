@@ -53,6 +53,14 @@ mrb_env_s_new(mrb_state *mrb, mrb_value klass)
   return self;
 }
 
+/* remove the variable; the C library reads TZ again only when told */
+static void
+env_unset(const char *name)
+{
+  ENV_unsetenv(name);
+  if (strcmp(name, "TZ") == 0) tzset();
+}
+
 /* ENV[key] = value; nil for value removes the variable, as in CRuby */
 static mrb_value
 mrb_env_aset(mrb_state *mrb, mrb_value self)
@@ -63,7 +71,7 @@ mrb_env_aset(mrb_state *mrb, mrb_value self)
   ENV *env = (ENV *)mrb_data_get_ptr(mrb, self, &mrb_env_type);
   if (mrb_nil_p(value)) {
     mrb_hash_delete_key(mrb, env->hash, key);
-    ENV_unsetenv(RSTRING_PTR(key));
+    env_unset(RSTRING_PTR(key));
     return mrb_nil_value();
   }
   if (!mrb_string_p(value)) {
@@ -96,7 +104,7 @@ mrb_env_delete(mrb_state *mrb, mrb_value self)
   mrb_get_args(mrb, "S", &key);
   ENV *env = (ENV *)mrb_data_get_ptr(mrb, self, &mrb_env_type);
   value = mrb_hash_delete_key(mrb, env->hash, key);
-  ENV_unsetenv(RSTRING_PTR(key));
+  env_unset(RSTRING_PTR(key));
   return value;
 }
 

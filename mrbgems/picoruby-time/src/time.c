@@ -35,6 +35,8 @@ static void
 picorb_time_fields(time_t unixtime, bool utc, bool fixed, long offset_east,
                    struct tm *tm, long *timezone_west)
 {
+  /* they stay as they are for a time the C library has no fields for */
+  memset(tm, 0, sizeof(*tm));
   if (utc || fixed) {
     time_t shifted = unixtime + (utc ? 0 : offset_east);
     gmtime_r(&shifted, tm);
@@ -54,6 +56,38 @@ picorb_time_fields(time_t unixtime, bool utc, bool fixed, long offset_east,
   *timezone_west = ENV_get_timezone_offset();
   time_t local_unixtime = unixtime - *timezone_west;
   gmtime_r(&local_unixtime, tm);
+#endif
+}
+
+/* The unixtime of the fields of tm in the local zone. Where the clocks go
+ * back, a time comes twice, and the C libraries differ in which one mktime()
+ * gives: this is the later one, or the first with dst. */
+static time_t
+picorb_local_unixtime(struct tm *tm, bool dst)
+{
+  tm->tm_isdst = -1;
+  time_t unixtime = mktime(tm);
+#if !defined(PICORB_PLATFORM_POSIX)
+  (void)dst;
+  return unixtime + ENV_get_timezone_offset();
+#elif defined(_WIN32)
+  (void)dst;
+  return unixtime;
+#else
+  struct tm day;
+  time_t before = unixtime - 86400, after = unixtime + 86400;
+  if (!localtime_r(&before, &day)) return unixtime;
+  long offset_before = day.tm_gmtoff;
+  if (!localtime_r(&after, &day)) return unixtime;
+  long offset_after = day.tm_gmtoff;
+  /* the clocks go back when the offset gets smaller */
+  if (offset_before <= offset_after) return unixtime;
+  if (!localtime_r(&unixtime, &day)) return unixtime;
+  time_t first = unixtime + day.tm_gmtoff - offset_before;
+  time_t second = unixtime + day.tm_gmtoff - offset_after;
+  if (!localtime_r(&first, &day) || day.tm_gmtoff != offset_before) return unixtime;
+  if (!localtime_r(&second, &day) || day.tm_gmtoff != offset_after) return unixtime;
+  return dst ? first : second;
 #endif
 }
 

@@ -580,6 +580,10 @@ end
 
 def create_temp_build_config(base_config_name, gems, vm_type = nil)
   config_file = Tempfile.new(['test_config_', '.rb'])
+  # Ruby deletes the file when it collects the Tempfile. The child rake
+  # processes read the file by its path, so the Tempfile stays referenced
+  # until this process ends.
+  ($test_config_files ||= []) << config_file
 
   # Handle wasm-test specially since it uses a different base config
   if vm_type == 'wasm'

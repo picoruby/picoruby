@@ -30,8 +30,9 @@ module Gem
     # Put the lock's gems on the load path. lockfile is a path or a
     # Lockfile; gem_path the RubyGems directories to look in. A gem found
     # in none raises Gem::MissingSpecError, or is skipped and listed in
-    # Gem.skipped_specs with strict: false. Returns Gem.loaded_specs; a
-    # second call with the same lock does nothing.
+    # Gem.skipped_specs with strict: false, or when no gem in use needs it
+    # (__needed_names). Returns Gem.loaded_specs; a second call with the
+    # same lock does nothing.
     def setup(lockfile = Gem.find_lockfile, gem_path = Gem.path, strict: true)
       raise ArgumentError, "no Gemfile.lock found" if lockfile.nil?
       lock = lockfile.is_a?(Lockfile) ? lockfile : Lockfile.load(lockfile)
@@ -41,6 +42,7 @@ module Gem
       names = lock.spec_names
       dirs = []
       default_dirs = []
+      needed = nil
       i = 0
       n = names.size
       while i < n
@@ -69,7 +71,8 @@ module Gem
           j += 1
         end
         if found.nil?
-          unless strict
+          needed ||= __needed_names(lock, gem_path) if strict
+          unless needed&.include?(spec.name)
             skipped_specs << spec.full_name
             next
           end
@@ -110,7 +113,7 @@ module Gem
       loaded_specs
     end
 
-    # The specs Gem.setup(strict: false) passed over, by full name
+    # The specs Gem.setup passed over, by full name
     def skipped_specs
       @skipped_specs ||= []
     end
@@ -118,6 +121,39 @@ module Gem
     def __reset_setup
       @setup_locks = nil
       @skipped_specs = nil
+    end
+
+    # The names of the gems in use: the Gemfile's own, and what the line of
+    # each one that is installed depends on. The lock also lists what only
+    # other platforms' lines need: nokogiri's "ruby" line needs
+    # mini_portile2, which Bundler leaves out beside a precompiled nokogiri.
+    def __needed_names(lock, gem_path)
+      names = lock.dependencies.keys
+      i = 0
+      while i < names.size   # grows as it goes
+        variants = __ordered_variants(lock.variants(names[i]))
+        i += 1
+        spec = variants[0]
+        next if spec.nil?
+        j = 0
+        m = variants.size
+        while j < m
+          if __gem_dir_for(variants[j], lock, gem_path)
+            spec = variants[j]
+            break
+          end
+          j += 1
+        end
+        deps = spec.dependencies
+        j = 0
+        m = deps.size
+        while j < m
+          name = deps[j][0]
+          names << name unless names.include?(name)
+          j += 1
+        end
+      end
+      names
     end
 
     # A gem's platform lines in the order to try them: the ones that run
