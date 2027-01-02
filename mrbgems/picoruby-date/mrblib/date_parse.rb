@@ -111,11 +111,21 @@ class Date
   ZONE_PATTERN = "(?:GMT|UTC?)?[-+]\\d+(?:[,.:]\\d+(?::\\d+)?)?|[A-Z]+(?:\\sDST)?\\b"
   PARSE_COMPACT = /\A(\d{4})(\d{2})(\d{2})(?:T?(\d{2})(\d{2})(?:(\d{2})(?:[.,](\d+))?)?\s*(Z|[-+]\d{2}(?::?\d{2})?)?)?\z/i
   PARSE_TIME = Regexp.new("(\\d{1,2})(?::(\\d{1,2})(?::(\\d{1,2})(?:[.,](\\d+))?)?(?:\\s*([AP])(?:M\\b|\\.M\\.))?|\\s*([AP])(?:M\\b|\\.M\\.))(?:\\s*(#{ZONE_PATTERN}))?", Regexp::IGNORECASE)
+  # 10h 20m 30s; the fraction is ignored, as in CRuby. Minutes without the m
+  # are next to the h, as those after a space may be the day of a date
+  PARSE_HOURS = Regexp.new("(\\d{1,2})\\s*H(?:(?:\\s+(?=\\d+M))?(\\d{1,2})(?:M(?:\\s*(\\d{1,2})(?:[.,]\\d+)?S)?)?)?\\b(?:\\s*([AP])(?:M\\b|\\.M\\.))?(?:\\s*(#{ZONE_PATTERN}))?", Regexp::IGNORECASE)
+  # the offset of a zone after its name
+  PARSE_ZONE_OFFSET = /\A\s+([-+]\d{2}:?\d{2})(?=\s|\z)/
+  # a comment after the zone; not a day of the week, which CRuby reads
+  PARSE_COMMENT = /\A\s*\((?!(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*\))[^()]*\)/i
   PARSE_WDAY = /\A([A-Z]{3,})\.?,?(?:\s+|\z)/i
-  PARSE_YMD = /\A([-+]?\d{4,})-(\d{1,2})-(\d{1,2})\z|\A(\d{4})\/(\d{1,2})\/(\d{1,2})\z|\A(\d{4})(\d{2})(\d{2})\z/
-  PARSE_DMY = /\A(\d{1,2})(?:st|nd|rd|th)?(?:\s+|-)([A-Z]{3,})\.?(?:(?:,\s*|-|\s+)(-?\d+))?\z/i
+  PARSE_YMD = /\A([-+]?\d{4,})-(\d{1,2})-(\d{1,2})\z|\A(\d{4})(?:\/(\d{1,2})\/|\.\s*(\d{1,2})\.\s*)(\d{1,2})\z|\A(\d{4})(\d{2})(\d{2})\z/
+  PARSE_DMY4 = /\A(\d{1,2})(?:([-\/])(\d{1,2})\2|\.\s*(\d{1,2})\.\s*)(\d{4})\z/
+  PARSE_DMY = /\A(\d{1,2})(?:st|nd|rd|th)?(?:\s+|[-\/])([A-Z]{3,})\.?(?:(?:,\s*|[-\/]|\s+)(-?\d+))?\z/i
   PARSE_MDY = /\A([A-Z]{3,})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:(?:,\s*|\s+)(-?\d+))?\z/i
-  PARSE_MY = /\A([A-Z]{3,})\.?\s+(\d{4})\z/i
+  PARSE_MDY4 = /\A([A-Z]{3,})([-\/])(\d{1,2})\2(\d{4})\z/i
+  PARSE_YMD_NAME = /\A(\d{4})(?:\s+|[-\/])([A-Z]{3,})\.?(?:\s+|[-\/])(\d{1,2})(?:st|nd|rd|th)?\z/i
+  PARSE_MY = /\A([A-Z]{3,})\.?(?:(?:\s+|-)(\d{4}))?\z/i
   PARSE_WEEK = /\A(\d{4})-W(\d{2})(?:-(\d))?\z/i
   PARSE_YDAY = /\A(\d{4})-(\d{3})\z/
   PARSE_SLA2 = /\A(\d+)\/(\d+)\z/
@@ -136,10 +146,30 @@ class Date
       h[:mday] = m[3].to_i
       return __set_time(h, m[4], m[5], m[6], m[7], m[8])
     end
-    if (m = PARSE_TIME.match(s))
-      s = __around_time(m.pre_match, m.post_match) or return {}
-      __set_time(h, m[1], m[2], m[3], m[4], m[7])
+    m = PARSE_TIME.match(s)
+    # after a sign it is the offset of a zone
+    if (!m || /[-+]\z/.match(m.pre_match)) && (hours = PARSE_HOURS.match(s))
+      m = hours
+      ampm = m[4]
+      zone = m[5]
+    elsif m
+      frac = m[4]
       ampm = m[5] || m[6]
+      zone = m[7]
+    end
+    if m
+      post = m.post_match
+      if zone
+        # skipped when it is that of the name, and a contradiction otherwise
+        if (off = __zone_to_offset(zone)) && (z = PARSE_ZONE_OFFSET.match(post)) && off == __zone_to_offset(z[1].to_s)
+          post = z.post_match
+        end
+        if (comment = PARSE_COMMENT.match(post))
+          post = comment.post_match
+        end
+      end
+      s = __around_time(m.pre_match, post) or return {}
+      __set_time(h, m[1], m[2], m[3], frac, zone)
       h[:hour] = h[:hour] % 12 + (ampm.downcase == "p" ? 12 : 0) if ampm
     end
     # An era mark, as CRuby's parse_bc: 1 BC is the year 0 (see __year)
@@ -175,9 +205,14 @@ class Date
 
   def self.__parse_date(h, s, comp, bc = false)
     if (m = PARSE_YMD.match(s))
-      h[:year] = __year((m[1] || m[4] || m[7]).to_s, false, bc)
-      h[:mon] = (m[2] || m[5] || m[8]).to_i
-      h[:mday] = (m[3] || m[6] || m[9]).to_i
+      h[:year] = __year((m[1] || m[4] || m[8]).to_s, false, bc)
+      h[:mon] = (m[2] || m[5] || m[6] || m[9]).to_i
+      h[:mday] = (m[3] || m[7] || m[10]).to_i
+      return h
+    elsif (m = PARSE_DMY4.match(s))
+      h[:year] = __year(m[5].to_s, false, bc)
+      h[:mon] = (m[3] || m[4]).to_i
+      h[:mday] = m[1].to_i
       return h
     elsif (m = PARSE_DMY.match(s))
       mon = m[2]
@@ -187,6 +222,14 @@ class Date
       mon = m[1]
       h[:mday] = m[2].to_i
       year = m[3]
+    elsif (m = PARSE_MDY4.match(s))
+      mon = m[1]
+      h[:mday] = m[3].to_i
+      year = m[4]
+    elsif (m = PARSE_YMD_NAME.match(s))
+      year = m[1]
+      mon = m[2]
+      h[:mday] = m[3].to_i
     elsif (m = PARSE_MY.match(s))
       mon = m[1]
       year = m[2]
