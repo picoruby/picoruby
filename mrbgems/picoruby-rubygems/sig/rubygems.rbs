@@ -68,6 +68,7 @@ module Gem
   def self.setup: (?(String | Lockfile)? lockfile, ?Array[String] gem_path, ?strict: bool) -> Hash[String, Specification]
   def self.skipped_specs: () -> Array[String]
   def self.__reset_setup: () -> void
+  def self.__needed_names: (Lockfile lock, Array[String] gem_path) -> Array[String]
   def self.__ordered_variants: (Array[Lockfile::Spec] variants) -> Array[Lockfile::Spec]
   def self.__existing_dirs: (String dir, Array[String] require_paths) -> Array[String]
   def self.__gem_dir_for: (Lockfile::Spec spec, Lockfile lock, Array[String] gem_path) -> [String, String?, bool]?

@@ -35,6 +35,8 @@ static void
 picorb_time_fields(time_t unixtime, bool utc, bool fixed, long offset_east,
                    struct tm *tm, long *timezone_west)
 {
+  /* they stay as they are for a time the C library has no fields for */
+  memset(tm, 0, sizeof(*tm));
   if (utc || fixed) {
     time_t shifted = unixtime + (utc ? 0 : offset_east);
     gmtime_r(&shifted, tm);
